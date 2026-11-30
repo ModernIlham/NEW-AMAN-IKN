@@ -305,6 +305,9 @@ def test_pembatalan_worker_tidak_mengubah_foto(lingkungan, monkeypatch):
 
 @pytest.mark.parametrize("status", ["kuota", "sementara", "tidak_tersedia"])
 def test_kuota_gangguan_dan_kunci_tidak_mengunci_foto_permanen(lingkungan, monkeypatch, status):
+    # Semantik antrean ulang Tinify; jalur lokal diuji terpisah di bawah.
+    import webp_converter
+    monkeypatch.setattr(webp_converter, "LOKAL_AKTIF", False)
     database, _, clock = lingkungan
     calls = []
 
@@ -507,4 +510,59 @@ def test_lineage_baseline_dan_jumlah_putaran_tidak_hilang(lingkungan):
         assert state["attempt_count"] == 1
         assert state["status"] == "plateau"
 
+    _jalan(run())
+
+
+
+# ── Konversi PERTAMA lokal bila Tinify tak bisa melayani (laporan 30 Nov 2026) ──
+
+def _foto_bertekstur(size=(160, 120), fmt="JPEG"):
+    img = Image.new("RGB", size)
+    img.putdata([((x * 7) % 256, (y * 5) % 256, ((x + y) * 3) % 256)
+                 for y in range(size[1]) for x in range(size[0])])
+    stream = io.BytesIO()
+    img.save(stream, format=fmt, **({"quality": 95} if fmt == "JPEG" else {}))
+    return stream.getvalue()
+
+
+@pytest.mark.parametrize("status", ["kuota", "tidak_tersedia"])
+def test_inline_jpeg_jatuh_ke_webp_lokal_bila_tinify_tak_melayani(lingkungan, monkeypatch, status):
+    database, _, _ = lingkungan
+
+    async def habis(data, **kwargs):
+        return HasilTinify(status=status)
+    monkeypatch.setattr(fio, "optimalkan", habis)
+
+    async def run():
+        await database.assets.insert_one({"id": "a", "version": 1,
+                                          "photos": [_uri(_foto_bertekstur())]})
+        assert await fio.proses_satu() == "sukses"
+        foto = (await database.assets.find_one({"id": "a"}))["photos"][0]
+        assert foto.startswith("data:image/webp;base64,")
+    _jalan(run())
+
+
+def test_inline_webp_TIDAK_dikompres_ulang_lokal(lingkungan, monkeypatch):
+    database, _, _ = lingkungan
+
+    async def habis(data, **kwargs):
+        return HasilTinify(status="kuota")
+    monkeypatch.setattr(fio, "optimalkan", habis)
+    webp = _webp(_foto_bertekstur())
+
+    async def run():
+        await database.assets.insert_one({"id": "a", "version": 1, "photos": [_uri(webp)]})
+        assert await fio.proses_satu() == "kuota"
+        assert (await database.assets.find_one({"id": "a"}))["photos"][0] == _uri(webp)
+    _jalan(run())
+
+
+def test_inline_mode_lokal_saja_tak_memanggil_tinify(lingkungan, monkeypatch):
+    database, calls, _ = lingkungan
+
+    async def run():
+        await database.assets.insert_one({"id": "a", "version": 1,
+                                          "photos": [_uri(_foto_bertekstur())]})
+        assert await fio.proses_satu(lokal_saja=True) == "sukses"
+        assert calls == []
     _jalan(run())

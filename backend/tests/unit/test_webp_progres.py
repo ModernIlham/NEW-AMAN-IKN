@@ -296,7 +296,9 @@ async def test_plateau_legacy_masih_hemat_dua_persen_dilanjutkan(dunia, monkeypa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["sementara", "kuota", "tidak_tersedia"])
-async def test_lebih_dari_tiga_galat_sementara_tetap_bisa_retry(dunia, status):
+async def test_lebih_dari_tiga_galat_sementara_tetap_bisa_retry(dunia, status, monkeypatch):
+    # Semantik antrean ulang Tinify; jalur lokal diuji terpisah di bawah.
+    monkeypatch.setattr(wc, "LOKAL_AKTIF", False)
     d = dunia
     d.api.return_value = HasilTinify(status=status)
     for n in range(1, 5):
@@ -430,9 +432,9 @@ async def test_tanpa_pemilik_tidak_memakai_kuota(dunia):
 async def test_round_robin_memberi_giliran_semua_sumber_termasuk_inline(monkeypatch):
     giliran = []
 
-    async def gridfs(sumber, cadangan=0):
+    async def gridfs(sumber, cadangan=0, lokal_saja=False):
         giliran.append(sumber["nama"])
-        assert cadangan == 50
+        assert cadangan == 50 and not lokal_saja
         return "sukses"
 
     async def inline(cadangan=0, masih_berwenang=None):
@@ -563,3 +565,124 @@ async def test_ringkasan_kosong_bukan_berarti_semua_foto_tuntas(dunia):
     assert result["inline_teramati"] == []
     assert result["semua_selesai"] is None
     assert result["sapuan_inline_terakhir"] is None
+
+
+
+# ── Konversi PERTAMA lokal bila Tinify tak bisa melayani (laporan 30 Nov 2026) ──
+
+def _foto_bertekstur(format="JPEG", orientasi=None, size=(320, 240)):
+    """Foto bertekstur (bukan warna rata) agar ukuran WebP realistis."""
+    img = Image.new("RGB", size)
+    img.putdata([((x * 7) % 256, (y * 5) % 256, ((x + y) * 3) % 256)
+                 for y in range(size[1]) for x in range(size[0])])
+    buf = io.BytesIO()
+    kw = {"quality": 95} if format == "JPEG" else {}
+    if orientasi:
+        exif = Image.Exif()
+        exif[0x0112] = orientasi
+        kw["exif"] = exif.tobytes()
+    img.save(buf, format=format, **kw)
+    return buf.getvalue()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["kuota", "tidak_tersedia"])
+async def test_tinify_tak_melayani_konversi_pertama_jatuh_ke_lokal(dunia, status):
+    d = dunia
+    d.bita[d.lama] = _foto_bertekstur()
+    d.api.return_value = HasilTinify(status=status)
+    assert await wc._proses_satu(d.sumber) == "sukses"
+    assert d.mem.assets.find_one({"id": "A"})["photo_gridfs_ids"] == [d.baru]
+    assert d.bita[d.baru][8:12] == b"WEBP" and len(d.bita[d.baru]) < len(_foto_bertekstur())
+    assert _meta(d, d.baru)["webp_progres"]["metode"] == "lokal"
+
+
+@pytest.mark.asyncio
+async def test_mode_lokal_saja_tak_memanggil_tinify_dan_melewati_kompres_ulang(dunia):
+    d = dunia
+    d.bita[d.lama] = _foto_bertekstur()
+    ulang = next(s for s in wc.SUMBER if s["nama"] == "aset_ulang")
+    assert await wc._proses_satu(ulang, lokal_saja=True) is None
+    assert await wc._proses_satu(d.sumber, lokal_saja=True) == "sukses"
+    d.api.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mode_lokal_mengambil_foto_yang_ditunda_karena_kuota(dunia):
+    d = dunia
+    d.bita[d.lama] = _foto_bertekstur()
+    d.mem["fs.files"].update_one({"_id": ObjectId(d.lama)}, {"$set": {"metadata.webp_progres": {
+        "v": 2, "status": "menunggu", "alasan": "kuota",
+        "retry_at": datetime.now(timezone.utc) + timedelta(days=20)}}})
+    assert await wc._proses_satu(d.sumber) is None            # mode biasa menghormati retry_at
+    assert await wc._proses_satu(d.sumber, lokal_saja=True) == "sukses"
+
+
+@pytest.mark.asyncio
+async def test_foto_ber_exif_miring_tidak_dikonversi_lokal_dan_tak_diulang(dunia):
+    d = dunia
+    d.bita[d.lama] = _foto_bertekstur(orientasi=6)
+    assert wc.webp_lokal(d.bita[d.lama]) is None
+    d.api.return_value = HasilTinify(status="kuota")
+    assert await wc._proses_satu(d.sumber) == "kuota"
+    progres = _meta(d)["webp_progres"]
+    assert progres["status"] == "menunggu" and progres["lokal_ditolak"] is True
+    # Mode lokal tidak memutarnya lagi; Tinify yang menyelesaikan nanti.
+    assert await wc._proses_satu(d.sumber, lokal_saja=True) is None
+    d.mem["fs.files"].update_one({"_id": ObjectId(d.lama)}, {"$set": {
+        "metadata.webp_progres.retry_at": datetime.now(timezone.utc) - timedelta(seconds=1)}})
+    # "Tinify" mengembalikan WebP berdimensi sama (piksel mentah identik).
+    d.api.return_value = HasilTinify(data=wc.webp_lokal(_foto_bertekstur()), status="ok")
+    assert await wc._proses_satu(d.sumber) == "sukses"
+
+
+@pytest.mark.asyncio
+async def test_lokal_tak_lebih_kecil_bukan_plateau(dunia, monkeypatch):
+    d = dunia
+    d.bita[d.lama] = _foto_bertekstur()
+    monkeypatch.setattr(wc, "webp_lokal", lambda data: data + b"x" * 10)   # "lebih besar"
+    d.api.return_value = HasilTinify(status="kuota")
+    assert await wc._proses_satu(d.sumber) == "kuota"
+    assert _meta(d)["webp_progres"]["status"] == "menunggu"
+
+
+def test_webp_lokal_png_beralfa_mempertahankan_alfa():
+    img = Image.new("RGBA", (64, 48), (200, 10, 10, 0))
+    img.paste((10, 200, 10, 255), (8, 8, 40, 30))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    hasil = wc.webp_lokal(buf.getvalue())
+    assert hasil and hasil[8:12] == b"WEBP"
+    from foto_kompresi import verifikasi_foto
+    assert verifikasi_foto(buf.getvalue(), hasil)
+
+
+class _Berhenti(Exception):
+    pass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sisa,lokal", [(0, True), (500, False)])
+async def test_loop_tanpa_kuota_tinify_tetap_jalan_mode_lokal(monkeypatch, sisa, lokal):
+    """Dulu sisa kuota Tinify ≤ bantalan = konversi foto asli BERHENTI total."""
+    kerja = AsyncMock(return_value="sukses")
+    tidur = []
+
+    async def sleep(detik):
+        tidur.append(detik)
+        if len(tidur) > 1:
+            raise _Berhenti()
+    monkeypatch.setattr(wc, "AKTIF", True)
+    monkeypatch.setattr(wc, "LOKAL_AKTIF", True)
+    monkeypatch.setattr(wc, "_pegang_lease", AsyncMock(return_value=True))
+    monkeypatch.setattr(wc.activity_tracker, "aplikasi_idle", AsyncMock(return_value=True))
+    monkeypatch.setattr(wc, "sisa_kuota_tinify", AsyncMock(return_value=sisa))
+    monkeypatch.setattr(wc, "_kerja_dengan_lease", kerja)
+    monkeypatch.setattr(wc, "_lease_masih_milik", AsyncMock(return_value=True))
+    monkeypatch.setattr(wc, "_thumb_batch", AsyncMock(return_value="kosong"))
+    monkeypatch.setattr(wc.asyncio, "sleep", sleep)
+    with pytest.raises(_Berhenti):
+        await wc._loop()
+    assert kerja.await_args.kwargs["lokal_saja"] is lokal
+    # tidur[0] = jeda awal startup; tidur[1] = jeda sesudah satu giliran.
+    assert tidur[1] == wc.JEDA_ANTAR_FOTO           # ada kerja → lanjut cepat

@@ -233,7 +233,8 @@ export function PanelKuota({ imageQuotas, pdfQuotas, aktifGambar, aktifPdf }) {
         Urutan: Tinify → Compresto → Uploadcare → Lokal. Otomatis beralih jika kuota habis.
       </p>
       <p className="text-[10px] text-slate-500 leading-tight">
-        Foto diproses ulang bertahap saat sepi sampai penghematan tambahan di bawah 1%.
+        Foto diubah ke WebP saat sepi: lewat Tinify bila kuota ada, selain itu secara lokal.
+        Kompres ulang bertahap (hanya Tinify) berhenti saat penghematan di bawah 1%.
         Kuota Tinify dihitung per operasi, bukan per foto; konversi ke WebP memakai 2 operasi.
       </p>
     </div>

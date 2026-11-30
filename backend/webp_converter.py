@@ -44,6 +44,7 @@ from pymongo import ReturnDocument
 from db import db, fs_bucket
 from shared_utils import delete_photo_from_gridfs, get_photo_from_gridfs
 from foto_kompresi import AMBANG_HEMAT_PERSEN, sumber_foto_valid, verifikasi_foto
+from tinify_service import HasilTinify
 import activity_tracker
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,19 @@ JEDA_CEK = float(os.environ.get("WEBP_JEDA_CEK", "30"))
 JEDA_SELESAI = float(os.environ.get("WEBP_JEDA_SELESAI", "600"))
 KUOTA_SISA_MIN = int(os.environ.get("WEBP_KUOTA_SISA_MIN", "50"))
 LEASE_TTL = 120
+
+# ── Konversi PERTAMA secara LOKAL bila Tinify tak bisa melayani ──
+# Laporan pemilik 30 Nov 2026: foto layar penuh & unduhan masih JPEG. Konversi
+# foto asli dulu HANYA lewat Tinify dan berhenti total begitu sisa kuotanya
+# ≤ bantalan — termasuk sebulan penuh ketika penghitung Tinify macet di 0/500.
+# Kini konversi PERTAMA (JPEG/PNG→WebP) jatuh ke Pillow lokal (gratis) bila
+# Tinify habis/ditolak, melalui gerbang kualitas yang SAMA (`verifikasi_foto`:
+# selisih piksel RMS ≤ 12 global / ≤ 24 per blok, alfa identik) dan wajib lebih
+# kecil. Kompres ULANG WebP→WebP (sampai hemat < 1%) TETAP hanya lewat Tinify:
+# meng-encode ulang lossy secara lokal berulang kali menumpuk penurunan mutu.
+LOKAL_AKTIF = os.environ.get("WEBP_LOKAL_AKTIF", "1") != "0"
+LOKAL_KUALITAS = int(os.environ.get("WEBP_LOKAL_KUALITAS", "82"))
+_TINIFY_TAK_MELAYANI = ("kuota", "tidak_tersedia")
 
 # ── Fase migrasi THUMBNAIL inline (lokal PIL, TANPA Tinify) ──
 # Thumbnail (thumbnail/gallery_thumbnail/photo_thumbnails) tersimpan base64 JPEG
@@ -165,6 +179,39 @@ def verifikasi_webp(webp_bytes, lebar, tinggi) -> bool:
         return img.size == (lebar, tinggi)
     except Exception:
         return False
+
+
+def webp_lokal(data, kualitas=None):
+    """JPEG/PNG → WebP dengan Pillow; None bila tak aman/tak mungkin. MURNI.
+
+    Foto ber-tag EXIF Orientation ≠ 1 DILEWATI: piksel mentahnya miring dan
+    hanya tag itu yang meluruskannya, sedangkan blob WebP keluaran tak membawa
+    EXIF — fotonya akan tampil miring. Biarkan untuk Tinify. Resolusi tak
+    diubah; alfa disimpan lossless (`alpha_quality=100`) agar lolos gerbang
+    alfa-identik `verifikasi_foto`.
+    """
+    from PIL import Image
+    from foto_kompresi import MAKS_PIKSEL_FOTO
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            if (img.format or "").upper() not in ("JPEG", "PNG"):
+                return None
+            if img.width * img.height > MAKS_PIKSEL_FOTO:
+                return None
+            orientasi = img.getexif().get(0x0112)
+            if orientasi not in (None, 1):
+                return None
+            img.load()
+            if img.mode == "P":
+                img = img.convert("RGBA")
+            elif img.mode not in ("RGB", "RGBA", "L", "LA"):
+                img = img.convert("RGB")
+            out = io.BytesIO()
+            img.save(out, format="WEBP", quality=int(kualitas or LOKAL_KUALITAS),
+                     alpha_quality=100, method=6)
+            return out.getvalue()
+    except Exception:
+        return None
 
 
 # ───────────────── re-encode thumbnail inline JPEG → WebP (lokal) ─────────────
@@ -411,18 +458,28 @@ async def _masih_dirujuk(fid):
         {"$or": [{"foto_file_id": fid}, {"foto_asli_file_id": fid}]}, {"_id": 1}))
 
 
-async def _proses_satu(sumber, cadangan=0) -> str:
+async def _proses_satu(sumber, cadangan=0, lokal_saja=False) -> str:
     """Konversi SATU foto; None bila tidak ada kandidat yang boleh dicoba kini.
-    Galat sementara tetap diantrekan; kualitas meragukan ditahan untuk review."""
+    Galat sementara tetap diantrekan; kualitas meragukan ditahan untuk review.
+
+    `lokal_saja`: Tinify tak bisa melayani — hanya konversi PERTAMA yang
+    dikerjakan (lokal); sumber kompres ulang dilewati (None)."""
+    konversi_pertama = "ambang_hemat" not in sumber
+    if lokal_saja and not (konversi_pertama and LOKAL_AKTIF):
+        return None
     now = datetime.now(timezone.utc)
-    query = {"$and": [sumber["query"], {
-        "metadata.webp_progres.status": {"$nin": ["plateau", "perlu_periksa", "yatim"]},
-        "$or": [{"metadata.webp_progres.retry_at": {"$exists": False}},
-                # Arsip GridFS lama menulis datetime sebagai string JSON.
-                # Re-evaluasi sekali setelah restore, jangan kunci selamanya.
-                {"metadata.webp_progres.retry_at": {"$not": {"$type": "date"}}},
-                {"metadata.webp_progres.retry_at": {"$lte": now}}],
-    }]}
+    boleh_dicoba = [{"metadata.webp_progres.retry_at": {"$exists": False}},
+                    # Arsip GridFS lama menulis datetime sebagai string JSON.
+                    # Re-evaluasi sekali setelah restore, jangan kunci selamanya.
+                    {"metadata.webp_progres.retry_at": {"$not": {"$type": "date"}}},
+                    {"metadata.webp_progres.retry_at": {"$lte": now}}]
+    syarat = {"metadata.webp_progres.status": {"$nin": ["plateau", "perlu_periksa", "yatim"]}}
+    if lokal_saja:
+        # Foto yang ditunda HANYA karena kuota Tinify boleh dikonversi lokal
+        # sekarang juga; yang sudah ditolak jalur lokal menunggu Tinify.
+        boleh_dicoba.append({"metadata.webp_progres.alasan": {"$in": list(_TINIFY_TAK_MELAYANI)}})
+        syarat["metadata.webp_progres.lokal_ditolak"] = {"$ne": True}
+    query = {"$and": [sumber["query"], {**syarat, "$or": boleh_dicoba}]}
     # Dahulukan foto tanpa flag plateau warisan agar validasi ulang tidak
     # menghabiskan kuota sebelum foto lain mendapat kesempatan. Dalam tiap
     # kelompok, yang belum pernah dicoba lalu percobaan terdahulu lebih dulu.
@@ -453,7 +510,19 @@ async def _proses_satu(sumber, cadangan=0) -> str:
 
     if not await _lease_masih_milik():
         return "berubah"
-    hasil = await konversi_ke_webp(old_bytes, cadangan=cadangan)
+    hasil = (HasilTinify(status="kuota") if lokal_saja
+             else await konversi_ke_webp(old_bytes, cadangan=cadangan))
+    metode, lokal_ditolak = "tinify", False
+    if (konversi_pertama and LOKAL_AKTIF and hasil.status in _TINIFY_TAK_MELAYANI):
+        lokal = await asyncio.to_thread(webp_lokal, old_bytes)
+        if lokal and await asyncio.to_thread(verifikasi_foto, old_bytes, lokal) \
+                and layak_ganti(len(old_bytes), len(lokal), AMBANG_HEMAT_PERSEN):
+            hasil, metode = HasilTinify(data=lokal, status="ok"), "lokal"
+        else:
+            # Lokal tak layak (miring/tak lebih kecil/gerbang mutu) BUKAN
+            # plateau: Tinify mungkin berhasil saat kuotanya kembali. Ditandai
+            # agar mode lokal tak mencobanya berulang-ulang.
+            lokal_ditolak = True
     webp = hasil.data
     if hasil.status != "ok" or not webp:
         if hasil.status == "input_rusak":
@@ -461,8 +530,9 @@ async def _proses_satu(sumber, cadangan=0) -> str:
         else:
             n = int((meta.get("webp_progres") or {}).get("percobaan_gagal", 0)) + 1
             retry = hasil.retry_at or now + timedelta(seconds=min(3600, 60 * 2 ** min(n, 6)))
+            tambahan = {"lokal_ditolak": True} if lokal_ditolak else {}
             await _catat_progres(old_id, meta, "menunggu", retry_at=retry,
-                                 percobaan_gagal=n, alasan=hasil.status)
+                                 percobaan_gagal=n, alasan=hasil.status, **tambahan)
         return hasil.status
 
     # Gerbang keamanan 1: hasil WebP utuh & dimensi identik dgn sumber.
@@ -489,7 +559,7 @@ async def _proses_satu(sumber, cadangan=0) -> str:
     baru_meta = sumber["meta"](meta)
     lama_progres = meta.get("webp_progres") or {}
     baru_meta["webp_progres"] = {
-        "v": VERSI_PROGRES, "status": "menunggu", "diperiksa": now,
+        "v": VERSI_PROGRES, "status": "menunggu", "diperiksa": now, "metode": metode,
         "ambang_persen": AMBANG_HEMAT_PERSEN,
         "putaran": int(lama_progres.get("putaran", 0)) + 1,
         "ukuran_awal_teramati": lama_progres.get("ukuran_awal_teramati", len(old_bytes)),
@@ -517,8 +587,12 @@ async def _proses_satu(sumber, cadangan=0) -> str:
     return "sukses"
 
 
-async def konversi_satu(cadangan=0) -> str:
-    """Round-robin antarsumber: backlog aset tak mengunci foto pegawai/inline."""
+async def konversi_satu(cadangan=0, lokal_saja=False) -> str:
+    """Round-robin antarsumber: backlog aset tak mengunci foto pegawai/inline.
+
+    `lokal_saja`: Tinify tak bisa melayani — hanya konversi PERTAMA
+    (JPEG/PNG→WebP) via Pillow, untuk GridFS maupun foto inline; kompres ulang
+    WebP menunggu kuota Tinify."""
     global _sumber_berikut
     from foto_inline_optimizer import proses_satu as proses_inline
     jumlah = len(SUMBER) + 1
@@ -526,9 +600,11 @@ async def konversi_satu(cadangan=0) -> str:
         idx = _sumber_berikut % jumlah
         _sumber_berikut = (idx + 1) % jumlah
         if idx == len(SUMBER):
-            hasil = await proses_inline(cadangan=cadangan, masih_berwenang=_lease_masih_milik)
+            lokal = {"lokal_saja": True} if lokal_saja else {}
+            hasil = await proses_inline(cadangan=cadangan, masih_berwenang=_lease_masih_milik,
+                                        **lokal)
         else:
-            hasil = await _proses_satu(SUMBER[idx], cadangan=cadangan)
+            hasil = await _proses_satu(SUMBER[idx], cadangan=cadangan, lokal_saja=lokal_saja)
         if hasil is not None:
             return hasil
     return "kosong"
@@ -575,7 +651,7 @@ async def _perpanjang_lease() -> bool:
     return res.matched_count > 0
 
 
-async def _kerja_dengan_lease(cadangan):
+async def _kerja_dengan_lease(cadangan, lokal_saja=False):
     """Perbarui lease selama I/O; kehilangan lease membatalkan HTTP async.
 
     Tidak menghidupkan lease yang sudah kedaluwarsa. Pemeriksaan sebelum
@@ -587,7 +663,7 @@ async def _kerja_dengan_lease(cadangan):
             if not await _perpanjang_lease():
                 raise RuntimeError("lease_kompresi_hilang")
 
-    proses = asyncio.create_task(konversi_satu(cadangan=cadangan))
+    proses = asyncio.create_task(konversi_satu(cadangan=cadangan, lokal_saja=lokal_saja))
     penjaga = asyncio.create_task(heartbeat())
     try:
         done, _ = await asyncio.wait({proses, penjaga}, return_when=asyncio.FIRST_COMPLETED)
@@ -621,8 +697,11 @@ async def _loop():
             # terpakai habis alih-alih hangus saat bulan berganti.
             # Periode UTC konsisten dengan penghitung kuota, bukan WIB lokal.
             ambang = ambang_kuota_sisa(datetime.now(timezone.utc))
-            if await sisa_kuota_tinify() > ambang:
-                status = await _kerja_dengan_lease(ambang)
+            # Kuota Tinify tak cukup → tetap jalan, tetapi hanya konversi
+            # PERTAMA secara lokal; kompres ulang menunggu kuota kembali.
+            pakai_tinify = await sisa_kuota_tinify() > ambang
+            if pakai_tinify or LOKAL_AKTIF:
+                status = await _kerja_dengan_lease(ambang, lokal_saja=not pakai_tinify)
                 if status == "sukses":
                     kerja = True
                     logger.info("WebP: 1 foto dikonversi (bantalan kuota %s)", ambang)
@@ -631,6 +710,11 @@ async def _loop():
                     logger.info("WebP: hemat < ambang — blob ditandai selesai, lanjut kandidat lain")
                 elif status not in ("kosong", "kuota", "sementara", "tidak_tersedia"):
                     kerja = True                                # kandidat bermasalah → lanjut cepat
+                elif not pakai_tinify and status in ("kuota", "tidak_tersedia"):
+                    # Mode lokal: kandidat ini ditolak jalur lokal dan sudah
+                    # ditandai (lokal_ditolak / jadwal ledger) — lanjut ke foto
+                    # berikutnya, jangan tidur 10 menit per foto.
+                    kerja = True
 
             # Fase B: migrasi thumbnail inline JPEG→WebP — LOKAL (tanpa Tinify),
             # tetap jalan walau kuota foto asli habis.
