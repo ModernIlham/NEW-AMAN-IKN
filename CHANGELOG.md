@@ -18,7 +18,12 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
-## [#1170] Uji browser CI tak lagi gagal acak saat halaman dimuat ulang — 2026-11-30
+## [#1170] Laporan Eksekutif: tabel pengguna tanpa catatan kaki; uji browser CI lebih tahan — 2026-11-30
+
+- **Laporan Eksekutif**: keterangan di bawah tabel *Distribusi Per Pengguna*
+  dihapus (permintaan pemilik). Pengguna yang belum terdaftar tetap ditandai
+  "(belum terdaftar)" pada barisnya; tinggi yang dulu dipakai keterangan kini
+  kembali menjadi jatah baris tabel.
 
 - Merge #1160 tertahan deploy-nya karena job **Chromium** di `main` gagal pada
   tahap `offline_reload_snapshot`: `wait()` di `scripts/uji_browser.py`

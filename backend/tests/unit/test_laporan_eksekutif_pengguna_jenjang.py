@@ -466,25 +466,19 @@ def test_nama_panjang_TIDAK_dipotong_saat_dirender(dbx):
     assert "&hellip;" not in blok and "\u2026" not in blok
 
 
-def test_cacah_NIP_belum_terdaftar_tetap_tercetak(dbx):
-    """Angka itu dulu ada di kop halaman ini; kopnya kini dipakai bersama.
-
-    "Berapa NIP yang belum terdaftar" adalah satu-satunya angka di halaman ini
-    yang menyebut pekerjaan yang masih tersisa. Menyatukan kop ketiga halaman
-    distribusi mudah sekali membuatnya lenyap tanpa satu pun galat — laporannya
-    tetap tercetak rapi, hanya tak lagi mengabarkan apa yang belum selesai.
-    """
+def test_NIP_belum_terdaftar_tetap_terlihat_per_baris(dbx):
+    """Catatan kaki yang dulu mencetak cacah "N di antaranya belum terdaftar"
+    dihapus atas permintaan pemilik (30 Nov 2026). Pekerjaan yang tersisa tetap
+    terlihat — sebagai penanda "(belum terdaftar)" pada BARISNYA masing-masing,
+    dan cacahnya tetap tersedia di `pengguna_ringkas` bagi pemanggil lain."""
     d = _data(dbx, tak_terdaftar=3)
     html = rp._jinja_env().get_template("executive_summary.html").render(
         preview=False, **d)
     awal = html.index("<h1>Distribusi Per Pengguna")
     blok = html[awal:html.index("<h1>Analisis Lanjutan", awal)]
-    assert f"{d['pengguna_ringkas']['jumlah_pengguna']} pengguna tercatat" in blok
     assert d["pengguna_ringkas"]["jumlah_tak_terdaftar"] == 3
-    assert "3 di antaranya memiliki nomor yang belum terdaftar" in blok
-    # Entitas HTML-nya harus tergambar sebagai tanda kutip, bukan tercetak
-    # mentah sebagai "&ldquo;" — `{% set %}` di bawah autoescape mudah sekali
-    # membuatnya ter-escape dua kali.
+    assert "(belum terdaftar)" in blok
+    assert "di antaranya memiliki nomor yang belum terdaftar" not in blok
     assert "&amp;ldquo;" not in blok
 
 
@@ -610,27 +604,20 @@ def test_lembar_distribusi_TIDAK_menyisakan_separuh_kertas(dbx):
             f"jarak isi ke kaki halaman {j:.0f}px — kertas terbuang")
 
 
-def test_tinggi_catatan_kaki_DITERUSKAN_ke_perencana(dbx):
-    """Halaman pengguna satu-satunya yang bercatatan kaki, dan tingginya harus
-    ikut dikurangkan dari jatah barisnya.
-
-    Ditemukan uji mutasi: menghapus `catatan_px` dari pemanggilan perencana
-    lolos dari seluruh uji render — cadangan tata letak kebetulan cukup
-    menyerapnya pada data uji. Pada satker dengan banyak NIP tak terdaftar
-    catatannya lebih panjang, dan yang kebetulan cukup itu tak lagi cukup.
-    """
-    d = _data(dbx, pegawai=_pegawai_uji(120))
-    catatan_px = lkl.tinggi_catatan(d["catatan_pengguna"])
-    assert catatan_px > 0, "halaman pengguna kehilangan catatan kakinya"
-    # Legenda ikon kelompok (PGW-09) ikut menempati jatah yang sama.
-    catatan_px += lkl.TINGGI_LEGENDA_IKON
+def test_tabel_pengguna_TANPA_catatan_kaki_dan_jatahnya_kembali_ke_baris(dbx):
+    """Permintaan pemilik (30 Nov 2026): keterangan di bawah tabel Distribusi
+    Per Pengguna dihapus. Penghitung halaman hanya mengurangkan legenda ikon —
+    tinggi yang dulu dipakai catatan kini kembali menjadi jatah baris."""
+    d = _data(dbx, pegawai=_pegawai_uji(120), tanpa_nip=2, tak_terdaftar=1)
+    assert "catatan_pengguna" not in d
     seharusnya = lkl.rencana_kolom(
-        d["pengguna_hier"], lkl.tinggi_pengguna, catatan_px=catatan_px)
+        d["pengguna_hier"], lkl.tinggi_pengguna, catatan_px=lkl.TINGGI_LEGENDA_IKON)
     assert d["rencana_peg"]["halaman"] == seharusnya["halaman"]
-    # …dan rencana yang MENGABAIKAN catatannya memang berbeda, sehingga uji di
-    # atas benar-benar membedakan keduanya.
-    abai = lkl.rencana_kolom(d["pengguna_hier"], lkl.tinggi_pengguna)
-    assert abai["halaman"] != seharusnya["halaman"]
+    html = rp._jinja_env().get_template("executive_summary.html").render(preview=False, **d)
+    awal = html.index("<h1>Distribusi Per Pengguna")
+    blok = html[awal:html.index("<h1>Analisis Lanjutan", awal)]
+    assert "dist-catatan" not in blok
+    assert "Pengelompokan menurut" not in blok and "pengguna tercatat" not in blok
 
 
 def test_nama_TANPA_nomor_berlabel_belum_terdaftar_seperti_nomor_tak_terdaftar(dbx):
@@ -658,8 +645,7 @@ def test_nama_TANPA_nomor_berlabel_belum_terdaftar_seperti_nomor_tak_terdaftar(d
     terdaftar = next(b["name"] for b in d["pengguna_hier"] if b.get("daun") and b.get("terdaftar"))
     assert not berlabel(terdaftar)
     assert d["pengguna_ringkas"]["jumlah_tanpa_nomor"] == 2
-    assert "2 di antaranya tanpa nomor identitas" in blok
-    assert "1 di antaranya memiliki nomor yang belum terdaftar" in blok
+    assert d["pengguna_ringkas"]["jumlah_tak_terdaftar"] == 1
 
 
 # ── PGW-09: ikon kelompok & pembagi pengguna luar ───────────────────────

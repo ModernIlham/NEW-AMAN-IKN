@@ -5768,30 +5768,10 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
         "count": sum(b["count"] for b in pengguna_hier if b["depth"] == 0),
         "value": sum(b["value"] for b in pengguna_hier if b["depth"] == 0),
     }
-    # Catatan kaki tabel pengguna DIRAKIT DI SINI, bukan di templat: tingginya
-    # ikut dikurangkan dari jatah halaman, dan yang merakitnya harus yang sama
-    # dengan yang mengukurnya. Cacah "NIP belum terdaftar" dulu tercetak di kop
-    # halaman ini; kop kini dipakai bersama ketiga distribusi, dan angka itu
-    # satu-satunya di halaman ini yang menyebut pekerjaan yang masih tersisa.
-    _tak_terdaftar = pengguna_ringkas["jumlah_tak_terdaftar"]
-    _tanpa_nomor = pengguna_ringkas.get("jumlah_tanpa_nomor", 0)
-    _rincian_belum = ""
-    if _tak_terdaftar:
-        _rincian_belum += (f", {_tak_terdaftar} di antaranya memiliki nomor yang "
-                           "belum terdaftar di Master Pegawai")
-    if _tanpa_nomor:
-        _rincian_belum += (f", {'serta ' if _tak_terdaftar else ''}{_tanpa_nomor} "
-                           "di antaranya tanpa nomor identitas sehingga belum dapat dicocokkan "
-                           "dengan Master Pegawai")
-    if _rincian_belum:
-        _rincian_belum += " \u2014 ditandai \u201c(belum terdaftar)\u201d"
-    catatan_pengguna = (
-        "Pengelompokan menurut nomor identitas \u2014 jenisnya (NIP, NI PPPK, "
-        "NRP, atau NIK) tertera di depan nomor; jika nomor kosong, menurut nama. "
-        "Nama dan jabatan mengikuti Master Pegawai bila nomor terdaftar, "
-        "selain itu memakai catatan aset. Tanpa nama dan nomor: "
-        "\u201cTanpa Pengguna / NIP\u201d. "
-        f"{pengguna_ringkas['jumlah_pengguna']} pengguna tercatat{_rincian_belum}.")
+    # Tabel pengguna TANPA catatan kaki (permintaan pemilik 30 Nov 2026: "hapus
+    # saja keterangan yang ada di bawah tabel distribusi per pengguna"). Penanda
+    # "(belum terdaftar)" pada baris & jenis nomor di depan angka sudah
+    # menjelaskan dirinya; cacah ringkasnya tetap ada di `pengguna_ringkas`.
 
     # Status pie chart data (for SVG donut)
     status_pie = []
@@ -6116,7 +6096,7 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
     rencana_lok = lkl.rencana_kolom(loc_hier, _teks_nama)
     rencana_peg = lkl.rencana_kolom(
         pengguna_hier, lkl.tinggi_pengguna,
-        catatan_px=lkl.tinggi_catatan(catatan_pengguna) + lkl.TINGGI_LEGENDA_IKON)
+        catatan_px=lkl.TINGGI_LEGENDA_IKON)
     cat_pages = len(rencana_kat["halaman"])
     loc_pages = len(rencana_lok["halaman"])
     peg_pages = len(rencana_peg["halaman"])
@@ -6246,7 +6226,6 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
         "pengguna_hier": pengguna_hier, "pengguna_total": pengguna_total,
         "pengguna_jenjang_label": pengguna_jenjang_label,
         "pengguna_ringkas": pengguna_ringkas,
-        "catatan_pengguna": catatan_pengguna,
         "status_pie": status_pie,
         "condition_pie": condition_pie,
         "cond_by_cat": cond_by_cat,
