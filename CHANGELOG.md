@@ -18,6 +18,44 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1169] Kuota kompresi dibaca seperti situs penyedia; beberapa kunci Tinify — 2026-11-30
+
+- **Tinify: AMAN menulis habis (0/500) padahal dasbor Tinify 367/500.**
+  Anggaran lokal dicatat SEBELUM tiap panggilan dan tak pernah dilepas bila
+  panggilan gagal/timeout; counter resmi Tinify (`Compression-Count`) hanya
+  dipakai untuk MENAIKKAN. Selisihnya menumpuk sampai anggaran lokal 500, lalu
+  status "kuota" dikunci sampai bulan depan tanpa pernah bertanya lagi.
+  Kini, saat memegang lease, counter resmi MENYAMAKAN anggaran lokal (naik
+  maupun turun) — kecuali ada operasi ambigu (timeout setelah permintaan
+  berbayar terkirim, worker mati memegang lease) yang belum lewat jendela
+  10 menit. Kuota yang habis hanya menurut anggaran lokal dicek ulang tiap
+  15 menit, bukan dikunci sebulan.
+- **Beberapa kunci Tinify** (`TINIFY_API_KEY_2` … `_10`): tiap kunci akun
+  sendiri dengan anggaran 500/bulan sendiri. Kunci berikutnya dipakai HANYA
+  bila kunci sebelumnya menjawab kuota habis atau kunci ditolak — gangguan
+  sesaat tidak membakar saldo akun berikutnya. Panel menampilkan satu bar per
+  kunci ("Tinify 2 (…abcd)"); kunci API tak pernah disimpan di database (id
+  dokumen anggaran memakai sidik jari SHA-256).
+
+- **Uploadcare — masalah**: panel Kompresi Gambar menulis Uploadcare *"dipakai 723/1000"*
+  sementara billing Uploadcare menyatakan *"You've hit the usage limit"*:
+  Operations 1.453 (Uploading 1.177 + Image processing 276), periode
+  23 Nov – 23 Des. Angka 723 adalah SISA menurut penghitung lokal, yang hanya
+  mencatat 277 kompresi sukses.
+- **Satuan operasi**: Uploadcare menghitung OPERASI, bukan foto. Tiap permintaan
+  Upload API (termasuk yang ditolak) = 1 operasi, tiap gambar yang diproses CDN
+  dan belum ter-cache = 1 operasi. Satu kompresi kini dihitung 2 operasi,
+  sehingga kapasitas paket Free ±500 foto, bukan 1.000.
+- **403 batas akun dikenali**: `AccountLimitsExceededError` ("Account has
+  reached its limits.") dan sejenisnya kini menutup Uploadcare sampai siklus
+  berikutnya. Dulu hanya 402/429 yang dikenali, jadi rantai terus mengetuk
+  Uploadcare (membakar operasi) dan panel tetap menulis "dipakai". 403 karena
+  kunci salah tetap dilaporkan sebagai kegagalan biasa.
+- **Siklus mengikuti penyedia**: setelan baru `UPLOADCARE_TANGGAL_SIKLUS`
+  (mis. 23). Panel menampilkan satuan dan tanggal reset, mis.
+  *"operasi · reset 23 Des 2026"*, dan alasan penutupan menyebut tanggal
+  dibukanya lagi.
+
 ## [#1168] Deploy tak lagi terkunci oleh venv rilis lama yang menumpuk — 2026-11-30
 
 - **Insiden**: deploy #1158 gagal di VPS pada tahap persiapan environment backend

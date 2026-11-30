@@ -2,7 +2,7 @@ import React, { useState, useEffect, memo } from "react";
 import { Image, FileDown } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import axios from "axios";
-import { ringkasAktif, sebabTampil } from "../../lib/kompresiAktif";
+import { keteranganSiklus, ringkasAktif, sebabTampil } from "../../lib/kompresiAktif";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -102,6 +102,9 @@ function BarisLayanan({ q, aktif }) {
   const belumDisetel = q.terpasang === false;
   const takTerbatas = Number(q.limit) < 0;
   const sebab = sebabTampil(q);
+  // Satuan + tanggal reset — supaya angkanya bisa dicocokkan dengan halaman
+  // billing penyedia (Uploadcare: OPERASI per siklus 23 → 23, bukan foto/bulan).
+  const siklus = keteranganSiklus(q);
 
   return (
     <div data-testid={`kuota-baris-${q.service}`}>
@@ -122,7 +125,10 @@ function BarisLayanan({ q, aktif }) {
           ) : q.used == null ? (
             <span className="text-slate-400" title="Kuota belum dapat dipastikan">—/{q.limit}</span>
           ) : (
-            <span className={q.remaining < 50 ? "text-amber-400" : ""}>{q.remaining}/{q.limit}</span>
+            <span className={q.remaining < 50 ? "text-amber-400" : ""}
+                  title={`Sisa ${q.remaining} dari ${q.limit}${q.satuan ? ` ${q.satuan}` : ""}${siklus ? ` — ${siklus}` : ""}`}>
+              {q.remaining}/{q.limit}
+            </span>
           )}
         </span>
       </div>
@@ -134,6 +140,12 @@ function BarisLayanan({ q, aktif }) {
            title={sebab}
            data-testid={`kuota-alasan-${q.service}`}>
           {sebab}{q.kode_http ? ` (HTTP ${q.kode_http})` : ""}
+        </p>
+      )}
+      {!sebab && siklus && (
+        <p className="text-[9px] leading-snug mt-0.5 ml-[104px] truncate text-slate-500"
+           data-testid={`kuota-siklus-${q.service}`}>
+          {siklus}
         </p>
       )}
     </div>

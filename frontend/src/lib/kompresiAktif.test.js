@@ -12,7 +12,7 @@
  * yang lolos saringan, dan `|| quotas[0]` menjatuhkannya ke Tinify yang
  * kuotanya nol.
  */
-import { URUTAN, URUTAN_PDF, entriAktif, layakPakai, ringkasAktif, sebabTampil, sisaKuota } from "./kompresiAktif";
+import { URUTAN, URUTAN_PDF, entriAktif, keteranganSiklus, layakPakai, ringkasAktif, sebabTampil, sisaKuota, tanggalSingkat } from "./kompresiAktif";
 
 const entri = (service, x = {}) => ({
   service, name: service, terpasang: true, limit: 500, used: 0, remaining: 500, ...x,
@@ -242,5 +242,48 @@ describe("sebab hanya tampil bila bisa ditindaklanjuti", () => {
   test("masukan hampa tidak meledak", () => {
     expect(sebabTampil(null)).toBe("");
     expect(sebabTampil(undefined)).toBe("");
+  });
+});
+
+describe("keterangan siklus — angka bisa dicocokkan dengan billing penyedia", () => {
+  const uc = { service: "uploadcare", terpasang: true, limit: 1000, satuan: "operasi",
+               reset_berikut: "2026-12-23" };
+
+  test("menyebut satuan dan tanggal reset", () => {
+    expect(keteranganSiklus(uc)).toBe("operasi · reset 23 Des 2026");
+  });
+
+  test("tanpa satuan tetap menyebut reset", () => {
+    expect(keteranganSiklus({ ...uc, satuan: undefined })).toBe("reset 23 Des 2026");
+  });
+
+  test("diam untuk layanan tanpa siklus, tak berkuota, atau belum dipasang", () => {
+    expect(keteranganSiklus({ ...uc, reset_berikut: undefined })).toBe("");
+    expect(keteranganSiklus({ ...uc, limit: -1 })).toBe("");
+    expect(keteranganSiklus({ ...uc, terpasang: false })).toBe("");
+  });
+
+  test("tanggal tak sah tak menghasilkan teks rusak", () => {
+    expect(tanggalSingkat("bukan-tanggal")).toBe("");
+    expect(tanggalSingkat("2026-13-01")).toBe("");
+  });
+});
+
+describe("beberapa kunci Tinify — berikutnya hanya bila sebelumnya habis", () => {
+  const t = (service, sisa, status = "ok") => ({
+    service, terpasang: true, limit: 500, used: 500 - sisa, remaining: sisa, status });
+  const kuota = [
+    { service: "pillow", terpasang: true, limit: -1, remaining: -1 },
+    t("tinify_3", 500), t("tinify", 0, "kuota"), t("tinify_2", 500),
+    { service: "compresto", terpasang: true, limit: 500, used: 0, remaining: 500 },
+  ];
+
+  test("kunci ke-2 dipakai saat kunci ke-1 habis, sebelum Compresto", () => {
+    expect(entriAktif(kuota).service).toBe("tinify_2");
+  });
+
+  test("status kuota/sementara pada kunci tambahan juga dilewati", () => {
+    const k = kuota.map((q) => (q.service === "tinify_2" ? { ...q, status: "sementara" } : q));
+    expect(entriAktif(k).service).toBe("tinify_3");
   });
 });

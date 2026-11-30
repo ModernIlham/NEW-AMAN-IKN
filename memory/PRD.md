@@ -727,7 +727,9 @@ Quota tracking per service per bulan di MongoDB.
 | `SENDER_EMAIL` | Email pengirim OTP |
 | `JWT_SECRET` | Secret key untuk JWT token |
 | `COMPRESTO_API_KEY` | Compresto compression API |
+| `TINIFY_API_KEY_2` … `TINIFY_API_KEY_10` | Kunci Tinify tambahan (akun terpisah). Dipakai berurutan hanya setelah kunci sebelumnya habis/ditolak; satu bar per kunci di panel kuota |
 | `UPLOADCARE_PUBLIC_KEY` | Uploadcare public key |
+| `UPLOADCARE_TANGGAL_SIKLUS` | Tanggal reset siklus kuota Uploadcare (1–31; kosong = 1). Samakan dengan "Current period" di halaman billing Uploadcare |
 | `ILOVEAPI_PUBLIC_KEY` | iLoveAPI public key |
 | `ILOVEAPI_SECRET_KEY` | iLoveAPI secret key |
 | `WHIPDOC_API_KEY` | WhipDoc PDF compression |
