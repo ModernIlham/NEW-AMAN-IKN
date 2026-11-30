@@ -12,7 +12,7 @@
  * yang lolos saringan, dan `|| quotas[0]` menjatuhkannya ke Tinify yang
  * kuotanya nol.
  */
-import { URUTAN, URUTAN_PDF, entriAktif, layakPakai, ringkasAktif, sebabTampil, sisaKuota } from "./kompresiAktif";
+import { URUTAN, URUTAN_PDF, entriAktif, keteranganSiklus, layakPakai, ringkasAktif, sebabTampil, sisaKuota, tanggalSingkat } from "./kompresiAktif";
 
 const entri = (service, x = {}) => ({
   service, name: service, terpasang: true, limit: 500, used: 0, remaining: 500, ...x,
@@ -242,5 +242,29 @@ describe("sebab hanya tampil bila bisa ditindaklanjuti", () => {
   test("masukan hampa tidak meledak", () => {
     expect(sebabTampil(null)).toBe("");
     expect(sebabTampil(undefined)).toBe("");
+  });
+});
+
+describe("keterangan siklus — angka bisa dicocokkan dengan billing penyedia", () => {
+  const uc = { service: "uploadcare", terpasang: true, limit: 1000, satuan: "operasi",
+               reset_berikut: "2026-12-23" };
+
+  test("menyebut satuan dan tanggal reset", () => {
+    expect(keteranganSiklus(uc)).toBe("operasi · reset 23 Des 2026");
+  });
+
+  test("tanpa satuan tetap menyebut reset", () => {
+    expect(keteranganSiklus({ ...uc, satuan: undefined })).toBe("reset 23 Des 2026");
+  });
+
+  test("diam untuk layanan tanpa siklus, tak berkuota, atau belum dipasang", () => {
+    expect(keteranganSiklus({ ...uc, reset_berikut: undefined })).toBe("");
+    expect(keteranganSiklus({ ...uc, limit: -1 })).toBe("");
+    expect(keteranganSiklus({ ...uc, terpasang: false })).toBe("");
+  });
+
+  test("tanggal tak sah tak menghasilkan teks rusak", () => {
+    expect(tanggalSingkat("bukan-tanggal")).toBe("");
+    expect(tanggalSingkat("2026-13-01")).toBe("");
   });
 });

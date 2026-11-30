@@ -38,6 +38,34 @@ export function sebabTampil(entri) {
   return perluTindakan && e.alasan ? String(e.alasan) : "";
 }
 
+const BULAN_SINGKAT = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+                       "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+
+/** "2026-12-23" → "23 Des 2026"; "" bila tak terbaca. */
+export function tanggalSingkat(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+  if (!m) return "";
+  const bulan = BULAN_SINGKAT[Number(m[2]) - 1];
+  return bulan ? `${Number(m[3])} ${bulan} ${m[1]}` : "";
+}
+
+/**
+ * Keterangan satuan + siklus di bawah bar, mis. "operasi · reset 23 Des 2026".
+ *
+ * Laporan pemilik: bar Uploadcare menulis "723/1000" sementara situs Uploadcare
+ * menyatakan batas paket tercapai. Selain angkanya keliru, layar tak menyebut
+ * APA yang dihitung (Uploadcare menghitung OPERASI, bukan foto) maupun KAPAN
+ * kuota pulih (siklus Uploadcare 23 Nov – 23 Des, bukan tanggal 1). Tanpa dua
+ * hal itu bar tak bisa dicocokkan dengan halaman billing penyedia.
+ */
+export function keteranganSiklus(entri) {
+  const e = entri || {};
+  if (e.terpasang === false || Number(e.limit) < 0) return "";
+  const reset = tanggalSingkat(e.reset_berikut);
+  if (!reset) return "";
+  return e.satuan ? `${e.satuan} · reset ${reset}` : `reset ${reset}`;
+}
+
 /** Sisa kuota satu entri. Negatif = tak terbatas (Pillow lokal). */
 export function sisaKuota(entri) {
   const e = entri || {};

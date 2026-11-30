@@ -11,7 +11,7 @@ import os
 import base64
 import logging
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
@@ -27,7 +27,7 @@ media_router = APIRouter()
 
 # API Keys from environment
 from kompresi_diagnostik import catat_percobaan, ringkas_layanan
-from kompresi_rantai import URUTAN, layanan_aktif
+from kompresi_rantai import URUTAN, batas_akun_tercapai, layanan_aktif, periode_tagihan
 from tinify_service import optimalkan as optimalkan_tinify, status_kuota as status_tinify
 
 COMPRESTO_API_KEY = os.environ.get("COMPRESTO_API_KEY", "")
@@ -37,8 +37,41 @@ UPLOADCARE_PUBLIC_KEY = os.environ.get("UPLOADCARE_PUBLIC_KEY", "")
 SERVICE_LIMITS = {
     "tinify": 500,
     "compresto": 500,
-    "uploadcare": 1000,  # Free tier ~1000/month
+    # Uploadcare Free: 1.000 OPERASI per siklus — bukan 1.000 kompresi. Satu
+    # kompresi = unggah (1 operasi) + proses CDN `-/quality/smart/` yang belum
+    # ter-cache (1 operasi), jadi kapasitas nyatanya ±500 foto. Penghitung
+    # `used` layanan ini bersatuan OPERASI. (docs/billing: "Any incoming API
+    # request … is considered as 1 operation"; "1 operation for a non-cached
+    # request" pada CDN.)
+    "uploadcare": 1000,
 }
+
+#: Satuan penghitung per layanan — ditampilkan apa adanya di panel kuota.
+SATUAN_KUOTA = {"compresto": "kompresi", "uploadcare": "operasi"}
+
+
+def _tanggal_siklus(service: str) -> int:
+    """Tanggal reset kuota penyedia. Uploadcare memakai tanggal pendaftaran
+    akun (layar billing: "Current period: Nov 23 – Dec 23") — setel
+    `UPLOADCARE_TANGGAL_SIKLUS=23`. Tanpa setelan: tanggal 1 (bulan kalender)."""
+    if service != "uploadcare":
+        return 1
+    try:
+        return int(os.environ.get("UPLOADCARE_TANGGAL_SIKLUS", "1") or 1)
+    except ValueError:
+        return 1
+
+
+def periode_layanan(service: str, sekarang: datetime = None):
+    """`(kunci_db, mulai, reset_berikut)` siklus kuota layanan saat ini.
+
+    Kunci siklus tanggal 1 tetap "YYYY-MM" — dokumen kuota lama tetap terbaca.
+    """
+    hari_ini = (sekarang or datetime.now(timezone.utc)).date()
+    tanggal = _tanggal_siklus(service)
+    mulai, reset = periode_tagihan(hari_ini, tanggal)
+    kunci = mulai.strftime("%Y-%m") if mulai.day == 1 else mulai.isoformat()
+    return kunci, mulai, reset
 
 
 # ============================================================================
@@ -54,7 +87,7 @@ async def get_quota(service: str) -> dict:
         q = await status_tinify()
         # Kontrak lama selalu numerik. Status tak diketahui BUKAN sisa gratis.
         return {**q, "service": service, "used": q["used"] if q["used"] is not None else 500}
-    month = await get_current_month()
+    month = periode_layanan(service)[0]
     quota = await db.compression_quotas.find_one(
         {"service": service, "month": month}, {"_id": 0}
     )
@@ -63,15 +96,15 @@ async def get_quota(service: str) -> dict:
     return quota
 
 
-async def increment_quota(service: str):
-    """Increment usage count for a service."""
+async def increment_quota(service: str, jumlah: int = 1):
+    """Tambah pemakaian layanan (satuan: lihat `SATUAN_KUOTA`)."""
     if service == "tinify":
         raise ValueError("Anggaran Tinify harus direservasi melalui tinify_service")
-    month = await get_current_month()
+    month = periode_layanan(service)[0]
     await db.compression_quotas.update_one(
         {"service": service, "month": month},
         {
-            "$inc": {"used": 1},
+            "$inc": {"used": int(jumlah)},
             "$setOnInsert": {"limit": SERVICE_LIMITS.get(service, 500)},
         },
         upsert=True,
@@ -107,13 +140,19 @@ AMBANG_SISA_HABIS = 10
 TAHAN_LAJU = timedelta(minutes=15)
 
 
-async def tandai_penolakan_penyedia(service: str, kode_http: int) -> str:
-    """Catat penolakan 429/402. Mengembalikan "habis" atau "ditahan"."""
-    month = await get_current_month()
+async def tandai_penolakan_penyedia(service: str, kode_http: int,
+                                    pasti_habis: bool = False) -> str:
+    """Catat penolakan 429/402/403-batas-akun. Mengembalikan "habis" atau "ditahan".
+
+    `pasti_habis`: penyedia MENYATAKAN akunnya mencapai batas (Uploadcare 403
+    `AccountLimitsExceededError`) — habis sampai siklus berikutnya berapa pun
+    sisa menurut penghitung lokal, karena hanya penyedia yang tahu angkanya.
+    """
+    month = periode_layanan(service)[0]
     quota = await get_quota(service)
     batas = int(quota.get("limit") or SERVICE_LIMITS.get(service, 500))
     sisa = batas - int(quota.get("used") or 0)
-    if kode_http == 402 or sisa <= AMBANG_SISA_HABIS:
+    if pasti_habis or kode_http == 402 or sisa <= AMBANG_SISA_HABIS:
         await db.compression_quotas.update_one(
             {"service": service, "month": month},
             {"$max": {"used": batas},
@@ -227,6 +266,15 @@ def _sekarang() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+_BULAN_SINGKAT = ("Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+                  "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+
+
+def _tanggal_id(tgl) -> str:
+    """'23 Des 2026' — tanggal reset kuota di kalimat layar."""
+    return f"{tgl.day} {_BULAN_SINGKAT[tgl.month - 1]} {tgl.year}"
+
+
 def _alasan_http(response) -> str:
     """Terjemahkan status HTTP jadi kalimat yang berguna bagi operator.
 
@@ -253,11 +301,13 @@ def _alasan_http(response) -> str:
     return f"{dasar}{(' — ' + cuplikan) if cuplikan else ''}"
 
 
-async def _catat_penolakan(service: str, response) -> None:
+async def _catat_penolakan(service: str, response, pasti_habis: bool = False) -> None:
     """Penolakan batas/tagihan penyedia → tandai, lalu jelaskan di diagnostik."""
     kode = response.status_code
-    hasil = await tandai_penolakan_penyedia(service, kode)
-    alasan = ("Penyedia menyatakan kuota habis — beralih ke layanan berikutnya sampai bulan depan"
+    hasil = await tandai_penolakan_penyedia(service, kode, pasti_habis=pasti_habis)
+    reset = periode_layanan(service)[2]
+    alasan = (f"Penyedia menyatakan kuota habis — beralih ke layanan berikutnya sampai "
+              f"{_tanggal_id(reset)}"
               if hasil == "habis" else
               f"Batas laju layanan tercapai — ditahan {int(TAHAN_LAJU.total_seconds() // 60)} menit, "
               "sementara itu memakai layanan berikutnya")
@@ -304,13 +354,21 @@ async def compress_with_compresto(image_bytes: bytes) -> Optional[bytes]:
 
 
 async def compress_with_uploadcare(image_bytes: bytes) -> Optional[bytes]:
-    """Compress using Uploadcare Upload API + CDN transformations."""
+    """Kompresi via Upload API Uploadcare + transformasi CDN.
+
+    Penghitung lokal bersatuan OPERASI, sama dengan meteran Uploadcare: tiap
+    permintaan Upload API yang sampai ke penyedia = 1 operasi (termasuk yang
+    ditolak — dasbor Uploadcare terus menghitung melewati 1.000), dan tiap
+    permintaan CDN yang memproses gambar baru = 1 operasi. Dulu yang dihitung
+    hanya kompresi SUKSES (1 per foto): layar menulis sisa 723 sementara
+    Uploadcare mencatat 1.453 operasi dan menangguhkan akun.
+    """
     if not UPLOADCARE_PUBLIC_KEY:
         return None
     if not await is_quota_available("uploadcare"):
         logger.info("Uploadcare quota exhausted")
         catat_percobaan("uploadcare", False, waktu=_sekarang(),
-                        alasan="Kuota bulanan sudah habis")
+                        alasan="Kuota operasi siklus ini sudah habis")
         return None
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
@@ -323,9 +381,16 @@ async def compress_with_uploadcare(image_bytes: bytes) -> Optional[bytes]:
                 },
                 files={"file": ("photo.jpg", image_bytes, "image/jpeg")},
             )
-            if response.status_code in (402, 429):
+            await increment_quota("uploadcare")          # operasi unggah
+            try:
+                isi_tolak = response.text if response.status_code != 200 else ""
+            except Exception:
+                isi_tolak = ""
+            if response.status_code in (402, 429) or batas_akun_tercapai(
+                    response.status_code, isi_tolak):
                 logger.warning(f"Uploadcare menolak {response.status_code}")
-                await _catat_penolakan("uploadcare", response)
+                await _catat_penolakan("uploadcare", response,
+                                       pasti_habis=response.status_code == 403)
                 return None
             if response.status_code != 200:
                 logger.warning(f"Uploadcare upload error: {response.status_code}")
@@ -343,7 +408,7 @@ async def compress_with_uploadcare(image_bytes: bytes) -> Optional[bytes]:
             cdn_url = f"https://ucarecdn.com/{file_id}/-/quality/smart/-/format/jpeg/"
             dl_response = await client.get(cdn_url)
             if dl_response.status_code == 200:
-                await increment_quota("uploadcare")
+                await increment_quota("uploadcare")      # operasi proses CDN
                 catat_percobaan("uploadcare", True, waktu=_sekarang())
                 return dl_response.content
             else:
@@ -520,11 +585,29 @@ def _terapkan_penolakan(ringkas: dict, quota: dict) -> dict:
             "alasan": (f"Batas laju penyedia — ditahan sampai {ditahan.strftime('%H:%M')} UTC; "
                        "sementara memakai layanan berikutnya")})
     elif quota.get("ditutup_penyedia") and ringkas.get("remaining", 1) <= 0:
+        reset = ringkas.get("reset_berikut")
+        sampai = (f" sampai {_tanggal_id(date.fromisoformat(reset))}" if reset else "")
         ringkas.update({
             "status": "kuota", "available": False, "tersedia": False,
             "kode_http": quota.get("ditutup_penyedia"),
-            "alasan": "Penyedia menyatakan kuota bulan ini habis — memakai layanan berikutnya"})
+            "alasan": (f"Penyedia menyatakan batas paket tercapai — memakai layanan "
+                       f"berikutnya{sampai}")})
+    elif ringkas.get("terpasang") and ringkas.get("remaining", 1) <= 0 and ringkas.get("reset_berikut"):
+        # Habis menurut penghitung lokal (penyedia belum sempat menolak).
+        ringkas.update({
+            "status": "kuota", "available": False, "tersedia": False,
+            "alasan": (f"Kuota {ringkas.get('satuan', '')} siklus ini habis — memakai layanan "
+                       f"berikutnya sampai {_tanggal_id(date.fromisoformat(ringkas['reset_berikut']))}")})
     return ringkas
+
+
+def _info_siklus(service: str) -> dict:
+    """Satuan + siklus tagihan untuk panel: "reset 23 Des" harus sama dengan
+    tanggal di situs penyedia, bukan selalu tanggal 1."""
+    _, mulai, reset = periode_layanan(service)
+    return {"satuan": SATUAN_KUOTA.get(service, "kompresi"),
+            "periode_mulai": mulai.isoformat(), "reset_berikut": reset.isoformat(),
+            "tanggal_siklus": _tanggal_siklus(service)}
 
 
 @media_router.get("/compression-quotas")
@@ -560,7 +643,7 @@ async def get_all_compression_quotas(_user: dict = Depends(require_user)):
     r = ringkas_layanan("compresto", bool(COMPRESTO_API_KEY),
                         compresto_quota["used"], SERVICE_LIMITS["compresto"])
     r.update({"name": "Compresto", "available": r["tersedia"],
-              "terpasang": bool(COMPRESTO_API_KEY), "month": month})
+              "terpasang": bool(COMPRESTO_API_KEY), "month": month, **_info_siklus("compresto")})
     quotas.append(_terapkan_penolakan(r, compresto_quota))
 
     # Uploadcare
@@ -568,7 +651,7 @@ async def get_all_compression_quotas(_user: dict = Depends(require_user)):
     r = ringkas_layanan("uploadcare", bool(UPLOADCARE_PUBLIC_KEY),
                         uploadcare_quota["used"], SERVICE_LIMITS["uploadcare"])
     r.update({"name": "Uploadcare", "available": r["tersedia"],
-              "terpasang": bool(UPLOADCARE_PUBLIC_KEY), "month": month})
+              "terpasang": bool(UPLOADCARE_PUBLIC_KEY), "month": month, **_info_siklus("uploadcare")})
     quotas.append(_terapkan_penolakan(r, uploadcare_quota))
 
     # Pillow (always available, unlimited)

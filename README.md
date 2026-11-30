@@ -754,6 +754,9 @@ SENDER_EMAIL=noreply@domain.com
 JWT_SECRET=your_secret_key
 COMPRESTO_API_KEY=xxx
 UPLOADCARE_PUBLIC_KEY=xxx
+# Tanggal reset kuota Uploadcare (lihat "Current period" di app.uploadcare.com/billing).
+# Kosong = tanggal 1. Kuota Uploadcare dihitung dalam OPERASI: 1 foto = 2 operasi.
+UPLOADCARE_TANGGAL_SIKLUS=23
 ILOVEAPI_PUBLIC_KEY=xxx
 ILOVEAPI_SECRET_KEY=xxx
 WHIPDOC_API_KEY=xxx

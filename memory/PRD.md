@@ -728,6 +728,7 @@ Quota tracking per service per bulan di MongoDB.
 | `JWT_SECRET` | Secret key untuk JWT token |
 | `COMPRESTO_API_KEY` | Compresto compression API |
 | `UPLOADCARE_PUBLIC_KEY` | Uploadcare public key |
+| `UPLOADCARE_TANGGAL_SIKLUS` | Tanggal reset siklus kuota Uploadcare (1–31; kosong = 1). Samakan dengan "Current period" di halaman billing Uploadcare |
 | `ILOVEAPI_PUBLIC_KEY` | iLoveAPI public key |
 | `ILOVEAPI_SECRET_KEY` | iLoveAPI secret key |
 | `WHIPDOC_API_KEY` | WhipDoc PDF compression |
