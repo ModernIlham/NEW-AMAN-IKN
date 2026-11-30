@@ -42,3 +42,20 @@ test("kegagalan total tidak di-cache: mount berikutnya mencoba lagi", async () =
   await waitFor(() => expect(screen.getByTestId("kuota-indikator")).toHaveTextContent("934"));
   expect(axios.get).toHaveBeenCalledTimes(4);
 });
+
+test("Tinify beberapa kunci = SATU bar bernama 'Tinify' dengan satu ruas per kunci", () => {
+  const { PanelKuota } = require("../TinifyQuotaIndicator");
+  const ruas = (urutan, used) => ({ urutan, akhiran_kunci: "", used, limit: 500, remaining: 500 - used,
+                                    status: "ok", tersedia: true });
+  const tinify = { service: "tinify", name: "Tinify", terpasang: true, used: 401, limit: 2000,
+                   remaining: 1599, status: "ok",
+                   segmen: [ruas(1, 401), ruas(2, 0), ruas(3, 0), ruas(4, 0)] };
+  render(<PanelKuota imageQuotas={[tinify]} pdfQuotas={[]} aktifGambar="tinify" aktifPdf="" />);
+  const baris = screen.getByTestId("kuota-baris-tinify");
+  expect(baris).toHaveTextContent("Tinify");
+  expect(baris).toHaveTextContent("1599/2000");
+  expect(screen.getAllByTestId(/^kuota-ruas-/)).toHaveLength(4);
+  // Ruas pertama terisi 80,2 % (401/500); ruas lain kosong.
+  expect(screen.getByTestId("kuota-ruas-1").firstChild).toHaveStyle("width: 80.2%");
+  expect(screen.getByTestId("kuota-ruas-2").firstChild).toHaveStyle("width: 0%");
+});
