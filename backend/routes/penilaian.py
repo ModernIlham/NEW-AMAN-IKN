@@ -20,7 +20,7 @@ from report_filters import active_asset_filter
 from shared_utils import (
     filter_aset_perhitungan, kode_satker_user, log_audit,
     pastikan_akses_aset, scope_query_aset, scope_query_field_satker,
-    ensure_activity_not_sealed)
+    ensure_periode_terbuka)
 from penilaian_utils import (
     MASA_MANFAAT_DEFAULT, rekap_penyusutan, validate_masa_manfaat,
     DAMPAK_MASA_MANFAAT, DOKUMEN_KOREKSI, JENIS_KOREKSI_NILAI,
@@ -349,12 +349,14 @@ async def _proyeksi_master_revaluasi(koreksi: dict, oleh: str) -> bool:
     asset_id = koreksi.get("asset_id")
     if not asset_id:
         return False
-    # Kunci kegiatan disahkan (423) berlaku juga untuk proyeksi revaluasi —
-    # semua jalur mutasi aset wajib melewatinya (shared_utils).
+    # Gerbang tutup buku (423) — lihat shared_utils.ensure_periode_terbuka:
+    # revaluasi adalah peristiwa nilai berdokumen sesudah sensus, dibukukan
+    # pada tanggal dokumennya; ditolak hanya bila periode itu sudah dikunci.
     _a = await db.assets.find_one({"id": asset_id},
                                   {"_id": 0, "activity_id": 1})
     if _a:
-        await ensure_activity_not_sealed(_a.get("activity_id"))
+        await ensure_periode_terbuka(koreksi.get("tanggal_dokumen"),
+                                     _a.get("activity_id"))
     now = datetime.now(timezone.utc).isoformat()
     proj = build_asset_revaluasi_projection(koreksi, now)
     updated = await db.assets.find_one_and_update(

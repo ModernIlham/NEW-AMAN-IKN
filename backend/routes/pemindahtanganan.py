@@ -341,7 +341,7 @@ async def transisi_pt(usulan_id: str, payload: TransisiPtIn,
         # anti-ganda catat_mutasi_bmn hanya per (asset_id, kode_transaksi,
         # ref_id), dan ref_id usulan ≠ ref_id PT sehingga lolos → saldo CaLBMN
         # dobel. Pola `terproyeksi` yang sama dipakai penggunaan.py/penghapusan.py.
-        from shared_utils import catat_mutasi_bmn
+        from shared_utils import catat_mutasi_bmn, kode_keluar_aset
         kode_trx = "303" if res.get("bentuk") == "hibah" else "301"
         for a_row in res.get("aset") or []:
             if a_row.get("asset_id") not in terproyeksi:
@@ -351,7 +351,8 @@ async def transisi_pt(usulan_id: str, payload: TransisiPtIn,
                 {"_id": 0, "asset_code": 1, "NUP": 1, "purchase_price": 1,
                  "nilai_wajar_terakhir": 1})
             await catat_mutasi_bmn({
-                "asset_id": a_row.get("asset_id"), "kode_transaksi": kode_trx,
+                "asset_id": a_row.get("asset_id"),
+                "kode_transaksi": await kode_keluar_aset(a_row.get("asset_id"), kode_trx),
                 "kode_barang": str((aset or {}).get("asset_code") or ""),
                 "nup": str((aset or {}).get("NUP") or ""),
                 "tanggal_buku": (str(res.get("tanggal_sk_penghapusan") or "")

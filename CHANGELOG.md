@@ -18,6 +18,27 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1174] BMN dihentikan keluar lewat kode 39x; tutup buku per periode — 2026-11-30
+
+- **Keputusan pemilik** atas dua temuan review siklus (#1173).
+- **BMN dihentikan tak lagi dikurangkan dua kali.** Usul serah BMN idle dan
+  henti guna mandiri menjurnal 401 (aset keluar dari Aset Tetap ke kelompok
+  BMN Dihentikan / Aset Lain-lain). Jalan keluar berikutnya kini memakai kode
+  kelompok itu sesuai registry kode SIMAK: serah ke Pengelola / alih status
+  → 392 (bukan 302), penghapusan → 391 (bukan 301), hibah → 393 (bukan 303).
+  Aset yang sudah digunakan kembali (402) memakai kode 30x biasa. Tabel
+  rincian mutasi Aset Tetap di CaLBMN tidak lagi menghitung 192/39x.
+- **Kunci periode menggantikan segel kegiatan** untuk kapitalisasi
+  pemeliharaan dan revaluasi. Segel kegiatan inventarisasi melindungi hasil
+  sensus dan dokumen bertanda tangannya; transaksi nilai berdokumen sesudahnya
+  dibukukan pada periode terjadinya dan hanya ditolak (423) bila periode
+  pelaporan untuk tanggal transaksi itu sudah dikunci. Pemeriksaan kapitalisasi
+  kini terjadi sebelum penanda "diposting", sehingga penolakan tidak membuat
+  catatan macet.
+- Uji siklus bertambah 6 skenario (idle diserahkan, henti guna → hapus,
+  digunakan kembali → hapus, tabel CaLBMN, kegiatan disahkan, periode
+  terkunci).
+
 ## [#1173] Uji siklus BMN ujung-ke-ujung + perbaikan nilai Buku Barang — 2026-11-30
 
 - **Permintaan pemilik**: review pengujian dari pengadaan sampai akhir siklus
