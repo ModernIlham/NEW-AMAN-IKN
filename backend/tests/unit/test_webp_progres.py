@@ -451,9 +451,32 @@ async def test_round_robin_memberi_giliran_semua_sumber_termasuk_inline(monkeypa
     monkeypatch.setattr(wc, "_sumber_berikut", 0)
     monkeypatch.setattr(wc, "_proses_satu", gridfs)
     monkeypatch.setitem(sys.modules, "foto_inline_optimizer", SimpleNamespace(proses_satu=inline))
-    for _ in range(len(wc.SUMBER) + 2):
+    pertama = [s["nama"] for s in wc.SUMBER if "ambang_hemat" not in s] + ["inline"]
+    for _ in range(len(pertama) + 1):
         assert await wc.konversi_satu(cadangan=50) == "sukses"
-    assert giliran == [s["nama"] for s in wc.SUMBER] + ["inline", wc.SUMBER[0]["nama"]]
+    # Lapis pertama (belum pernah ditangani Tinify) bergiliran sendiri; kompres
+    # ulang foto yang SUDAH ditangani tak mendapat giliran selama lapis ini ada kerja.
+    assert giliran == pertama + [pertama[0]]
+
+
+@pytest.mark.asyncio
+async def test_kompres_ulang_hanya_bila_konversi_pertama_kosong(monkeypatch):
+    giliran = []
+
+    async def gridfs(sumber, cadangan=0, lokal_saja=False, hanya_perlu_tinify=False):
+        if hanya_perlu_tinify:
+            return None
+        giliran.append(sumber["nama"])
+        return "sukses" if "ambang_hemat" in sumber else None
+    monkeypatch.setattr(wc, "_sumber_berikut", 0)
+    monkeypatch.setattr(wc, "_ulang_berikut", 0)
+    monkeypatch.setattr(wc, "_proses_satu", gridfs)
+    monkeypatch.setitem(sys.modules, "foto_inline_optimizer",
+                        SimpleNamespace(proses_satu=AsyncMock(return_value=None)))
+    assert await wc.konversi_satu() == "sukses"
+    pertama = [s["nama"] for s in wc.SUMBER if "ambang_hemat" not in s]
+    assert giliran[:len(pertama)] == pertama            # seluruh lapis pertama dicek dulu
+    assert giliran[len(pertama)] == "aset_ulang"
 
 
 @pytest.mark.asyncio
@@ -707,7 +730,7 @@ async def test_loop_tanpa_kuota_tinify_tetap_jalan_mode_lokal(monkeypatch, sisa,
         await wc._loop()
     assert kerja.await_args.kwargs["lokal_saja"] is lokal
     # tidur[0] = jeda awal startup; tidur[1] = jeda sesudah satu giliran.
-    assert tidur[1] == wc.JEDA_ANTAR_FOTO           # ada kerja → lanjut cepat
+    assert tidur[1] == wc.tempo_kerja(datetime.now(timezone.utc))[1]   # ada kerja → lanjut cepat
 
 
 

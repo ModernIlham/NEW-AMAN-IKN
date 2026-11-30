@@ -177,5 +177,16 @@ class TestLoopTerpasang:
         """Cicilan hanya boleh jalan saat sepi — jangan sampai perubahan ini
         membuatnya bekerja di jam sibuk."""
         loop = self._src().split("async def _loop", 1)[1]
-        assert "aplikasi_idle(IDLE_DETIK)" in loop
+        # Ambang sepi kini dinamis (lebih singkat di hari terakhir bulan),
+        # tetapi TETAP gerbang sepi — bukan dihapus.
+        assert "aplikasi_idle(detik_sepi)" in loop
         assert "_pegang_lease()" in loop
+
+    def test_tempo_akhir_bulan_tetap_menunggu_sepi(self):
+        import webp_converter as wc
+        from datetime import datetime, timezone
+        sepi, jeda = wc.tempo_kerja(datetime(2026, 11, 30, 12, tzinfo=timezone.utc))
+        assert 0 < sepi <= wc.IDLE_DETIK and 0 < jeda <= wc.JEDA_ANTAR_FOTO
+        assert (sepi, jeda) == (wc.IDLE_DETIK_AKHIR_BULAN, wc.JEDA_FOTO_AKHIR_BULAN)
+        assert wc.tempo_kerja(datetime(2026, 11, 29, 12, tzinfo=timezone.utc)) == (
+            wc.IDLE_DETIK, wc.JEDA_ANTAR_FOTO)

@@ -53,6 +53,12 @@ logger = logging.getLogger(__name__)
 AKTIF = os.environ.get("WEBP_KONVERSI_AKTIF", "1") != "0"
 IDLE_DETIK = float(os.environ.get("WEBP_IDLE_DETIK", "90"))
 JEDA_ANTAR_FOTO = float(os.environ.get("WEBP_JEDA_FOTO", "8"))
+# Hari TERAKHIR bulan: sisa kuota Tinify hangus tengah malam UTC. Permintaan
+# pemilik: "maksimalkan sisa semua kuota tinify saat ini" — tempo dipercepat
+# (sepi lebih singkat, jeda antarfoto lebih pendek) agar sisa kuota terpakai
+# untuk foto yang belum ditangani Tinify sebelum hangus.
+IDLE_DETIK_AKHIR_BULAN = float(os.environ.get("WEBP_IDLE_DETIK_AKHIR_BULAN", "30"))
+JEDA_FOTO_AKHIR_BULAN = float(os.environ.get("WEBP_JEDA_FOTO_AKHIR_BULAN", "2"))
 JEDA_CEK = float(os.environ.get("WEBP_JEDA_CEK", "30"))
 JEDA_SELESAI = float(os.environ.get("WEBP_JEDA_SELESAI", "600"))
 KUOTA_SISA_MIN = int(os.environ.get("WEBP_KUOTA_SISA_MIN", "50"))
@@ -94,6 +100,7 @@ AMBANG_HEMAT_ULANG = AMBANG_HEMAT_PERSEN
 WIB = timezone(timedelta(hours=7))
 VERSI_PROGRES = 2
 _sumber_berikut = 0
+_ulang_berikut = 0
 
 
 # ───────────────────────── helper murni (mudah diuji) ─────────────────────────
@@ -119,6 +126,17 @@ def ambang_kuota_sisa(sekarang, ambang_normal=None) -> int:
     """
     normal = KUOTA_SISA_MIN if ambang_normal is None else int(ambang_normal)
     return 0 if hari_terakhir_bulan(sekarang) else normal
+
+
+def tempo_kerja(sekarang) -> tuple:
+    """`(detik_sepi, jeda_antar_foto)` untuk saat ini. MURNI.
+
+    Hari terakhir bulan (UTC, sama dengan periode kuota Tinify) → tempo cepat;
+    selain itu tempo normal yang ramah pengguna."""
+    if hari_terakhir_bulan(sekarang):
+        return (min(IDLE_DETIK, IDLE_DETIK_AKHIR_BULAN),
+                min(JEDA_ANTAR_FOTO, JEDA_FOTO_AKHIR_BULAN))
+    return IDLE_DETIK, JEDA_ANTAR_FOTO
 
 
 def hemat_persen(ukuran_lama, ukuran_baru) -> float:
@@ -618,7 +636,6 @@ async def konversi_satu(cadangan=0, lokal_saja=False) -> str:
     `lokal_saja`: Tinify tak bisa melayani — hanya konversi PERTAMA
     (JPEG/PNG→WebP) via Pillow, untuk GridFS maupun foto inline; kompres ulang
     WebP menunggu kuota Tinify."""
-    global _sumber_berikut
     from foto_inline_optimizer import proses_satu as proses_inline
     if not lokal_saja:
         # Kuota Tinify ADA: foto bertanda `perlu_tinify` (dikonversi jalur
@@ -628,18 +645,28 @@ async def konversi_satu(cadangan=0, lokal_saja=False) -> str:
             hasil = await _proses_satu(sumber, cadangan=cadangan, hanya_perlu_tinify=True)
             if hasil is not None:
                 return hasil
-    jumlah = len(SUMBER) + 1
-    for _ in range(jumlah):
-        idx = _sumber_berikut % jumlah
-        _sumber_berikut = (idx + 1) % jumlah
-        if idx == len(SUMBER):
-            lokal = {"lokal_saja": True} if lokal_saja else {}
-            hasil = await proses_inline(cadangan=cadangan, masih_berwenang=_lease_masih_milik,
-                                        **lokal)
-        else:
-            hasil = await _proses_satu(SUMBER[idx], cadangan=cadangan, lokal_saja=lokal_saja)
-        if hasil is not None:
-            return hasil
+    # Dua lapis giliran. Lapis PERTAMA: foto yang BELUM pernah ditangani
+    # Tinify (konversi pertama GridFS + foto inline). Lapis KEDUA: kompres
+    # ulang foto WebP yang sudah ditangani — hanya bila lapis pertama kosong.
+    # Dulu keduanya bergiliran rata, sehingga kuota yang terbatas ikut habis
+    # untuk foto yang SUDAH ditangani Tinify sementara foto lama yang belum
+    # pernah ditangani masih mengantre (permintaan pemilik 30 Nov 2026).
+    INLINE = len(SUMBER)
+    pertama = [i for i, s in enumerate(SUMBER) if "ambang_hemat" not in s] + [INLINE]
+    ulang = [i for i, s in enumerate(SUMBER) if "ambang_hemat" in s]
+    for lapis, attr in ((pertama, "_sumber_berikut"), (ulang, "_ulang_berikut")):
+        mulai = globals()[attr]
+        for langkah in range(len(lapis)):
+            idx = lapis[(mulai + langkah) % len(lapis)]
+            globals()[attr] = (mulai + langkah + 1) % len(lapis)
+            if idx == INLINE:
+                lokal = {"lokal_saja": True} if lokal_saja else {}
+                hasil = await proses_inline(cadangan=cadangan, masih_berwenang=_lease_masih_milik,
+                                            **lokal)
+            else:
+                hasil = await _proses_satu(SUMBER[idx], cadangan=cadangan, lokal_saja=lokal_saja)
+            if hasil is not None:
+                return hasil
     return "kosong"
 
 
@@ -720,7 +747,8 @@ async def _loop():
                 await asyncio.sleep(300); continue
             if not await _pegang_lease():
                 await asyncio.sleep(JEDA_CEK); continue
-            if not await activity_tracker.aplikasi_idle(IDLE_DETIK):
+            detik_sepi, jeda_foto = tempo_kerja(datetime.now(timezone.utc))
+            if not await activity_tracker.aplikasi_idle(detik_sepi):
                 await asyncio.sleep(JEDA_CEK); continue        # ada aktivitas → tahan
 
             kerja = False
@@ -754,7 +782,7 @@ async def _loop():
             if await _lease_masih_milik() and (await _thumb_batch()) in ("sukses", "lewat"):
                 kerja = True
 
-            await asyncio.sleep(JEDA_ANTAR_FOTO if kerja else JEDA_SELESAI)
+            await asyncio.sleep(jeda_foto if kerja else JEDA_SELESAI)
         except asyncio.CancelledError:
             raise
         except Exception as e:
