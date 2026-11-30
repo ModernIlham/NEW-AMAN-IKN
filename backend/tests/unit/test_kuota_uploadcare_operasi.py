@@ -171,23 +171,45 @@ def test_rantai_kunci_tinify_tambahan_sebelum_compresto():
     assert layanan_aktif(kuota) == "tinify_3"
 
 
-def test_panel_satu_baris_per_kunci_tinify(rig, monkeypatch):
+def test_panel_tinify_SATU_bar_bersegmen_per_kunci(rig, monkeypatch):
+    """Permintaan pemilik: satu bar "Tinify" berisi jumlah seluruh kuota, dengan
+    garis pada ruasnya — `segmen` membawa pemakaian tiap kunci."""
     import tinify_service
 
     async def semua():
         base = {"limit": 500, "month": "2026-11", "retry_at": None, "provider_used": 0,
                 "anggaran_konservatif": True}
-        return [{**base, "urutan": 1, "akhiran_kunci": "dmb2", "used": 500, "remaining": 0,
-                 "tersedia": False, "status": "kuota"},
-                {**base, "urutan": 2, "akhiran_kunci": "vvC7", "used": 0, "remaining": 500,
+        return [{**base, "urutan": 1, "akhiran_kunci": "dmb2", "used": 401, "remaining": 99,
+                 "tersedia": True, "status": "ok"},
+                {**base, "urutan": 2, "akhiran_kunci": "P3PN", "used": 0, "remaining": 500,
+                 "tersedia": True, "status": "ok"},
+                {**base, "urutan": 4, "akhiran_kunci": "2c8L", "used": 0, "remaining": 500,
                  "tersedia": True, "status": "ok"}]
     monkeypatch.setattr(tinify_service, "status_kuota_semua", semua)
 
     async def run():
         hasil = await media.get_all_compression_quotas(_user={"role": "admin"})
         tin = [q for q in hasil["quotas"] if q["service"].startswith("tinify")]
-        assert [(q["service"], q["name"], q["remaining"]) for q in tin] == [
-            ("tinify", "Tinify 1 (…dmb2)", 0), ("tinify_2", "Tinify 2 (…vvC7)", 500)]
-        assert "habis" in tin[0]["alasan"] and tin[0]["reset_berikut"]
-        assert hasil["aktif"] == "tinify_2"
+        assert len(tin) == 1
+        t = tin[0]
+        assert (t["name"], t["used"], t["limit"], t["remaining"]) == ("Tinify", 401, 1500, 1099)
+        assert [(g["urutan"], g["used"], g["limit"]) for g in t["segmen"]] == [
+            (1, 401, 500), (2, 0, 500), (4, 0, 500)]
+        assert hasil["aktif"] == "tinify"
+    asyncio.run(run())
+
+
+def test_panel_tinify_habis_hanya_bila_SEMUA_kunci_habis(rig, monkeypatch):
+    import tinify_service
+
+    async def semua():
+        return [{"urutan": n, "akhiran_kunci": "", "used": u, "remaining": 500 - u,
+                 "tersedia": u < 500, "status": "ok" if u < 500 else "kuota"}
+                for n, u in ((1, 500), (2, 500))]
+    monkeypatch.setattr(tinify_service, "status_kuota_semua", semua)
+
+    async def run():
+        t = next(q for q in (await media.get_all_compression_quotas(_user={}))["quotas"]
+                 if q["service"] == "tinify")
+        assert t["status"] == "kuota" and t["remaining"] == 0 and "seluruh kunci" in t["alasan"]
     asyncio.run(run())

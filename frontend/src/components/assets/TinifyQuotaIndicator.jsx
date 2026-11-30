@@ -85,6 +85,38 @@ function useKuota() {
 }
 
 /**
+ * Satu bar untuk BEBERAPA kunci Tinify — satu ruas per kunci, dipisah garis.
+ *
+ * Permintaan pemilik: "cukup buat 1 bar saja dengan jumlah seluruh quota, akan
+ * tetapi berikan garis pada ruas barnya agar tau sudah mencapai mana". Tiap
+ * ruas terisi menurut pemakaian KUNCINYA sendiri (bukan satu isian rata dari
+ * kiri), sehingga terlihat kunci mana yang sedang terpakai dan mana yang masih
+ * utuh — juga bila suatu kunci terpakai di luar urutan.
+ */
+function BarBersegmen({ segmen }) {
+  return (
+    <div className="flex-1 h-1.5 bg-slate-700 rounded-full overflow-hidden flex"
+         data-testid="kuota-bar-bersegmen">
+      {segmen.map((g, i) => {
+        const batas = Number(g.limit) || 0;
+        const pakai = Number(g.used);
+        const persen = batas > 0 && Number.isFinite(pakai) ? Math.min(100, (pakai / batas) * 100) : 0;
+        const warna = getStatusColors(persen).bar;
+        return (
+          <div key={g.urutan ?? i}
+               className={`relative flex-1 h-full ${i ? "border-l border-slate-900" : ""}`}
+               title={`Kunci ${g.urutan}${g.akhiran_kunci ? ` (…${g.akhiran_kunci})` : ""}: `
+                 + (Number.isFinite(pakai) ? `terpakai ${pakai}/${batas}` : "belum dapat dipastikan")}
+               data-testid={`kuota-ruas-${g.urutan}`}>
+            <div className={`h-full ${warna}`} style={{ width: `${persen}%` }} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
  * Satu baris layanan — dipakai rantai GAMBAR maupun PDF supaya keduanya tampil
  * dengan aturan yang sama persis (itu memang tuntutannya: satu aturan untuk
  * satu aplikasi utuh).
@@ -110,9 +142,13 @@ function BarisLayanan({ q, aktif }) {
     <div data-testid={`kuota-baris-${q.service}`}>
       <div className={`flex items-center gap-2 ${belumDisetel ? "opacity-45" : ""}`}>
         <span className="text-[11px] text-slate-400 w-24 truncate" title={q.name}>{q.name}</span>
-        <div className="flex-1 h-1.5 bg-slate-700 rounded-full overflow-hidden">
-          <div className={`h-full ${colors.bar}`} style={{ width: `${Math.min(pct, 100)}%` }} />
-        </div>
+        {Array.isArray(q.segmen) && q.segmen.length > 1 ? (
+          <BarBersegmen segmen={q.segmen} />
+        ) : (
+          <div className="flex-1 h-1.5 bg-slate-700 rounded-full overflow-hidden">
+            <div className={`h-full ${colors.bar}`} style={{ width: `${Math.min(pct, 100)}%` }} />
+          </div>
+        )}
         {iniAktif && (
           <span className="text-[9px] px-1 py-px rounded bg-emerald-500/20 text-emerald-300 whitespace-nowrap"
                 data-testid="kuota-penanda-aktif">dipakai</span>
@@ -154,7 +190,7 @@ function BarisLayanan({ q, aktif }) {
 
 // Panel rincian kuota — dipakai popover desktop DAN HP supaya informasinya
 // identik dari pintu mana pun dibuka.
-function PanelKuota({ imageQuotas, pdfQuotas, aktifGambar, aktifPdf }) {
+export function PanelKuota({ imageQuotas, pdfQuotas, aktifGambar, aktifPdf }) {
   return (
     <div className="p-3 space-y-3">
       <div>

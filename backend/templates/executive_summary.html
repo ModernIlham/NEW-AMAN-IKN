@@ -867,15 +867,13 @@
                 '#10b981', 'hier-hijau', 'legend-hijau', '') }}
 
 {% if preview and pengguna_hier|length > 0 %}<div class="separator">Distribusi Per Pengguna</div>{% endif %}
-{#- Teks catatannya dirakit di Python, bukan di sini: tingginya ikut
-    dikurangkan dari jatah halaman, dan yang merakitnya harus yang sama dengan
-    yang mengukurnya. Catatan yang tumbuh sebaris di templat tanpa diketahui
-    penghitung halaman membuat lembarnya meluber tepat sebanyak baris itu. -#}
+{#- Tanpa catatan kaki (permintaan pemilik). Bila kelak ditambah lagi, rakit
+    teksnya di Python dan kurangkan tingginya dari jatah halaman — catatan yang
+    tumbuh di templat tanpa diketahui penghitung halaman membuat lembar meluber. -#}
 {{ halaman_dist(pengguna_hier, rencana_peg, pengguna_total,
                 pengguna_jenjang_label, 'Distribusi Per Pengguna',
                 'Nama Pengguna', 'pengguna', '#0ea5e9', 'hier-langit',
-                'legend-langit',
-                catatan_pengguna) }}
+                'legend-langit', '') }}
 
 {% if preview %}<div class="separator">Analisis Lanjutan, Tim & Cakupan</div>{% endif %}
 

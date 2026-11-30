@@ -616,36 +616,47 @@ async def get_all_compression_quotas(_user: dict = Depends(require_user)):
     month = await get_current_month()
     quotas = []
 
-    # Tinify — SATU BARIS PER KUNCI. Tiap kunci adalah akun Tinify sendiri
-    # (500 kompresi/bulan); rantai memakai kunci berikutnya hanya bila kunci
-    # sebelumnya habis. Permintaan pemilik: "batas bar masing-masing API".
+    # Tinify — SATU BAR untuk seluruh kunci (permintaan pemilik 30 Nov 2026:
+    # "cukup buat 1 bar saja dengan jumlah seluruh quota, akan tetapi berikan
+    # garis pada ruas barnya"). Batas = 500 × jumlah kunci; `segmen` membawa
+    # pemakaian tiap kunci supaya layar menggambar satu ruas per akun — terlihat
+    # sudah sampai kunci ke berapa. Rantai tetap memakai kunci berikutnya hanya
+    # bila kunci sebelumnya habis (lihat tinify_service.optimalkan).
     from tinify_service import status_kuota_semua
     from kompresi_rantai import periode_tagihan
-    hari_ini = datetime.now(timezone.utc).date()
-    _, reset_tinify = periode_tagihan(hari_ini, 1)
+    _, reset_tinify = periode_tagihan(datetime.now(timezone.utc).date(), 1)
     akun_tinify = await status_kuota_semua()
-    banyak = len(akun_tinify) > 1
-    for q in akun_tinify or [None]:
-        q = q or {"used": None, "remaining": 0, "tersedia": False,
-                  "status": "tidak_tersedia", "urutan": 1, "akhiran_kunci": ""}
-        n = q["urutan"]
-        nama = (f"Tinify {n}" + (f" (…{q['akhiran_kunci']})" if q.get("akhiran_kunci") else "")
-                if banyak else "Tinify (TinyPNG)")
-        quotas.append({
-            **q,
-            "service": "tinify" if n == 1 else f"tinify_{n}",
-            "name": nama,
-            "limit": SERVICE_LIMITS["tinify"],
-            "available": q["tersedia"],
-            "terpasang": bool(akun_tinify),
-            "alasan": {"sementara": "Kuota belum dapat dipastikan; kompresi memakai layanan berikutnya",
-                       "tidak_tersedia": "Tinify belum tersedia atau kunci ditolak",
-                       "kuota": (f"Kuota akun ini habis — memakai "
-                                 f"{'kunci/layanan' if banyak else 'layanan'} berikutnya sampai "
-                                 f"{_tanggal_id(reset_tinify)}")}.get(q["status"], ""),
-            "satuan": "kompresi", "reset_berikut": reset_tinify.isoformat(),
-            "month": month,
-        })
+    batas_akun = SERVICE_LIMITS["tinify"]
+    segmen = [{"urutan": q["urutan"], "akhiran_kunci": q.get("akhiran_kunci", ""),
+               "used": q["used"], "limit": batas_akun, "remaining": q["remaining"],
+               "status": q["status"], "tersedia": q["tersedia"]} for q in akun_tinify]
+    terpakai = [g["used"] for g in segmen if g["used"] is not None]
+    tersedia_tinify = any(g["tersedia"] for g in segmen)
+    if tersedia_tinify:
+        status_tinify_gab = "ok"
+    elif segmen and all(g["status"] == "kuota" for g in segmen):
+        status_tinify_gab = "kuota"
+    else:
+        status_tinify_gab = next((g["status"] for g in segmen if g["status"] != "kuota"),
+                                 "tidak_tersedia")
+    quotas.append({
+        "service": "tinify",
+        "name": "Tinify",
+        "used": sum(terpakai) if terpakai else None,
+        "limit": batas_akun * max(1, len(segmen)),
+        "remaining": sum(g["remaining"] for g in segmen),
+        "tersedia": tersedia_tinify, "available": tersedia_tinify,
+        "status": status_tinify_gab,
+        "terpasang": bool(segmen),
+        "segmen": segmen,
+        "alasan": {"sementara": "Kuota belum dapat dipastikan; kompresi memakai layanan berikutnya",
+                   "tidak_tersedia": "Tinify belum tersedia atau kunci ditolak",
+                   "kuota": (f"Kuota seluruh kunci Tinify habis — memakai layanan berikutnya "
+                             f"sampai {_tanggal_id(reset_tinify)}")}.get(status_tinify_gab, ""),
+        "satuan": "kompresi", "reset_berikut": reset_tinify.isoformat(),
+        "month": month,
+        "anggaran_konservatif": True,
+    })
 
     # Compresto
     # `available` DULU berarti "env var terisi" — kebohongan yang membuat layar

@@ -18,6 +18,28 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1170] Laporan Eksekutif: tabel pengguna tanpa catatan kaki; uji browser CI lebih tahan — 2026-11-30
+
+- **Laporan Eksekutif**: keterangan di bawah tabel *Distribusi Per Pengguna*
+  dihapus (permintaan pemilik). Pengguna yang belum terdaftar tetap ditandai
+  "(belum terdaftar)" pada barisnya; tinggi yang dulu dipakai keterangan kini
+  kembali menjadi jatah baris tabel.
+- **Panel Kompresi Gambar**: seluruh kunci Tinify tampil sebagai SATU bar
+  bernama "Tinify" dengan batas jumlah seluruh kuota (mis. 4 kunci = 2000).
+  Bar dibagi garis menjadi satu ruas per kunci, dan tiap ruas terisi menurut
+  pemakaian kuncinya sendiri — terlihat sudah sampai kunci ke berapa. Panel
+  menyatakan Tinify habis hanya bila SEMUA kunci habis.
+
+- Merge #1160 tertahan deploy-nya karena job **Chromium** di `main` gagal pada
+  tahap `offline_reload_snapshot`: `wait()` di `scripts/uji_browser.py`
+  mengevaluasi JavaScript tepat sesudah `Page.reload`, saat konteks halaman
+  sedang diganti, dan galat CDP-nya ("execution context destroyed") dianggap
+  fatal padahal artinya "belum siap".
+- Galat tingkat CDP pada `Runtime.evaluate` di dalam `wait()` kini diperlakukan
+  sebagai "belum siap" — tenggat tetap berlaku, pengecualian JavaScript
+  halaman dan galat CDP perintah lain tetap fatal. 4 uji baru di
+  `test_browser_harness.py` (tanpa Chromium).
+
 ## [#1169] Kuota kompresi dibaca seperti situs penyedia; beberapa kunci Tinify — 2026-11-30
 
 - **Tinify: AMAN menulis habis (0/500) padahal dasbor Tinify 367/500.**
