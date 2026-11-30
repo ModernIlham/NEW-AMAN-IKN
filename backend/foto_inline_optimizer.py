@@ -23,7 +23,7 @@ from pymongo import ReturnDocument
 from db import db
 from foto_kompresi import (AMBANG_HEMAT_PERSEN, MAKS_PIKSEL_FOTO,
                            hemat_persen, sumber_foto_valid, verifikasi_foto)
-from tinify_service import optimalkan
+from tinify_service import HasilTinify, optimalkan
 
 BATAS_PEMILIK = 12
 BATAS_SLOT = 64
@@ -178,7 +178,8 @@ async def _berwenang(callback):
         return False
 
 
-async def _proses(owner, nama, slot, data, key, masalah, cadangan, masih_berwenang):
+async def _proses(owner, nama, slot, data, key, masalah, cadangan, masih_berwenang,
+                  lokal_saja=False):
     state, token = await _klaim(key, data)
     if not state:
         return "lewat"
@@ -192,11 +193,23 @@ async def _proses(owner, nama, slot, data, key, masalah, cadangan, masih_berwena
     await db.foto_kompresi_status.update_one(
         {"_id": key, "processing_token": token}, {"$inc": {"attempt_count": 1}})
     try:
-        hasil = await optimalkan(data, webp=True, cadangan=cadangan)
+        hasil = (HasilTinify(status="kuota") if lokal_saja
+                 else await optimalkan(data, webp=True, cadangan=cadangan))
     except Exception:
         await _catat(key, token, "retry", reason="sementara",
                      retry_at=_ulang_nanti("sementara", None))
         return "sementara"
+    # Konversi PERTAMA (JPEG/PNG → WebP) jatuh ke Pillow lokal bila Tinify tak
+    # bisa melayani — gerbang mutu & ambang hemat yang sama. Kompres ULANG
+    # WebP tetap hanya lewat Tinify (re-encode lokal berulang menumpuk
+    # penurunan mutu); sumber WebP menunggu kuota seperti sebelumnya.
+    from webp_converter import LOKAL_AKTIF, webp_lokal
+    sumber_webp = bytes(data[8:12]) == b"WEBP"
+    if (LOKAL_AKTIF and not sumber_webp and hasil.status in ("kuota", "tidak_tersedia")):
+        lokal = await asyncio.to_thread(webp_lokal, data)
+        if (lokal and await asyncio.to_thread(verifikasi_foto, data, lokal)
+                and hemat_persen(len(data), len(lokal)) >= AMBANG_HEMAT_PERSEN):
+            hasil = HasilTinify(data=lokal, status="ok")
     if hasil.status != "ok":
         if hasil.status == "input_rusak":
             # Sudah terdekode lokal: penolakan penyedia bukan bukti sumber rusak.
@@ -258,7 +271,7 @@ async def _proses(owner, nama, slot, data, key, masalah, cadangan, masih_berwena
     return "sukses"
 
 
-async def proses_satu(cadangan: int = 0, masih_berwenang=None):
+async def proses_satu(cadangan: int = 0, masih_berwenang=None, lokal_saja: bool = False):
     """Paling banyak SATU percobaan foto; None = sapuan tanpa kerja saat ini.
 
     `lewat` berarti cursor maju/anggaran batch habis, bukan seluruh antrean
@@ -300,7 +313,8 @@ async def proses_satu(cadangan: int = 0, masih_berwenang=None):
                         pos["ada_kerja"] = True
                         await simpan((source_index + 1) % len(_SUMBER))
                         return await _proses(owner, nama, slots[index], data, key,
-                                             masalah, cadangan, masih_berwenang)
+                                             masalah, cadangan, masih_berwenang,
+                                             lokal_saja=lokal_saja)
                 if remaining_slots <= 0:
                     await simpan((source_index + 1) % len(_SUMBER))
                     return "lewat"

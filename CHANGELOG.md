@@ -18,6 +18,27 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1171] Foto tetap diubah ke WebP walau kuota Tinify habis — 2026-11-30
+
+- **Masalah** (laporan pemilik): foto layar penuh dan hasil unduhan masih
+  JPEG. Keduanya menyajikan berkas ASLI, dan berkas asli hanya diubah ke WebP
+  oleh konverter latar — yang dulu HANYA memakai Tinify dan berhenti total bila
+  sisa kuota Tinify ≤ 50. Selama November penghitung Tinify macet di 0/500
+  (diperbaiki #1160), jadi konversi praktis berhenti sebulan.
+- **Konversi PERTAMA lokal**: bila Tinify habis/ditolak, JPEG/PNG → WebP
+  dikerjakan Pillow (kualitas 82, gratis) — untuk foto aset & pegawai di GridFS
+  maupun foto inline (foto aset lama, checklist, kegiatan). Gerbang mutu sama
+  (`verifikasi_foto`: selisih piksel RMS ≤ 12 global / ≤ 24 per blok, alfa
+  identik) dan hasil wajib lebih kecil. Foto ber-EXIF Orientation ≠ 1 dilewati
+  (WebP tanpa EXIF akan tampil miring) dan dibiarkan untuk Tinify.
+- **Kompres ulang bertahap sampai hemat < 1% tetap hanya lewat Tinify**: meng-
+  encode ulang lossy secara lokal berulang kali menumpuk penurunan mutu.
+- Foto yang tertunda karena kuota langsung diambil jalur lokal; foto yang
+  ditolak jalur lokal ditandai `lokal_ditolak` dan menunggu Tinify, tanpa
+  memperlambat foto lain. Kill-switch: `WEBP_LOKAL_AKTIF=0`.
+- Catatan panel kuota diperbarui. File yatim di GridFS tetap hanya diaudit
+  (`checklist_storage_cli audit-orphans`), tidak dihapus otomatis.
+
 ## [#1170] Laporan Eksekutif: tabel pengguna tanpa catatan kaki; uji browser CI lebih tahan — 2026-11-30
 
 - **Laporan Eksekutif**: keterangan di bawah tabel *Distribusi Per Pengguna*
