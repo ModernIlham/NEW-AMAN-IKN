@@ -259,15 +259,17 @@ def tombstones_penghapusan(assets, ambang=None):
         if not sk:
             continue
         td = tanggal_dihentikan(a)
-        out.append({
+        t = {
             "asset_code": a.get("asset_code"),
-            # Aset yang sudah dihentikan sebelum SK keluar dari Aset Lain-lain.
-            "golongan": GOLONGAN_ASET_LAIN if td and td <= sk else "",
             "timestamp": sk,
             "nilai": a.get("purchase_price"),
             "kelas_komptabel": klasifikasi_komptabel(
                 a.get("asset_code"), harga_satuan_aset(a), ambang),
-        })
+        }
+        # Aset yang sudah dihentikan sebelum SK keluar dari Aset Lain-lain.
+        if td and td <= sk:
+            t["golongan"] = GOLONGAN_ASET_LAIN
+        out.append(t)
     return out
 
 
