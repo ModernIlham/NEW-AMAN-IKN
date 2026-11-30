@@ -419,17 +419,37 @@ async def tandai_tercatat_sakti(koreksi_id: str,
     # selamanya. Kini penanda dilepas lagi agar transisi bisa diulang.
     try:
         informasional = res.get("jenis") == "penilaian_tujuan_tertentu"
+        # Nilai buku SEBELUM proyeksi — dasar jurnal. Proyeksi menimpa nilai
+        # buku menjadi `nilai_baru`; maka mutasi yang benar adalah
+        # nilai_baru − nilai buku sistem, BUKAN nilai_baru − `nilai_lama` yang
+        # diketik operator. Bila keduanya berbeda (salah ketik, atau ada
+        # kapitalisasi yang belum diketahui penilai), jurnal lama menyisakan
+        # saldo Buku Barang setelah aset dihapus (uji test_siklus_bmn_e2e).
+        aset = await db.assets.find_one(
+            {"id": res.get("asset_id")},
+            {"_id": 0, "asset_code": 1, "NUP": 1, "purchase_price": 1,
+             "nilai_wajar_terakhir": 1})
+        selisih = float(res.get("selisih") or 0)
+        if aset and not informasional:
+            from pembukuan_utils import nilai_buku_aset
+            nilai_buku_sistem = nilai_buku_aset(aset)
+            selisih_buku = float(res.get("nilai_baru") or 0) - nilai_buku_sistem
+            if abs(selisih_buku - selisih) >= 1:
+                # Selisih dicatat di register agar terlihat & dapat ditelusuri.
+                res["nilai_buku_sistem"] = nilai_buku_sistem
+                res["selisih_buku"] = selisih_buku
+                await db.penilaian_koreksi.update_one(
+                    {"id": koreksi_id},
+                    {"$set": {"nilai_buku_sistem": nilai_buku_sistem,
+                              "selisih_buku": selisih_buku}})
+            selisih = selisih_buku
         if not informasional:
             await _proyeksi_master_revaluasi(res, user.get("username"))
         # Jurnal Buku Barang (G7, REVIEW-9 R3): revaluasi FINAL → 204 (nilai
         # bertambah) / 205 (nilai berkurang), magnitudo positif + jumlah 0
         # (kuantitas barang tidak berubah). Best-effort + anti-ganda via ref_id.
-        selisih = float(res.get("selisih") or 0)
         if selisih and not informasional:
             from shared_utils import catat_mutasi_bmn
-            aset = await db.assets.find_one(
-                {"id": res.get("asset_id")},
-                {"_id": 0, "asset_code": 1, "NUP": 1})
             await catat_mutasi_bmn({
                 "asset_id": res.get("asset_id"),
                 "kode_transaksi": "204" if selisih > 0 else "205",
@@ -441,8 +461,10 @@ async def tandai_tercatat_sakti(koreksi_id: str,
                 "sumber_modul": "penilaian", "ref_id": res.get("id"),
                 "keterangan": (f"Revaluasi/koreksi nilai {res.get('jenis') or ''} — "
                                f"dok {res.get('nomor_dokumen') or '-'} "
-                               f"(Rp{int(res.get('nilai_lama') or 0):,} → "
-                               f"Rp{int(res.get('nilai_baru') or 0):,})").strip(),
+                               f"(Rp{int(res.get('nilai_buku_sistem', res.get('nilai_lama')) or 0):,} → "
+                               f"Rp{int(res.get('nilai_baru') or 0):,})"
+                               + (f"; nilai lama di dokumen Rp{int(res.get('nilai_lama') or 0):,}"
+                                  if "nilai_buku_sistem" in res else "")).strip()[:300],
                 "oleh": user.get("username", "system")})
     except Exception:
         await db.penilaian_koreksi.update_one(

@@ -31,7 +31,7 @@ from pemindahtanganan_utils import (
     rekap_pt, sarankan_jenjang, taut_penghapusan, validate_transisi_pt,
     validate_usulan_pt,
 )
-from pembukuan_utils import parse_harga
+from pembukuan_utils import nilai_buku_aset, parse_harga
 
 pemindahtanganan_router = APIRouter()
 
@@ -344,13 +344,14 @@ async def transisi_pt(usulan_id: str, payload: TransisiPtIn,
                 continue
             aset = await db.assets.find_one(
                 {"id": a_row.get("asset_id")},
-                {"_id": 0, "asset_code": 1, "NUP": 1, "purchase_price": 1})
+                {"_id": 0, "asset_code": 1, "NUP": 1, "purchase_price": 1,
+                 "nilai_wajar_terakhir": 1})
             await catat_mutasi_bmn({
                 "asset_id": a_row.get("asset_id"), "kode_transaksi": kode_trx,
                 "kode_barang": str((aset or {}).get("asset_code") or ""),
                 "nup": str((aset or {}).get("NUP") or ""),
                 "tanggal_buku": now[:10], "jumlah": 1,
-                "nilai": parse_harga((aset or {}).get("purchase_price")),
+                "nilai": nilai_buku_aset(aset or {}),
                 "sumber_modul": "pemindahtanganan", "ref_id": res.get("id"),
                 "keterangan": (f"Pemindahtanganan {res.get('bentuk')} selesai — "
                                f"SK {res.get('nomor_sk_penghapusan') or '-'}"),
