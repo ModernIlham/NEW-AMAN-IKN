@@ -208,6 +208,18 @@ async def jalankan_backfill_startup():
             await tandai_migrasi("tiket_kegiatan_v1")
         except Exception as e:
             logger.warning(f"Ticket number backfill failed (non-fatal, lazy backfill covers it): {e}")
+    # Proyeksi `penghentian` untuk aset yang sudah dihentikan (jurnal 401)
+    # sebelum proyeksi ini ada — agar DBKP/LBKP/CaLBMN menyajikannya sebagai
+    # Aset Lain-lain. Idempoten ($exists per aset).
+    if not await sudah_dimigrasi("penghentian_v1"):
+        try:
+            from shared_utils import backfill_penghentian_dari_jurnal
+            n_henti = await backfill_penghentian_dari_jurnal()
+            if n_henti:
+                logger.info(f"Backfill penghentian: {n_henti} aset ditandai dihentikan")
+            await tandai_migrasi("penghentian_v1")
+        except Exception as e:
+            logger.warning(f"Backfill penghentian gagal (non-fatal): {e}")
 
 
 @app.on_event("startup")

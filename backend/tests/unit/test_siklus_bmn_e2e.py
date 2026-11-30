@@ -522,3 +522,107 @@ def test_periode_terkunci_menolak_lalu_bisa_diulang_setelah_dibuka(dbx):
             rec["id"], r_pemeliharaan.KapitalisasiIn(), admin=ADMIN)
         assert ("202", 3_000_000) in _kode(await _jurnal(dbx, aid))
     _jalan(skenario())
+
+
+# ── Penyajian: BMN dihentikan = Aset Lain-lain di DBKP/LBKP/CaLBMN ────────
+
+async def _baris_dbkp(dbx):
+    from pembukuan_utils import build_dbkp_rows
+    aset = [a async for a in dbx.assets.find({"dihapus": {"$ne": True}}, {"_id": 0})]
+    rows, total = build_dbkp_rows(aset)
+    return {r["golongan"]: r["jumlah_total"] for r in rows}, total
+
+
+def test_henti_guna_pindah_ke_aset_lain_lain_lalu_kembali(dbx):
+    async def skenario():
+        await _seed(dbx)
+        _, aid = await _pengadaan(dbx, 10_000_000)
+        assert (await _baris_dbkp(dbx))[0] == {"3": 1}
+        h = await _unwrap(r_guna.catat_henti_guna)(r_guna.HentiGunaIn(
+            asset_id=aid, nomor_dokumen="BA-HG/03/2026", tanggal_dokumen="2026-08-01",
+            alasan="Tidak dipakai untuk tusi"), user=ADMIN)
+        a = await dbx.assets.find_one({"id": aid})
+        assert a["penghentian"]["aktif"] is True and a["penghentian"]["tanggal"] == "2026-08-01"
+        baris, total = await _baris_dbkp(dbx)
+        assert baris == {"AL": 1} and total["jumlah_total"] == 1   # tetap BMN
+        await _unwrap(r_guna.gunakan_kembali_henti)(h["id"], r_guna.GunakanKembaliIn(
+            nomor_dokumen="BA-GK/02/2026", tanggal_dokumen="2026-09-01"), admin=ADMIN)
+        assert (await _baris_dbkp(dbx))[0] == {"3": 1}
+    _jalan(skenario())
+
+
+def test_usul_serah_idle_memasang_penanda_dihentikan(dbx):
+    async def skenario():
+        await _seed(dbx)
+        _, aid = await _pengadaan(dbx, 10_000_000)
+        await _jadikan_idle(dbx, aid)
+        t = await _unwrap(r_guna.buat_tiket_idle)(r_guna.TiketIdleIn(asset_id=aid), user=ADMIN)
+        T = r_guna.TransisiIdleIn
+        await _unwrap(r_guna.transisi_idle)(t["id"], T(status="usul_serah", nomor_usulan="S-2/2026"), admin=ADMIN)
+        assert (await _baris_dbkp(dbx))[0] == {"AL": 1}
+        await _unwrap(r_guna.transisi_idle)(t["id"], T(status="digunakan_kembali"), admin=ADMIN)
+        assert (await _baris_dbkp(dbx))[0] == {"3": 1}
+    _jalan(skenario())
+
+
+def test_backfill_penghentian_dari_jurnal_lama(dbx):
+    import shared_utils as su
+    async def skenario():
+        await dbx.assets.insert_many([{"id": "a1"}, {"id": "a2"}, {"id": "a3"}])
+        await dbx.mutasi_bmn.insert_many([
+            {"asset_id": "a1", "kode_transaksi": "401", "tanggal_buku": "2026-03-01", "created_at": "1"},
+            {"asset_id": "a2", "kode_transaksi": "401", "tanggal_buku": "2026-03-01", "created_at": "1"},
+            {"asset_id": "a2", "kode_transaksi": "402", "tanggal_buku": "2026-04-01", "created_at": "2"},
+        ])
+        assert await su.backfill_penghentian_dari_jurnal() == 1
+        assert (await dbx.assets.find_one({"id": "a1"}))["penghentian"]["tanggal"] == "2026-03-01"
+        assert "penghentian" not in await dbx.assets.find_one({"id": "a2"})
+        assert await su.backfill_penghentian_dari_jurnal() == 0          # idempoten
+    _jalan(skenario())
+
+
+def test_lbkp_memindahkan_aset_dihentikan_ke_aset_lain_lain():
+    from pembukuan_utils import build_lbkp_rows, tombstones_penghapusan
+    def aset(tgl_henti, **kw):
+        a = {"asset_code": "3050102001", "purchase_price": "10000000",
+             "purchase_date": "2025-01-10",
+             "penghentian": {"aktif": True, "tanggal": tgl_henti}}
+        a.update(kw)
+        return a
+    def baris(assets, tomb=()):
+        per_kelas, _ = build_lbkp_rows(assets, list(tomb), "2026-01-01", "2026-06-30")
+        rows, _ = per_kelas["gabungan"]
+        return {r["golongan"]: (r["jumlah_awal"], r["jumlah_tambah"],
+                                r["jumlah_kurang"], r["jumlah_akhir"]) for r in rows}
+    # Dihentikan di dalam periode: keluar dari golongan 3, masuk AL.
+    assert baris([aset("2026-03-01")]) == {"3": (1, 0, 1, 0), "AL": (0, 1, 0, 1)}
+    # Dihentikan sebelum periode: seluruhnya di AL.
+    assert baris([aset("2025-11-01")]) == {"AL": (1, 0, 0, 1)}
+    # Dihentikan sesudah periode: masih di golongan 3.
+    assert baris([aset("2026-09-01")]) == {"3": (1, 0, 0, 1)}
+    # Dihentikan lalu dihapus (39x) di periode: keluar dari AL, bukan dari golongan 3.
+    hapus = aset("2025-11-01", dihapus=True, penghapusan={"tanggal_sk": "2026-05-01"})
+    assert baris([hapus], tombstones_penghapusan([hapus])) == {"AL": (1, 0, 1, 0)}
+
+
+def test_calbmn_aset_lain_lain_masuk_kelompok_aset_lainnya():
+    from lbp_utils import baris_posisi_per_akun
+    hasil = baris_posisi_per_akun([
+        {"golongan": "3", "uraian": "Peralatan dan Mesin", "nilai_intra": 5.0},
+        {"golongan": "AL", "uraian": "Aset Lain-lain (BMN dihentikan dari penggunaan)",
+         "nilai_intra": 7.0}])
+    assert hasil["subtotal"] == {"aset_lancar": 0, "aset_tetap": 5.0, "aset_lainnya": 7.0}
+
+
+def test_cari_koreksi_kode_dihentikan():
+    from mutasi_bmn_utils import cari_koreksi_kode_dihentikan
+    j = [{"id": "x1", "kode_transaksi": "101", "tanggal_buku": "2025-01-01"},
+         {"id": "x2", "kode_transaksi": "401", "tanggal_buku": "2026-02-01"},
+         {"id": "x3", "kode_transaksi": "302", "tanggal_buku": "2026-03-01"}]
+    assert cari_koreksi_kode_dihentikan(j) == [
+        {"id": "x3", "kode_lama": "302", "kode_baru": "392", "tanggal_buku": "2026-03-01"}]
+    # Sudah digunakan kembali (402) sebelum keluar → tak perlu dikoreksi.
+    j2 = j[:2] + [{"id": "x4", "kode_transaksi": "402", "tanggal_buku": "2026-02-15"}] + j[2:]
+    assert cari_koreksi_kode_dihentikan(j2) == []
+    # Sudah benar (392) → tak ada koreksi.
+    assert cari_koreksi_kode_dihentikan(j[:2] + [{**j[2], "kode_transaksi": "392"}]) == []

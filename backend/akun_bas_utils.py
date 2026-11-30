@@ -18,6 +18,11 @@ AKUN_NERACA_DEFAULT = {
     "6": {"akun": "135121", "uraian": "Aset Tetap Lainnya"},
     "7": {"akun": "136111", "uraian": "Konstruksi Dalam Pengerjaan (KDP)"},
     "8": {"akun": "162151", "uraian": "Aset Tak Berwujud (Software — ATB 162xxx per jenis)"},
+    # Bukan golongan kodefikasi: aset tetap yang dihentikan dari penggunaan
+    # aktif (proyeksi `penghentian`) disajikan di Aset Lain-lain. Kode akun
+    # BAS-nya SENGAJA kosong — diisi satker lewat master akun setelah
+    # dicocokkan dengan Bagan Akun Standar yang berlaku.
+    "AL": {"akun": "", "uraian": "Aset Lain-lain (BMN dihentikan dari penggunaan)"},
 }
 
 
@@ -26,7 +31,7 @@ def validate_akun_bas(golongan, akun):
     errors = []
     g = str(golongan or "").strip()
     if g not in AKUN_NERACA_DEFAULT:
-        errors.append("Golongan harus 1 digit (1–8)")
+        errors.append("Golongan harus 1 digit (1–8) atau AL (Aset Lain-lain)")
     a = str(akun or "").strip()
     if not a.isdigit() or not (3 <= len(a) <= 6):
         errors.append("Kode akun harus 3–6 digit angka (mis. 132111)")
@@ -40,7 +45,8 @@ def akun_untuk_golongan(kode_barang, peta=None):
     {golongan, akun, uraian} atau None bila golongan tak dikenal. MURNI.
     """
     peta = AKUN_NERACA_DEFAULT if peta is None else peta
-    g = str(kode_barang or "").strip()[:1]
+    k = str(kode_barang or "").strip()
+    g = "AL" if k == "AL" else k[:1]
     if g not in peta:
         return None
     rec = peta[g]

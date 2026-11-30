@@ -152,3 +152,32 @@ def deteksi_reklasifikasi_siman(aset, siman) -> dict:
         return {"kode_lama": kode_a, "nup_lama": nup_a,
                 "kode_baru": kode_s or kode_a, "nup_baru": nup_s or nup_a}
     return {}
+
+
+# Koreksi data lama: jurnal keluar 301/302/303 yang tercatat SAAT aset sedang
+# dihentikan (sesudah 401, belum 402) — sebelum kode 39x dipakai — membuat Aset
+# Tetap berkurang dua kali. Skrip scripts/koreksi_jurnal_bmn_dihentikan.py
+# memakai fungsi ini untuk menemukan entrinya.
+_KODE_KELUAR_DIHENTIKAN = {"301": "391", "302": "392", "303": "393"}
+
+
+def cari_koreksi_kode_dihentikan(entries) -> list:
+    """Dari jurnal SATU aset (urutan bebas), kembalikan daftar
+    {id, kode_lama, kode_baru, tanggal_buku} untuk entri 30x yang terjadi
+    ketika aset berstatus dihentikan. Urutan kronologis: tanggal_buku lalu
+    created_at. MURNI."""
+    urut = sorted(entries or [], key=lambda e: (str(e.get("tanggal_buku") or ""),
+                                                 str(e.get("created_at") or "")))
+    dihentikan = False
+    hasil = []
+    for e in urut:
+        k = str(e.get("kode_transaksi") or "")
+        if k == "401":
+            dihentikan = True
+        elif k == "402":
+            dihentikan = False
+        elif dihentikan and k in _KODE_KELUAR_DIHENTIKAN:
+            hasil.append({"id": e.get("id"), "kode_lama": k,
+                          "kode_baru": _KODE_KELUAR_DIHENTIKAN[k],
+                          "tanggal_buku": str(e.get("tanggal_buku") or "")[:10]})
+    return hasil

@@ -1049,6 +1049,9 @@ async def transisi_idle(tiket_id: str, payload: TransisiIdleIn,
                            if kode_henti == "401"
                            else "Penggunaan kembali BMN yang sempat dihentikan"),
             "oleh": admin.get("username", "system")})
+        from shared_utils import proyeksikan_penghentian
+        await proyeksikan_penghentian(res.get("asset_id"), kode_henti == "401",
+                                      now[:10], "bmn_idle", res.get("id"))
     return res
 
 
@@ -1166,6 +1169,9 @@ async def catat_henti_guna(payload: HentiGunaIn,
         "keterangan": (f"Henti guna mandiri — SK/BA "
                        f"{record['nomor_dokumen']} ({record['alasan']})"),
         "oleh": user.get("username", "system")})
+    from shared_utils import proyeksikan_penghentian
+    await proyeksikan_penghentian(a["id"], True, record["tanggal_dokumen"] or now[:10],
+                                  "henti_guna", record["id"])
     await log_audit("henti_guna_catat", "", record["id"],
                     username=user.get("username", "system"),
                     detail=(f"Hentikan {a.get('asset_name')} "
@@ -1219,6 +1225,10 @@ async def gunakan_kembali_henti(tiket_id: str, payload: GunakanKembaliIn,
         "keterangan": (f"Penggunaan kembali setelah henti guna — SK/BA "
                        f"{res.get('nomor_dokumen_kembali')}"),
         "oleh": admin.get("username", "system")})
+    from shared_utils import proyeksikan_penghentian
+    await proyeksikan_penghentian(res.get("asset_id"), False,
+                                  res.get("tanggal_dokumen_kembali") or now[:10],
+                                  "henti_guna", res.get("id"))
     await log_audit("henti_guna_kembali", "", tiket_id,
                     username=admin.get("username", "system"),
                     detail=(f"Gunakan kembali {res.get('asset_name')} "

@@ -2791,7 +2791,8 @@ async def generate_dbkp_pdf(activity_id: str, _user: dict = Depends(require_user
     # double-count nilai BMN yang tak lagi dimiliki (§5A Prinsip 3).
     assets = await baca_laporan_lengkap(db.assets.find(
         active_asset_filter({"activity_id": activity_id}),
-        {"_id": 0, "asset_code": 1, "purchase_price": 1, "jumlah_bast": 1, "nilai_wajar_terakhir": 1},
+        {"_id": 0, "asset_code": 1, "purchase_price": 1, "jumlah_bast": 1, "nilai_wajar_terakhir": 1,
+         "penghentian": 1},
     ), 100000, "Data aset laporan")
 
     # Uraian golongan: referensi kodefikasi (level 1) menimpa default standar
@@ -2906,7 +2907,8 @@ async def generate_dbkp_docx(activity_id: str, _user: dict = Depends(require_use
     ident = _activity_identity(activity, settings)
     assets = await baca_laporan_lengkap(db.assets.find(
         active_asset_filter({"activity_id": activity_id}),
-        {"_id": 0, "asset_code": 1, "purchase_price": 1, "jumlah_bast": 1, "nilai_wajar_terakhir": 1},
+        {"_id": 0, "asset_code": 1, "purchase_price": 1, "jumlah_bast": 1, "nilai_wajar_terakhir": 1,
+         "penghentian": 1},
     ), 100000, "Data aset laporan")
     uraian_map = {k: u for k, u in GOLONGAN_DEFAULTS}
     async for k in db.kodefikasi.find({"level": 1}, {"_id": 0, "kode": 1, "uraian": 1}):
@@ -3002,6 +3004,7 @@ async def generate_posisi_bmn_pdf(request: Request, _user: dict = Depends(requir
         {"_id": 0, "id": 1, "asset_code": 1, "NUP": 1, "asset_name": 1,
          "purchase_price": 1, "purchase_date": 1, "condition": 1,
          "inventory_status": 1, "jumlah_bast": 1, "nilai_wajar_terakhir": 1, "revaluasi": 1,
+         "penghentian": 1,
          "masa_manfaat_tambah_tahun": 1,
          "masa_manfaat_override_semester": 1},
     ), 500000, "Data aset laporan")
@@ -3390,6 +3393,7 @@ async def generate_penyusutan_pdf(
     proj = {"_id": 0, "id": 1, "asset_code": 1, "NUP": 1, "asset_name": 1,
             "purchase_price": 1, "purchase_date": 1, "condition": 1,
             "inventory_status": 1, "jumlah_bast": 1, "nilai_wajar_terakhir": 1, "revaluasi": 1,
+         "penghentian": 1,
             "masa_manfaat_tambah_tahun": 1,
          "masa_manfaat_override_semester": 1}
     assets = await baca_laporan_lengkap(db.assets.find(await filter_aset_pembukuan(_user, active_asset_filter()), proj), 500000, "Data aset laporan")
@@ -3557,7 +3561,7 @@ async def bangun_lbkp(tahun, semester, _user, periode_rec):
     assets = await baca_laporan_lengkap(db.assets.find(
         await filter_aset_pembukuan(_user),
         {"_id": 0, "asset_code": 1, "purchase_price": 1, "jumlah_bast": 1, "purchase_date": 1,
-         "created_at": 1, "dihapus": 1, "penghapusan": 1},
+         "created_at": 1, "dihapus": 1, "penghapusan": 1, "penghentian": 1},
     ), 500000, "Data aset laporan")
     tombstones = []
     # ISOLASI SATKER (REVIEW-9 R10). Tombstone = aset yang DIHAPUS KERAS; ia
@@ -3883,6 +3887,7 @@ async def generate_calbmn_pdf(
              "created_at": 1, "inventory_status": 1, "nomor_perkara": 1,
              "pihak_bersengketa": 1, "dihapus": 1, "penghapusan": 1,
              "jumlah_bast": 1, "nilai_wajar_terakhir": 1, "revaluasi": 1,
+             "penghentian": 1,
              "masa_manfaat_tambah_tahun": 1,
          "masa_manfaat_override_semester": 1},
     ), 500000, "Data aset laporan")
@@ -4214,7 +4219,8 @@ async def generate_rekonsiliasi_xlsx(request: Request, _user: dict = Depends(req
     import xlsxwriter
     from kodefikasi_utils import GOLONGAN_DEFAULTS
     from pembukuan_utils import (
-        build_dbkp_rows, golongan_of, harga_satuan_aset, klasifikasi_komptabel,
+        build_dbkp_rows, golongan_of, golongan_penyajian, harga_satuan_aset,
+        klasifikasi_komptabel,
         nilai_buku_aset,
         posisi_neraca,
     )
@@ -4227,7 +4233,7 @@ async def generate_rekonsiliasi_xlsx(request: Request, _user: dict = Depends(req
         await filter_aset_pembukuan(_user, active_asset_filter()),
         {"_id": 0, "asset_code": 1, "NUP": 1, "asset_name": 1,
          "purchase_price": 1, "location": 1, "condition": 1,
-         "jumlah_bast": 1, "nilai_wajar_terakhir": 1},
+         "jumlah_bast": 1, "nilai_wajar_terakhir": 1, "penghentian": 1},
     ), 500000, "Data aset laporan")
     uraian_map = {k: u for k, u in GOLONGAN_DEFAULTS}
     async for k in db.kodefikasi.find({"level": 1}, {"_id": 0, "kode": 1, "uraian": 1}):
@@ -4322,7 +4328,7 @@ async def generate_rekonsiliasi_xlsx(request: Request, _user: dict = Depends(req
         # Nilai buku terkini (nilai wajar revaluasi bila ada, #254) agar rincian
         # per-NUP TIE-OUT dengan total golongan Sheet 1 (build_dbkp_rows).
         harga = nilai_buku_aset(a)
-        gol = golongan_of(a.get("asset_code")) or "?"
+        gol = golongan_penyajian(a)  # "AL" bila dihentikan — sama dgn Sheet 1
         s2.write(i, 0, str(a.get("asset_code") or ""), f_sel)
         s2.write(i, 1, str(a.get("NUP") or ""), f_sel)
         s2.write(i, 2, str(a.get("asset_name") or ""), f_sel)

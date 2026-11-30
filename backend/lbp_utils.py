@@ -142,6 +142,12 @@ def baris_posisi_per_akun(dbkp_rows, persediaan_per_akun=None,
         elif g == "8":
             akun, uraian = akun_gol(g)
             lainnya.append((akun, str(r.get("uraian") or uraian), nilai))
+        elif g == "AL":
+            # Aset tetap yang dihentikan dari penggunaan aktif → Aset Lain-lain.
+            # Kode akun BAS-nya diisi lewat master akun (golongan "AL").
+            info = peta.get("AL") or {}
+            lainnya.append((str(info.get("akun") or ""),
+                            str(r.get("uraian") or info.get("uraian") or ""), nilai))
     sub = {
         "aset_lancar": sum(x[2] for x in lancar),
         "aset_tetap": sum(x[2] for x in tetap),
