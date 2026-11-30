@@ -344,6 +344,12 @@ status modul berubah.
   workflow (atau merge PR berikutnya). Insiden: 2026-07-11 ±23:14 UTC,
   3 run gagal beruntun.
 - Re-run workflow lama ≠ menjalankan workflow baru — pakai "Run workflow".
+- Deploy gagal di fase `siapkan_environment_backend` → baca baris `Alasan:` di
+  log (sejak #1159). Venv rilis ±450 MB/deploy; dulu tak pernah dihapus sehingga
+  disk menembus batas headroom (≥3 GiB & ≥20%) — insiden 2026-11-30. Kini
+  diretensi berbukti (`retain_environments`, 2 env terbaru + aktif). Catatan:
+  baris "Commit saat ini" di log SUDAH menunjuk SHA target walau deploy belum
+  jalan — itu normal, bukan tanda ada yang menarik kode manual di VPS.
 - Test laporan: `scripts` smoke FakeDB di scratchpad sesi lama — pola:
   render semua laporan ke PDF via pypdfium2 tanpa Mongo.
 - Radix Select di bawah overlay kamera tidak muncul (z-index portal).

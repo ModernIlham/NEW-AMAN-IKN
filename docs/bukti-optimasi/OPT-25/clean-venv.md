@@ -38,8 +38,24 @@ hapus. Crash sebelum bukti alokasi durable meninggalkan orphan yang dipertahanka
 
 Persiapan memerlukan free>=3GiB dan>=20%; ready memerlukan>=1GiB dan>=20%.
 Reserve ini bukan perkiraan pasti ukuran install. ENOSPC/fsync gagal menggagalkan
-aktivasi. Tidak ada GC otomatis menurut umur/prefix; inventarisasi pointer aktif,
-descriptor, inode dan proses sebelum merencanakan penghapusan retained-env.
+aktivasi. Tidak ada GC otomatis menurut umur/prefix.
+
+**Retensi berbukti (sejak 30 Nov 2026).** Env runtime ±450 MB dan dulu tak
+pernah dihapus; setelah ±47 rilis deploy berhenti di pemeriksaan headroom.
+`retain_environments` kini dijalankan `prepare` SEBELUM pemeriksaan headroom dan
+hanya menghapus env yang lolos seluruh bukti: nama `<sha40>-<uuid32>`,
+descriptor milik deployer yang `path`-nya menunjuk dirinya dan `source_sha`-nya
+sama dengan prefiks nama, bukan target pointer aktif, tak dirujuk journal
+`.run-*` lain yang tersisa (= pemulihan operator), tak dipakai process
+(`/proc/*/exe`), bukan env SHA target, dan di luar `RETAINED_ENVS` (2) env
+terbaru sebagai jalan rollback cepat. Orphan tanpa descriptor dan `legacy-*`
+tak pernah disentuh. Bukti yang tak lengkap (journal rusak) → tak ada yang
+dihapus dan deploy tetap lanjut; daftar yang dihapus tercatat di
+`state.retained_removed`. Rollback ke SHA yang env-nya sudah diretensi tetap
+bisa: controller memasang ulang dari lock hash.
+
+Kegagalan helper kini mencetak `Alasan: <jenis>: <pesan>` (teks statis/angka;
+keluaran pip tak pernah masuk pesan), termasuk angka disk tersedia.
 
 ## Rollback manual
 
