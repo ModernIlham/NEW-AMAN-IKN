@@ -91,8 +91,13 @@ JARAK_LAJUR = 14.0
 #: Lebar kolom tabel tim, dalam piksel — dijumlahkan pas selebar isi blok tim
 #: (742 dikurangi garis 2 dan padding 24). Dinyatakan supaya tinggi barisnya
 #: dapat dihitung di muka; lihat `.tim-tabel { table-layout: fixed }`.
-LEBAR_KOLOM_TIM = (52.0, 148.0, 196.0, 96.0, 224.0)
-LEBAR_KOLOM_PENDUKUNG = (180.0, 200.0, 110.0, 226.0)
+#:
+#: Kolom nomor identitas 150px: isinya kini nomor BERLABEL jenisnya ("NI PPPK
+#: 199203152022212001" = 26 karakter) dan harus tetap sebaris — baik di
+#: kertas maupun menurut taksiran `baris_teks_anggota` (150/4.23×0.75 ≈ 26,6
+#: karakter). Lebarnya diambil dari kolom Unit/Dari Pihak yang paling longgar.
+LEBAR_KOLOM_TIM = (52.0, 148.0, 196.0, 150.0, 170.0)
+LEBAR_KOLOM_PENDUKUNG = (180.0, 180.0, 150.0, 206.0)
 
 #: Huruf tabel tim 8px; sisipan sel 3px atas-bawah + garis bawah 1px.
 LEBAR_KAR_TIM = 4.23

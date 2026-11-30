@@ -1655,17 +1655,22 @@ async def bast_pdf(bast_id: str, nilai: str = "",
         # Kolom BMN hanya dipasang bila memang ADA yang dilekatkan. Kolom
         # berisi tanda hubung dari atas ke bawah cuma memakan lebar yang bisa
         # dipakai nama dan unit — inilah "memaksimalkan kekosongan yang ada".
-        _kepala_pj = ["No.", "Nama", "NIP/NIK", "Unit/Tempat/Tugas"]
-        _lebar_pj = [16, 92, 70, 222]
+        from pegawai_utils import nomor_identitas_berlabel as _nib
+        # Kolom nomor menyebut JENISNYA (NIP/NI PPPK/NRP/NIK) — kolom tabel,
+        # bukan blok tanda tangan, jadi nomornya tetap dicetak.
+        _kepala_pj = ["No.", "Nama", "No. Identitas", "Unit/Tempat/Tugas"]
+        # Kolom nomor 104pt: "NI PPPK" + 18 digit tetap sebaris, supaya baris
+        # tak berlipat dua dan batas dua lembar tetap terjaga.
+        _lebar_pj = [16, 92, 104, 188]
         if _ada_bmn:
             _kepala_pj.append("No. BMN")
-            _lebar_pj = [16, 80, 66, 190, 48]
+            _lebar_pj = [16, 80, 104, 152, 48]
         _data_pj = [[Paragraph(h, st_pj_h) for h in _kepala_pj]]
         for r in _pj_baris:
             baris_pj = [
                 Paragraph(str(r["no"]), st_pj_c),
                 Paragraph(_esc(r["nama"]), st_pj),
-                Paragraph(_esc(r["nip"]), st_pj_c),
+                Paragraph(_esc(_nib(r["nip"]) or r["nip"]), st_pj_c),
                 Paragraph(_esc(label_unit(r)), st_pj),
             ]
             if _ada_bmn:
@@ -1861,7 +1866,9 @@ async def bast_pdf(bast_id: str, nilai: str = "",
             el.append(Paragraph("Yang bertanda tangan di bawah ini:", isi))
             _baris_id = [("Nama", _pen["nama"] or "…………………………")]
             if _pen["nip"]:
-                _baris_id.append(("NIP/NIK", _pen["nip"]))
+                from pegawai_utils import label_identitas_cetak as _lic
+                # Blok identitas: label = jenis nomornya, bukan label gabungan NIP/NIK.
+                _baris_id.append((_lic(_pen["nip"]), _pen["nip"]))
             if _pen["jabatan"]:
                 _baris_id.append(("Jabatan", _pen["jabatan"]))
             if _pen["unit"]:

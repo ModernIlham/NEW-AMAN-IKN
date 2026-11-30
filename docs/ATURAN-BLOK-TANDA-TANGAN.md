@@ -69,7 +69,7 @@ pengesahan di kaki dokumen.
 
 | Tempat | Alasan |
 |---|---|
-| Kolom tabel (mis. daftar pegawai, DBR/KIR, lampiran) | Nomornya di situ adalah **informasi yang diminta**, bukan tanda pengesahan |
+| Kolom tabel & kartu personil (mis. daftar pegawai, susunan tim, daftar pemegang, lampiran) | Nomornya di situ adalah **informasi yang diminta**, bukan tanda pengesahan — dicetak **beserta jenisnya** lewat `nomor_identitas_berlabel` ("NIP 1985…", "NIK 6471…"); judul kolom netral "No. Identitas", bukan "NIP/NIK" |
 | Blok identitas "Nama / NIP / Jabatan" di kepala naskah | Nomornya memang sudah tercetak; yang dibutuhkan **namanya yang benar** — dipakai `label_identitas_cetak` |
 | Ekspor Excel/CSV | Data, bukan dokumen bertanda tangan |
 | Pesan galat & log | Bukan keluaran dokumen |

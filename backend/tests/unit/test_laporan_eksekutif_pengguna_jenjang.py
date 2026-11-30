@@ -622,6 +622,8 @@ def test_tinggi_catatan_kaki_DITERUSKAN_ke_perencana(dbx):
     d = _data(dbx, pegawai=_pegawai_uji(120))
     catatan_px = lkl.tinggi_catatan(d["catatan_pengguna"])
     assert catatan_px > 0, "halaman pengguna kehilangan catatan kakinya"
+    # Legenda ikon kelompok (PGW-09) ikut menempati jatah yang sama.
+    catatan_px += lkl.TINGGI_LEGENDA_IKON
     seharusnya = lkl.rencana_kolom(
         d["pengguna_hier"], lkl.tinggi_pengguna, catatan_px=catatan_px)
     assert d["rencana_peg"]["halaman"] == seharusnya["halaman"]
@@ -656,7 +658,7 @@ def test_nama_TANPA_nomor_berlabel_belum_terdaftar_seperti_nomor_tak_terdaftar(d
     terdaftar = next(b["name"] for b in d["pengguna_hier"] if b.get("daun") and b.get("terdaftar"))
     assert not berlabel(terdaftar)
     assert d["pengguna_ringkas"]["jumlah_tanpa_nomor"] == 2
-    assert "2 di antaranya tanpa NIP/NIK" in blok
+    assert "2 di antaranya tanpa nomor identitas" in blok
     assert "1 di antaranya memiliki nomor yang belum terdaftar" in blok
 
 

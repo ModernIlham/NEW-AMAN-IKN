@@ -941,7 +941,7 @@ lipat.addEventListener('click', function () {
       <div class="personil-kartu {% if p.primary %}utama{% endif %}">
         <div class="peran">{{ p.role }}</div>
         <div class="nama">{{ p.name }}</div>
-        {% if p.nip %}<div class="nip">NIP. {{ p.nip }}</div>{% endif %}
+        {% if p.nip_berlabel %}<div class="nip">{{ p.nip_berlabel }}</div>{% endif %}
         {% if p.jabatan %}<div class="nip">{{ p.jabatan }}</div>{% endif %}
       </div>
       {% else %}

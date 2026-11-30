@@ -257,7 +257,9 @@ class TestTabelDiPdf:
         teks = " ".join(_halaman_teks(_jalan(skenario())))
         assert "Petugas Ruang Server" in teks
         assert "199001012021011001" in teks
-        assert "NIP/NIK" in teks
+        # Kolom berjudul netral; tiap nomor menyebut jenisnya sendiri.
+        assert "No. Identitas" in teks
+        assert "NIP 199001012021011001" in teks
 
     def test_kolom_bmn_merujuk_nomor_urut_pasal_1(self, dbx):
         """Mengulang `kode·NUP — nama` akan membuat satu penanggung jawab

@@ -766,6 +766,34 @@ async def _peta_status_kepegawaian(nips) -> dict:
     return peta
 
 
+async def _stempel_nomor_berlabel(*kelompok, kunci_nip="nip"):
+    """Salin tiap anggota (dict) + `nip_berlabel` ('NIP 1985…' / 'NIK 3506…'
+    / "" bila tanpa nomor) untuk KOLOM TABEL & KARTU personil laporan.
+
+    Permintaan pemilik: laporan wajib menyatakan apakah seseorang memakai
+    NIP, NI PPPK, NRP, atau NIK — kolom berjudul NIP/NIK berisi angka telanjang
+    membuat pembaca menebak dari panjang angkanya. Status kepegawaian dicari
+    SEKALI untuk semua kelompok (registry pejabat → Master Pegawai → orang
+    luar) dan hanya dipakai bila formatnya sendiri tak memastikan jenisnya.
+
+    BUKAN untuk blok tanda tangan (lihat `baris_identitas_ttd`). Anggota
+    string era lama dibiarkan apa adanya. Kembalikan list kelompok baru
+    dengan urutan yang sama.
+    """
+    from pegawai_utils import nomor_identitas_berlabel
+    semua = [m for k in kelompok for m in (k or []) if isinstance(m, dict)]
+    peta = await _peta_status_kepegawaian([m.get(kunci_nip) for m in semua])
+
+    def stempel(m):
+        if not isinstance(m, dict):
+            return m
+        nip = str(m.get(kunci_nip) or "").strip()
+        status = str(m.get("status_kepegawaian") or "").strip() or peta.get(nip, "")
+        return {**m, "nip_berlabel": nomor_identitas_berlabel(nip, status)}
+
+    return [[stempel(m) for m in (k or [])] for k in kelompok]
+
+
 # Lebar SATU area tanda tangan sebagai fraksi lebar dokumen. Dipakai SEMUA
 # pola — tunggal, berpasangan, dan "Mengetahui" di tengah-bawah — supaya tak
 # ada kolom yang lebih sempit daripada tetangganya.
@@ -1329,6 +1357,9 @@ async def _data_ba_tidak_ditemukan(activity, settings):
     tim_peneliti = [_member_dict(m) for m in (activity.get("tim_peneliti") or [])]
     tim_pendukung = [_member_dict(m) for m in (activity.get("tim_pendukung") or [])]
     saksi = [_member_dict(m) for m in (activity.get("saksi") or [])]
+    # Kolom tabel tim mencetak nomor BERLABEL jenisnya (NIP/NI PPPK/NRP/NIK).
+    tim_inti, tim_pembantu, tim_peneliti, tim_pendukung = await _stempel_nomor_berlabel(
+        tim_inti, tim_pembantu, tim_peneliti, tim_pendukung)
     # Penanda tangan = Tim Internal Penelitian (inti + pembantu). Bila kosong,
     # jatuh ke tim peneliti agar BA tetap ada penanda tangannya.
     tim_ttd = tim_inti + tim_pembantu or tim_peneliti
@@ -1430,13 +1461,13 @@ async def generate_berita_acara_pdf(activity_id: str, _user: dict = Depends(requ
 
         def _tim_tbl(judul, members):
             elements.append(Paragraph(f"<b>{judul}</b>", small_style))
-            data = [['No', 'Peran', 'Nama', 'Jabatan', 'NIP/NIK', 'Unit']]
+            data = [['No', 'Peran', 'Nama', 'Jabatan', 'No. Identitas', 'Unit']]
             for i, m in enumerate(members):
                 data.append([str(i+1),
                              'Ketua Tim' if m.get('is_ketua') else 'Anggota',
                              Paragraph(m.get('nama', '-') or '-', cell_style),
                              Paragraph(m.get('jabatan', '-') or '-', cell_style),
-                             Paragraph(str(m.get('nip', '-') or '-'), cell_style),
+                             Paragraph(m.get('nip_berlabel') or '-', cell_style),
                              Paragraph(m.get('unit', '-') or '-', cell_style)])
             t = Table(data, colWidths=tim_col_widths, repeatRows=1)
             t.setStyle(inv_style)
@@ -1454,12 +1485,12 @@ async def generate_berita_acara_pdf(activity_id: str, _user: dict = Depends(requ
 
         def _tim_eks(judul, members, kol4):
             elements.append(Paragraph(f"<b>{judul}</b>", small_style))
-            data = [['No', 'Nama', 'Jabatan', 'NIP/NIK', kol4]]
+            data = [['No', 'Nama', 'Jabatan', 'No. Identitas', kol4]]
             key4 = 'dari_satker' if kol4 == 'Dari Satker' else 'dari_pihak'
             for i, m in enumerate(members):
                 data.append([str(i+1), Paragraph(m.get('nama', '-') or '-', cell_style),
                              Paragraph(m.get('jabatan', '-') or '-', cell_style),
-                             Paragraph(str(m.get('nip', '-') or '-'), cell_style),
+                             Paragraph(m.get('nip_berlabel') or '-', cell_style),
                              Paragraph(m.get(key4, '-') or '-', cell_style)])
             t = Table(data, colWidths=_fit_col_widths([25, 125, 110, 95, 100], doc.width), repeatRows=1)
             t.setStyle(_std_table_style(extra=[('ALIGN', (0, 0), (0, -1), 'CENTER')]))
@@ -1616,9 +1647,9 @@ async def generate_berita_acara_docx(activity_id: str, _user: dict = Depends(req
             DX.para(d, judul, bold=True, justify=False, space_after=2)
             rows = [[str(i+1), 'Ketua Tim' if m.get('is_ketua') else 'Anggota',
                      m.get('nama', '-') or '-', m.get('jabatan', '-') or '-',
-                     str(m.get('nip', '-') or '-'), m.get('unit', '-') or '-']
+                     m.get('nip_berlabel') or '-', m.get('unit', '-') or '-']
                     for i, m in enumerate(members)]
-            DX.data_table(d, ['No', 'Peran', 'Nama', 'Jabatan', 'NIP/NIK', 'Unit'],
+            DX.data_table(d, ['No', 'Peran', 'Nama', 'Jabatan', 'No. Identitas', 'Unit'],
                           rows, align_center={0}, widths_cm=[1.0, 2.0, 4.0, 3.5, 3.2, 2.5])
         if D["tim_inti"]:
             _tim_tbl("Tim Inti (Pelaksana)", D["tim_inti"])
@@ -1631,9 +1662,9 @@ async def generate_berita_acara_docx(activity_id: str, _user: dict = Depends(req
         def _tim_eks(judul, members, kol4, key4):
             DX.para(d, judul, bold=True, justify=False, space_after=2)
             rows = [[str(i+1), m.get('nama', '-') or '-', m.get('jabatan', '-') or '-',
-                     str(m.get('nip', '-') or '-'), m.get(key4, '-') or '-']
+                     m.get('nip_berlabel') or '-', m.get(key4, '-') or '-']
                     for i, m in enumerate(members)]
-            DX.data_table(d, ['No', 'Nama', 'Jabatan', 'NIP/NIK', kol4], rows,
+            DX.data_table(d, ['No', 'Nama', 'Jabatan', 'No. Identitas', kol4], rows,
                           align_center={0}, widths_cm=[1.0, 4.5, 4.0, 3.2, 3.5])
         if D["tim_peneliti"]:
             _tim_eks("Tim Peneliti", D["tim_peneliti"], "Dari Satker", "dari_satker")
@@ -5399,7 +5430,7 @@ async def _peta_pegawai_kegiatan(activity, aset):
     peta = {}
     async for p in db.pegawai.find(
             q_peg, {"_id": 0, "nip": 1, "nama": 1, "unit_kerja": 1,
-                    "jabatan": 1, "eselon1": 1, "eselon2": 1, "eselon3": 1,
+                    "jabatan": 1, "status_kepegawaian": 1, "eselon1": 1, "eselon2": 1, "eselon3": 1,
                     "eselon4": 1, "eselon5": 1}):
         nip_p = str(p.get("nip") or "").strip()
         if nip_p:
@@ -5411,7 +5442,7 @@ async def _peta_pegawai_kegiatan(activity, aset):
         async for p in db.pegawai_luar.find(
                 {"nip": {"$in": sisa_nip}},
                 {"_id": 0, "nip": 1, "nama": 1, "unit_kerja": 1, "jabatan": 1,
-                 "kelompok": 1, "tataran": 1, "instansi_nama": 1,
+                 "status_kepegawaian": 1, "kelompok": 1, "tataran": 1, "instansi_nama": 1,
                  "satker_luar_nama": 1, "provinsi_nama": 1}):
             nip_p = str(p.get("nip") or "").strip()
             if nip_p:
@@ -5504,6 +5535,10 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
     pj_nama = activity.get("penanggung_jawab", "") or ""
     pj_jabatan = activity.get("penanggung_jawab_jabatan", "") or ""
     pj_nip = activity.get("penanggung_jawab_nip", "") or ""
+    # Jenis nomor (NIP/NI PPPK/NRP/NIK) ikut tercetak di kartu & tabel tim.
+    tim, tim_pendukung, tim_inti, tim_pembantu, _pj = await _stempel_nomor_berlabel(
+        tim, tim_pendukung, tim_inti, tim_pembantu, [{"nip": pj_nip}])
+    pj_nip_berlabel = _pj[0]["nip_berlabel"]
 
     # Determine if the inventory period is currently active ("ON PROGRESS")
     is_in_progress = False
@@ -5746,12 +5781,13 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
                            "belum terdaftar di Master Pegawai")
     if _tanpa_nomor:
         _rincian_belum += (f", {'serta ' if _tak_terdaftar else ''}{_tanpa_nomor} "
-                           "di antaranya tanpa NIP/NIK sehingga belum dapat dicocokkan "
+                           "di antaranya tanpa nomor identitas sehingga belum dapat dicocokkan "
                            "dengan Master Pegawai")
     if _rincian_belum:
         _rincian_belum += " \u2014 ditandai \u201c(belum terdaftar)\u201d"
     catatan_pengguna = (
-        "Pengelompokan menurut NIP/NIK; jika nomor kosong, menurut nama. "
+        "Pengelompokan menurut nomor identitas \u2014 jenisnya (NIP, NI PPPK, "
+        "NRP, atau NIK) tertera di depan nomor; jika nomor kosong, menurut nama. "
         "Nama dan jabatan mengikuti Master Pegawai bila nomor terdaftar, "
         "selain itu memakai catatan aset. Tanpa nama dan nomor: "
         "\u201cTanpa Pengguna / NIP\u201d. "
@@ -5914,12 +5950,12 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
         def _baris_anggota(anggota, ketua=True):
             return [lbk.baris_teks_anggota(
                 (("Ketua Tim" if a.get("is_ketua") else "Anggota") if ketua else "",
-                 a.get("nama"), a.get("jabatan"), a.get("nip"), a.get("unit")))
+                 a.get("nama"), a.get("jabatan"), a.get("nip_berlabel"), a.get("unit")))
                 for a in anggota]
 
         def _baris_pendukung(anggota):
             return [lbk.baris_teks_anggota(
-                (a.get("nama"), a.get("jabatan"), a.get("nip"),
+                (a.get("nama"), a.get("jabatan"), a.get("nip_berlabel"),
                  a.get("dari_pihak")), lbk.LEBAR_KOLOM_PENDUKUNG)
                 for a in anggota]
 
@@ -6162,6 +6198,7 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
         "tim": tim, "tim_pendukung": tim_pendukung,
         "tim_inti": tim_inti, "tim_pembantu": tim_pembantu,
         "pj_nama": pj_nama, "pj_jabatan": pj_jabatan, "pj_nip": pj_nip,
+        "pj_nip_berlabel": pj_nip_berlabel,
         "rencana_analisis": rencana_analisis,
         # Irisan tabel tim datang dari rencananya; datanya diambil templat
         # lewat kunci ini, supaya potongan dan isinya mustahil berbeda sumber.
@@ -7332,6 +7369,8 @@ async def _build_satker_report_v2(activity_id: str, filter_dipilih: dict = None)
     _tambah_tim("tim_pembantu", "Tim Pembantu", "Tim Pembantu")
     _tambah_tim("tim_peneliti", "Tim Peneliti", "Anggota Tim")
     _tambah_tim("tim_pendukung", "Tim Pendukung", "Pendukung")
+    # Kartu personil mencetak nomor beserta jenisnya (NIP/NI PPPK/NRP/NIK).
+    (personil,) = await _stempel_nomor_berlabel(personil)
 
     # ── PERSONIL PER KEGIATAN ───────────────────────────────────────────
     #
@@ -7813,7 +7852,8 @@ async def generate_daftar_pemegang_pdf(activity_id: str,
          "pengguna_jabatan": 1, "operasional_jenis": 1, "nomor_bast": 1,
          "bast_file_id": 1, "location": 1},
     ), 100000, "Data aset laporan")
-    rekap = rekap_pemegang(assets)
+    # Kolom nomor mencetak jenisnya (NIP/NI PPPK/NRP/NIK) — bukan angka telanjang.
+    (rekap,) = await _stempel_nomor_berlabel(rekap_pemegang(assets))
     tanpa_pemegang = [a for a in assets if kunci_pemegang(a) is None]
     unit_luar = await _unit_luar_pemegang(activity, rekap)
 
@@ -7845,13 +7885,13 @@ async def generate_daftar_pemegang_pdf(activity_id: str,
 
     # ── Tabel A: rekap per pemegang ──
     data_a = [[Paragraph(h, header_style) for h in
-               ("No", "Nama Pemegang", "NIP/NIK", "Melekat Ke", "Jabatan",
+               ("No", "Nama Pemegang", "No. Identitas", "Melekat Ke", "Jabatan",
                 "Jml\nAset", "BAST", "Status")]]
     for i, p in enumerate(rekap, 1):
         data_a.append([
             Paragraph(str(i), cellc),
             Paragraph(escape(str(p["nama"])), cell),
-            Paragraph(escape(str(p["nip"] or "-")), cellc),
+            Paragraph(escape(p["nip_berlabel"] or "-"), cellc),
             Paragraph(escape(str(p["melekat_ke"] or "-")), cellc),
             Paragraph(_jabatan_pemegang(p, unit_luar, escape, "<br/>"), cell),
             Paragraph(str(p["jumlah_aset"]), cellc),
@@ -7951,7 +7991,8 @@ async def generate_daftar_pemegang_docx(activity_id: str, _user: dict = Depends(
          "pengguna_jabatan": 1, "operasional_jenis": 1, "nomor_bast": 1,
          "bast_file_id": 1, "location": 1},
     ), 100000, "Data aset laporan")
-    rekap = rekap_pemegang(assets)
+    # Kolom nomor mencetak jenisnya (NIP/NI PPPK/NRP/NIK) — bukan angka telanjang.
+    (rekap,) = await _stempel_nomor_berlabel(rekap_pemegang(assets))
     tanpa_pemegang = [a for a in assets if kunci_pemegang(a) is None]
     unit_luar = await _unit_luar_pemegang(activity, rekap)
     per_kunci = {}
@@ -7970,14 +8011,14 @@ async def generate_daftar_pemegang_docx(activity_id: str, _user: dict = Depends(
                f"{len(tanpa_pemegang)} (dari {len(assets)} aset kegiatan). Kolom BAST "
                f"menghitung dokumen BAST TERUNGGAH per aset.", size=9, space_before=4)
 
-    rows_a = [[str(i), p["nama"], str(p["nip"] or "-"), str(p["melekat_ke"] or "-"),
+    rows_a = [[str(i), p["nama"], p["nip_berlabel"] or "-", str(p["melekat_ke"] or "-"),
                _jabatan_pemegang(p, unit_luar, str, "\n"), str(p["jumlah_aset"]),
                f"{p['jumlah_bast']}/{p['jumlah_aset']}",
                "Lengkap" if p["lengkap"] else "Belum"]
               for i, p in enumerate(rekap, 1)]
     if not rows_a:
         rows_a = [["-", "Belum ada aset ber-pemegang", "-", "-", "-", "-", "-", "-"]]
-    DX.data_table(d, ["No", "Nama Pemegang", "NIP/NIK", "Melekat Ke", "Jabatan",
+    DX.data_table(d, ["No", "Nama Pemegang", "No. Identitas", "Melekat Ke", "Jabatan",
                       "Jml Aset", "BAST", "Status"], rows_a,
                   align_center={0, 5, 6, 7}, font_size=8)
 

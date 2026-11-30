@@ -136,7 +136,10 @@ PX_NAMA_2_KOLOM = 226.0
 #: Tabel Pengguna membagi lebarnya ke TIGA kolom yang sama-sama dapat
 #: membungkus (Nama, NIP, Jabatan). Pada dua lajur, Nama dan NIP menyatu
 #: sehingga jatah Nama menyempit lagi.
-PX_NAMA_PENGGUNA_1 = 177.7
+#: (Kolom nomor identitas dilebarkan 96→104px agar label jenisnya — "NI PPPK"
+#: dst. — sebaris dengan nomornya; padding kirinya 8→4px. Selisih bersih 8px
+#: diambil dari kolom nama: 177.7 → 169.7.)
+PX_NAMA_PENGGUNA_1 = 169.7
 PX_JABATAN_1 = 244.3
 PX_NAMA_PENGGUNA_2 = 117.5
 PX_JABATAN_2 = 132.9

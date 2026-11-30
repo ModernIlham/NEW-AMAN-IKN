@@ -1192,17 +1192,55 @@ def label_nomor_identitas(nomor, status_kepegawaian="") -> str:
     return det["label"] if det["jenis"] else ("NIP" if str(nomor or "").strip() else "")
 
 
-def label_identitas_cetak(nomor) -> str:
-    """Label untuk BLOK IDENTITAS ('Nama / <label> / Jabatan') pada dokumen.
+#: Label menurut status kepegawaian — HANYA dipakai bila formatnya sendiri
+#: tak memastikan jenisnya (NRP TNI yang tak seragam, NIP lama 9 digit, nomor
+#: bertanda baca aneh). Format yang pasti (NIP 18 digit, NIK 16 digit, NRP
+#: POLRI) selalu menang atas status: status yang salah isi tak boleh menamai
+#: NIK sebagai "NIP". Non-ASN sengaja tak dipetakan — nomornya bisa NIK, bisa
+#: nomor pegawai kontrak; menamainya "NIK" adalah tebakan.
+_LABEL_MENURUT_STATUS = {"pns": "NIP", "cpns": "NIP", "pppk": "NI PPPK",
+                         "tni": "NRP", "polri": "NRP"}
+
+
+def label_identitas_cetak(nomor, status_kepegawaian="") -> str:
+    """Label JENIS nomor identitas untuk tempat yang MENCETAK nomornya: blok
+    identitas ('Nama / <label> / Jabatan'), kolom tabel, dan kartu personil.
 
     Berbeda dari `label_nomor_identitas`, yang mengembalikan "" untuk NIK
-    supaya baris tanda tangan MELEWATKANNYA demi privasi. Di blok identitas
-    nomornya sudah tercetak — yang dibutuhkan namanya yang BENAR, bukan
+    supaya baris tanda tangan MELEWATKANNYA demi privasi. Di tempat-tempat ini
+    nomornya memang tercetak — yang dibutuhkan namanya yang BENAR, bukan
     penyembunyian setengah jalan yang justru menamai NIK sebagai "NIP".
 
-    Format tak dikenal → "No. Identitas", bukan tebakan.
+    Hasil: 'NIP' / 'NI PPPK' / 'NRP' / 'NIK'. Format yang tak memastikan jenis
+    jatuh ke status kepegawaian (bila diketahui), selain itu "No. Identitas" —
+    bukan tebakan. Pemisah umum (spasi/titik/strip) diabaikan saat mendeteksi.
     """
-    return deteksi_identitas(nomor)["label"]
+    det = deteksi_identitas(_RE_PEMISAH_NOMOR.sub("", str(nomor or "")))
+    jenis = det["jenis"]
+    st = str(status_kepegawaian or "").strip().lower()
+    if jenis in ("nip_pns", "ni_pppk", "nik", "nrp_polri"):
+        return det["label"]
+    if jenis == "nip":  # 18 digit, blok 13-14 tak tegas PNS/PPPK
+        return "NI PPPK" if st == "pppk" else "NIP"
+    return _LABEL_MENURUT_STATUS.get(st) or det["label"]
+
+
+def nomor_identitas_berlabel(nomor, status_kepegawaian="") -> str:
+    """'NIP 198501012010011001' / 'NIK 3506…' / 'NRP 87050123' — nomor
+    beserta JENISNYA untuk kolom tabel & kartu personil laporan.
+
+    Permintaan pemilik: laporan harus menyatakan apakah seseorang memakai
+    NIP, NI PPPK, NRP, atau NIK — kolom berjudul "NIP/NIK" dengan angka telanjang
+    membuat pembaca menebak sendiri. Nomor kosong (atau sekadar tanda hubung/
+    garis titik) → "" supaya pemanggil yang memutuskan tanda kosongnya.
+
+    BUKAN untuk blok tanda tangan — di sana `baris_identitas_ttd` yang
+    berlaku (NIK & Non-ASN tidak dicetak sama sekali).
+    """
+    n = str(nomor or "").strip()
+    if not n or set(n) <= set(".-_ —"):
+        return ""
+    return f"{label_identitas_cetak(n, status_kepegawaian)} {n}"
 
 
 def baris_identitas_laporan(nomor, status_kepegawaian="") -> str:

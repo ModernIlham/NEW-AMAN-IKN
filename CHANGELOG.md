@@ -18,6 +18,28 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1167] Laporan menyebut jenis nomor identitas: NIP, NI PPPK, NRP, atau NIK — 2026-11-30
+
+- **Laporan Eksekutif**: tabel Distribusi per Pengguna kini mencetak jenis nomor
+  di depan angkanya (mis. `NIP 1985…`, `NI PPPK 1992…`, `NRP 8705…`,
+  `NIK 6471…`); judul kolom menjadi **No. Identitas**. Kartu Penanggung Jawab
+  dan Tim Peneliti tak lagi mematok "NIP." di depan nomor apa pun (NIK dulu
+  tercetak sebagai "NIP."), dan nomor kosong tak lagi dicetak "NIP. -".
+  Tabel Tim Inventarisasi & Tim Pendukung ikut berlabel.
+- **Laporan lain**: BA Penelitian BMN Tidak Ditemukan (PDF & Word), Daftar
+  Pemegang Aset (PDF & Word), kartu Personil Laporan Satker, tabel Penanggung
+  Jawab BAST, dan blok identitas SPTJM BAST memakai label yang sama.
+- Jenis dideteksi dari format nomor; status kepegawaian (Master Pegawai/registry
+  pejabat/orang luar) hanya dipakai bila formatnya tak memastikan, misalnya NRP
+  TNI atau NIP lama. Format yang pasti selalu menang, jadi NIK tak pernah
+  dinamai "NIP". Helper tunggal: `pegawai_utils.nomor_identitas_berlabel`.
+- **Blok tanda tangan tidak berubah**: NIK dan Non-ASN tetap tidak dicetak di
+  sana (`docs/ATURAN-BLOK-TANDA-TANGAN.md`).
+- Tata letak: kolom nomor tabel pengguna 96→104px (konstanta lebar nama ikut
+  disesuaikan; terukur 169,7px di render), kolom nomor tabel tim 150px, dan
+  kolom nomor tabel Penanggung Jawab BAST 104pt, supaya label + 18 digit tetap
+  sebaris dan batas dua lembar BAST terjaga.
+
 ## [#1166] Lapisan eksisting: unggah citra otomatis, gambar titik/garis/area berlabel, atur urutan — 2026-11-27
 
 - **Unggah citra tanpa isian teknis.** Admin cukup memilih berkas GeoTIFF; lokasi,
