@@ -18,6 +18,26 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1175] BMN dihentikan disajikan sebagai Aset Lain-lain + skrip koreksi jurnal lama — 2026-11-30
+
+- **Lanjutan rekomendasi #1174** (permintaan pemilik).
+- **Proyeksi master `penghentian`**: jurnal 401 (usul serah BMN idle, henti
+  guna mandiri) menandai aset `penghentian.aktif=True` + tanggal; 402
+  (digunakan kembali) melepasnya. Backfill startup sekali (`penghentian_v1`)
+  memasang penanda untuk aset yang jurnal 401/402 terakhirnya 401.
+- **DBKP, LBKP, CaLBMN, rekonsiliasi & referensi akun** menyajikan aset yang
+  dihentikan pada baris **"AL — Aset Lain-lain (BMN dihentikan dari
+  penggunaan)"**, bukan di golongan aset tetapnya. LBKP memindahkannya pada
+  tanggal penghentian (kurang di golongan, tambah di AL); penghapusan aset
+  yang sudah dihentikan mengurangi baris AL. CaLBMN "BMN per Akun Neraca"
+  memasukkan AL ke kelompok Aset Lainnya. Kode akun BAS untuk AL sengaja
+  kosong — diisi di Referensi Akun setelah dicocokkan dengan BAS yang berlaku.
+- **Skrip `scripts/koreksi_jurnal_bmn_dihentikan.py`**: default DRY-RUN
+  (hanya menghitung) entri 301/302/303 lama yang tercatat saat aset sedang
+  dihentikan; `--terapkan` mengganti kodenya ke 391/392/393 dengan jejak
+  (`kode_semula`, `dikoreksi_pada`, `keterangan_koreksi`). Entri di periode
+  pelaporan terkunci dilewati kecuali `--termasuk-periode-terkunci`.
+
 ## [#1174] BMN dihentikan keluar lewat kode 39x; tutup buku per periode — 2026-11-30
 
 - **Keputusan pemilik** atas dua temuan review siklus (#1173).

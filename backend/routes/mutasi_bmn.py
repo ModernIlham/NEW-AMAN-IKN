@@ -605,7 +605,8 @@ async def dbkp_json(_user: dict = Depends(require_user)):
     q = await filter_aset_pembukuan(_user, active_asset_filter())
     assets = await db.assets.find(
         q, {"_id": 0, "asset_code": 1, "purchase_price": 1,
-            "jumlah_bast": 1, "nilai_wajar_terakhir": 1}).to_list(500000)
+            "jumlah_bast": 1, "nilai_wajar_terakhir": 1,
+            "penghentian": 1}).to_list(500000)
     uraian_map = {k: u for k, u in GOLONGAN_DEFAULTS}
     async for k in db.kodefikasi.find({"level": 1}, {"_id": 0, "kode": 1, "uraian": 1}):
         if k.get("uraian"):

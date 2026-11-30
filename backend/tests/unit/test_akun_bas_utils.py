@@ -5,7 +5,12 @@ from akun_bas_utils import (
 
 
 def test_default_mencakup_8_golongan():
-    assert set(AKUN_NERACA_DEFAULT) == {"1", "2", "3", "4", "5", "6", "7", "8"}
+    # 8 golongan kodefikasi + "AL" (Aset Lain-lain: BMN dihentikan dari
+    # penggunaan) yang kode akunnya sengaja kosong sampai diisi satker.
+    assert set(AKUN_NERACA_DEFAULT) == {"1", "2", "3", "4", "5", "6", "7", "8", "AL"}
+    assert AKUN_NERACA_DEFAULT["AL"]["akun"] == ""
+    assert validate_akun_bas("AL", "166111") == []
+    assert akun_untuk_golongan("AL")["golongan"] == "AL"
     # akun neraca terkonfirmasi (sumber sekunder resmi)
     assert AKUN_NERACA_DEFAULT["2"]["akun"] == "131111"  # Tanah
     assert AKUN_NERACA_DEFAULT["3"]["akun"] == "132111"  # Peralatan dan Mesin

@@ -40,7 +40,7 @@ async def list_akun_bas(_user: dict = Depends(require_user)):
     (nilai wajar revaluasi bila ada) aset aktif ter-scope satker — sehingga
     referensi akun langsung memperlihatkan isi master yang memakainya.
     """
-    from pembukuan_utils import golongan_of, nilai_buku_aset
+    from pembukuan_utils import golongan_penyajian, nilai_buku_aset
     from report_filters import active_asset_filter
     from shared_utils import (filter_aset_perhitungan,
                               scope_query_aset)
@@ -52,8 +52,8 @@ async def list_akun_bas(_user: dict = Depends(require_user)):
             await filter_aset_perhitungan(
                 await scope_query_aset(_user, active_asset_filter())),
             {"_id": 0, "asset_code": 1, "purchase_price": 1,
-             "nilai_wajar_terakhir": 1}):
-        g = golongan_of(a.get("asset_code")) or "?"
+             "nilai_wajar_terakhir": 1, "penghentian": 1}):
+        g = golongan_penyajian(a)
         r = rekap.setdefault(g, {"jumlah": 0, "nilai": 0.0})
         r["jumlah"] += 1
         r["nilai"] += nilai_buku_aset(a)

@@ -902,7 +902,8 @@ async def _data_portofolio(user):
         await scope_query_aset(user, active_asset_filter()))
     assets = await db.assets.find(
         q, {"_id": 0, "asset_code": 1, "purchase_price": 1,
-            "nilai_wajar_terakhir": 1, "status": 1, "inventory_status": 1,
+            "nilai_wajar_terakhir": 1, "penghentian": 1, "status": 1,
+            "inventory_status": 1,
             "nomor_perkara": 1, "pihak_bersengketa": 1}).to_list(500000)
     uraian_map = {k: u for k, u in GOLONGAN_DEFAULTS}
     rows, total = build_dbkp_rows(assets, uraian_map,

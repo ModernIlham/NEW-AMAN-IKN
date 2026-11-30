@@ -122,6 +122,53 @@ async def kode_keluar_aset(asset_id, kode: str) -> str:
     return kode
 
 
+async def proyeksikan_penghentian(asset_id, aktif: bool, tanggal: str,
+                                  sumber: str, ref_id: str = "") -> None:
+    """Proyeksi master `penghentian` (Prinsip 3: jurnal 401/402 = transaksi,
+    master = proyeksi). Dibaca laporan posisi (DBKP/LBKP/CaLBMN) untuk
+    menyajikan aset yang dihentikan dari penggunaan sebagai Aset Lain-lain,
+    bukan Aset Tetap. Best-effort: jurnal sudah tercatat; kegagalan di sini
+    tak boleh menggagalkan transisi (backfill startup memperbaikinya)."""
+    if not asset_id:
+        return
+    tgl = str(tanggal or "").strip()[:10] or datetime.now(timezone.utc).isoformat()[:10]
+    if aktif:
+        nilai = {"penghentian": {"aktif": True, "tanggal": tgl,
+                                 "sumber": sumber, "ref_id": str(ref_id or "")}}
+    else:
+        nilai = {"penghentian.aktif": False, "penghentian.tanggal_kembali": tgl}
+    try:
+        await db.assets.update_one({"id": asset_id},
+                                   {"$set": nilai, "$inc": {"version": 1}})
+    except Exception as e:  # pragma: no cover — best-effort
+        logger.warning(f"Proyeksi penghentian {asset_id} gagal: {e}")
+
+
+async def backfill_penghentian_dari_jurnal() -> int:
+    """Pasang proyeksi `penghentian` untuk aset yang jurnal 401/402
+    terakhirnya 401 tetapi belum berpenanda (data sebelum proyeksi ada).
+    Idempoten: aset yang sudah berpenanda tidak disentuh."""
+    terakhir = {}
+    async for j in db.mutasi_bmn.find(
+            {"kode_transaksi": {"$in": ["401", "402"]}},
+            {"_id": 0, "asset_id": 1, "kode_transaksi": 1, "tanggal_buku": 1,
+             "created_at": 1, "ref_id": 1}).sort(
+            [("tanggal_buku", 1), ("created_at", 1)]):
+        terakhir[j.get("asset_id")] = j
+    n = 0
+    for aid, j in terakhir.items():
+        if not aid or j.get("kode_transaksi") != "401":
+            continue
+        res = await db.assets.update_one(
+            {"id": aid, "penghentian": {"$exists": False}},
+            {"$set": {"penghentian": {
+                "aktif": True, "tanggal": str(j.get("tanggal_buku") or "")[:10],
+                "sumber": "backfill_jurnal", "ref_id": str(j.get("ref_id") or "")}},
+             "$inc": {"version": 1}})
+        n += res.modified_count
+    return n
+
+
 # --- Shared base64 / data-URL helpers ---
 # Centralized here so all 6+ places that decode "data:image/...;base64,..."
 # strings use identical logic (DRY). Previously each route had its own

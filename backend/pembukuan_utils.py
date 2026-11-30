@@ -138,6 +138,41 @@ def nilai_buku_aset(a):
     return parse_harga(a.get("purchase_price"))
 
 
+# Aset tetap yang DIHENTIKAN dari penggunaan aktif (jurnal 401, proyeksi
+# master `penghentian`) disajikan sebagai Aset Lain-lain, bukan di golongan
+# aset tetapnya — selaras teks CaLBMN ("Aset Lain-lain antara lain aset tetap
+# yang dihentikan dari penggunaan aktif pemerintah") dan kode 39x registry.
+GOLONGAN_ASET_LAIN = "AL"
+URAIAN_ASET_LAIN = "Aset Lain-lain (BMN dihentikan dari penggunaan)"
+
+
+def tanggal_dihentikan(a):
+    """Tanggal penghentian bila aset SEDANG dihentikan (proyeksi aktif), ""
+    bila tidak. Penanda aktif tanpa tanggal → "0000-00-00" (selalu sebelum
+    periode mana pun). MURNI."""
+    p = (a or {}).get("penghentian") or {}
+    if not p.get("aktif"):
+        return ""
+    return str(p.get("tanggal") or "")[:10] or "0000-00-00"
+
+
+def golongan_penyajian(a, per_tanggal=None) -> str:
+    """Golongan tempat aset disajikan: "AL" bila dihentikan (per tanggal
+    tertentu, atau kini bila None), selain itu golongan kode barangnya. MURNI."""
+    td = tanggal_dihentikan(a)
+    if td and (per_tanggal is None or td <= str(per_tanggal)[:10]):
+        return GOLONGAN_ASET_LAIN
+    return golongan_of((a or {}).get("asset_code")) or "?"
+
+
+def uraian_golongan(gol, uraian_map=None) -> str:
+    uraian_map = uraian_map or {}
+    if gol == GOLONGAN_ASET_LAIN:
+        return uraian_map.get(gol) or URAIAN_ASET_LAIN
+    return uraian_map.get(gol) or (
+        "Tanpa Golongan (kode belum rapi)" if gol == "?" else f"Golongan {gol}")
+
+
 def build_dbkp_rows(assets, uraian_map=None, ambang=None):
     """Rekap DBKP per golongan dari daftar aset → (rows, total).
 
@@ -151,7 +186,7 @@ def build_dbkp_rows(assets, uraian_map=None, ambang=None):
     uraian_map = uraian_map or {}
     agg = {}
     for a in assets or []:
-        gol = golongan_of(a.get("asset_code")) or "?"
+        gol = golongan_penyajian(a)
         # Nilai buku terkini: pakai nilai wajar revaluasi bila ada (#254),
         # jika tidak nilai perolehan. Ini juga menentukan ambang intra/ekstra.
         harga = nilai_buku_aset(a)
@@ -161,8 +196,7 @@ def build_dbkp_rows(assets, uraian_map=None, ambang=None):
             a.get("asset_code"), harga_satuan_aset(a), ambang)
         row = agg.setdefault(gol, {
             "golongan": gol,
-            "uraian": uraian_map.get(gol) or (
-                "Tanpa Golongan (kode belum rapi)" if gol == "?" else f"Golongan {gol}"),
+            "uraian": uraian_golongan(gol, uraian_map),
             "jumlah_intra": 0, "nilai_intra": 0.0,
             "jumlah_ekstra": 0, "nilai_ekstra": 0.0,
         })
@@ -196,11 +230,9 @@ _KOLOM_LBKP = ("jumlah_awal", "nilai_awal", "jumlah_tambah", "nilai_tambah",
 
 
 def _baris_lbkp_kosong(gol, uraian_map):
-    uraian_map = uraian_map or {}
     return {
         "golongan": gol,
-        "uraian": uraian_map.get(gol) or (
-            "Tanpa Golongan (kode belum rapi)" if gol == "?" else f"Golongan {gol}"),
+        "uraian": uraian_golongan(gol, uraian_map),
         **{k: (0.0 if k.startswith("nilai") else 0) for k in _KOLOM_LBKP},
     }
 
@@ -226,8 +258,11 @@ def tombstones_penghapusan(assets, ambang=None):
         sk = str((a.get("penghapusan") or {}).get("tanggal_sk") or "")[:10]
         if not sk:
             continue
+        td = tanggal_dihentikan(a)
         out.append({
             "asset_code": a.get("asset_code"),
+            # Aset yang sudah dihentikan sebelum SK keluar dari Aset Lain-lain.
+            "golongan": GOLONGAN_ASET_LAIN if td and td <= sk else "",
             "timestamp": sk,
             "nilai": a.get("purchase_price"),
             "kelas_komptabel": klasifikasi_komptabel(
@@ -282,10 +317,19 @@ def build_lbkp_rows(assets, tombstones, dari, sampai, uraian_map=None, ambang=No
             sk_hapus = str((a.get("penghapusan") or {}).get("tanggal_sk") or "")[:10]
             if sk_hapus and sk_hapus < dari:
                 continue
-        gol = golongan_of(a.get("asset_code")) or "?"
         harga = parse_harga(a.get("purchase_price"))
         kelas = klasifikasi_komptabel(
             a.get("asset_code"), harga_satuan_aset(a), ambang)
+        # Aset dihentikan: sebelum `dari` → seluruhnya di Aset Lain-lain;
+        # di dalam periode → keluar dari golongannya (kurang) dan masuk Aset
+        # Lain-lain (tambah) pada tanggal penghentian; sesudah `sampai` →
+        # masih di golongannya. Identitas akhir = awal + tambah − kurang
+        # tetap seimbang di kedua baris.
+        td = tanggal_dihentikan(a)
+        # Keterbatasan: proyeksi hanya menyimpan keadaan KINI — aset yang sudah
+        # digunakan kembali (402) tampil di golongannya juga untuk periode lama.
+        gol = (GOLONGAN_ASET_LAIN if td and td < dari
+               else golongan_of(a.get("asset_code")) or "?")
         row = _baris(kelas, gol)
         if tanggal < dari:
             row["jumlah_awal"] += 1
@@ -293,6 +337,12 @@ def build_lbkp_rows(assets, tombstones, dari, sampai, uraian_map=None, ambang=No
         else:
             row["jumlah_tambah"] += 1
             row["nilai_tambah"] += harga
+        if td and dari <= td <= sampai:
+            row["jumlah_kurang"] += 1
+            row["nilai_kurang"] += harga
+            al = _baris(kelas, GOLONGAN_ASET_LAIN)
+            al["jumlah_tambah"] += 1
+            al["nilai_tambah"] += harga
 
     n_tanpa_nilai = 0
     tanpa_kelas = {}  # kurang yang seksinya tak diketahui → Gabungan saja (#63)
@@ -300,7 +350,7 @@ def build_lbkp_rows(assets, tombstones, dari, sampai, uraian_map=None, ambang=No
         tanggal = str(t.get("timestamp") or "")[:10]
         if not (dari <= tanggal <= sampai):
             continue
-        gol = golongan_of(t.get("asset_code")) or "?"
+        gol = t.get("golongan") or golongan_of(t.get("asset_code")) or "?"
         nilai = parse_harga(t.get("nilai"))
         if nilai <= 0:
             n_tanpa_nilai += 1
