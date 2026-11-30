@@ -109,7 +109,10 @@ installer pip26.2.1 terpisah, memeriksa exact runtime inventory dan native/font
 smoke sebelum STOPPED. Pointer stabil backend/venv ditukar sesudah seluruh
 worker berhenti. Fresh process/SHA/health wajib lolos; rollback memakai
 lingkungan lama utuh tanpa pip reinstall. Candidate memakai path absolut final,
-jangan dipindah setelah install. Retained env tidak dibersihkan otomatis.
+jangan dipindah setelah install. Retained env diretensi berbukti sebelum
+pemeriksaan headroom: env aktif, env SHA target, env yang dirujuk journal
+pemulihan atau dipakai process, dan 2 env terbaru selalu dipertahankan
+(rincian di runbook).
 
 Gunakan workflow Deploy ke Hostinger VPS: target dan controller fullSHA harus
 memiliki CI push/main sukses. Protokol shell controller terpercaya:

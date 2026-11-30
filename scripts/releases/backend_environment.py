@@ -149,16 +149,112 @@ def disk_headroom(path,minimum=MIN_PREPARE_FREE_BYTES):
     total=capacity.f_blocks*capacity.f_frsize
     available=capacity.f_bavail*capacity.f_frsize
     if total<=0 or available<minimum or available/total<.20:
-        raise ValueError("Disk headroom wajib >=20% dan cukup untuk environment terpisah; tidak menghapus rilis lama otomatis")
+        # Angka (bukan isi berkas) aman dicetak dan langsung menjawab "berapa
+        # yang harus dibebaskan" — dulu pesan ini tak pernah sampai ke log.
+        gib=1024**3
+        raise ValueError("Disk headroom wajib >=20% dan cukup untuk environment terpisah "
+                         f"(tersedia {available/gib:.1f} GiB dari {total/gib:.1f} GiB, "
+                         f"minimal {minimum/gib:.1f} GiB dan 20%)")
     return {"available_bytes":available,"total_bytes":total,"minimum_bytes":minimum}
+
+
+#: Env rilis lama yang DIPERTAHANKAN selain yang aktif — jalan rollback cepat
+#: tanpa pip. Satu env runtime ±450 MB; tanpa batas, tiap deploy menambah satu
+#: dan disk penuh dalam beberapa minggu (insiden 30 Nov 2026: deploy berhenti
+#: di pemeriksaan headroom setelah ±47 rilis sejak 10 Nov).
+RETAINED_ENVS=2
+_MANAGED_ENV=re.compile(r"([0-9a-f]{40})-[0-9a-f]{32}")
+
+
+def _paths_in_use(root,proc=Path("/proc")):
+    """Env yang sedang dipakai process mana pun yang dapat dibaca deployer."""
+    used=set()
+    for entry in proc.glob("[0-9]*"):
+        try:target=Path(os.readlink(entry/"exe"))
+        except OSError:continue
+        try:relative=target.relative_to(root)
+        except ValueError:continue
+        if relative.parts:used.add(root/relative.parts[0])
+    return used
+
+
+def _paths_in_journals(root,current_control):
+    """Env yang dirujuk journal run LAIN yang masih tersisa di disk.
+
+    `deploy_vps.sh` menghapus direktori `.run-*` di akhir setiap run KECUALI
+    bila pemulihan operator diperlukan — journal yang masih ada berarti
+    transaksinya belum dinyatakan aman, apa pun fasenya. Journal yang tak
+    terbaca/rusak menggagalkan retensi (pemanggil lalu melewatinya), sebab ia
+    mungkin satu-satunya catatan env pemulihannya.
+    """
+    used=set()
+    for state_file in root.glob(".run-*/state.json"):
+        if state_file.parent.resolve()==current_control.resolve():continue
+        state=json.loads(owned(state_file,False).read_text())
+        for key in ("candidate","old_saved","old_target"):
+            if state.get(key):used.add(Path(state[key]))
+    return used
+
+
+def retain_environments(app,control,keep_sha=None,keep=RETAINED_ENVS,proc=Path("/proc")):
+    """Hapus env rilis lama yang TERBUKTI tak dipakai; kembalikan daftar yang dihapus.
+
+    Bukan GC menurut umur/prefix (runbook OPT-25): setiap kandidat hapus wajib
+    lolos SELURUH bukti berikut, dan apa pun yang tak dapat dibuktikan dibiarkan.
+
+    - nama `<sha40>-<uuid32>` + descriptor `.aman-environment.json` milik
+      deployer yang `path`-nya menunjuk dirinya sendiri dan `source_sha`-nya
+      sama dengan prefiks nama (orphan tanpa descriptor dipertahankan);
+    - bukan target pointer aktif `backend/venv`;
+    - tidak dirujuk journal run lain yang belum `completed`;
+    - tidak dipakai process yang berjalan (`/proc/*/exe`);
+    - bukan env untuk `keep_sha` (target deploy ini — dipakai ulang mode manual);
+    - di luar `keep` env terbaru (urut mtime descriptor) sebagai jalan rollback.
+
+    Env legacy (`legacy-*`) tidak pernah disentuh.
+    """
+    app,root,control=roots(app,control)
+    stable=app/"backend/venv"
+    protected={stable.resolve()}
+    protected|=_paths_in_journals(root,control)
+    protected|=_paths_in_use(root,proc)
+    candidates=[]
+    for path in root.iterdir():
+        match=_MANAGED_ENV.fullmatch(path.name)
+        if not match or path.is_symlink() or not path.is_dir():continue
+        descriptor_file=path/".aman-environment.json"
+        try:
+            owned(path,True);owned(descriptor_file,False)
+            descriptor=json.loads(descriptor_file.read_text())
+        except (OSError,ValueError):continue
+        if (descriptor.get("protocol")!=PROTOCOL or descriptor.get("path")!=str(path)
+                or descriptor.get("source_sha")!=match[1]):continue
+        if path in protected or path.resolve() in protected:continue
+        if keep_sha and match[1]==keep_sha:continue
+        candidates.append((descriptor_file.stat().st_mtime,path))
+    candidates.sort(reverse=True)
+    removed=[]
+    for _,path in candidates[max(0,int(keep)):]:
+        shutil.rmtree(path)
+        removed.append(path.name)
+    if removed:sync_directory(root)
+    return removed
 
 
 def prepare(app,control,target_sha,previous_sha,owner,lock_file,manual=False,installer_runner=None,required_python=(3,11),native_smoke=None):
     app,root,control=roots(app,control)
-    storage=disk_headroom(root)
     if not SHA.fullmatch(target_sha) or not SHA.fullmatch(previous_sha) or not SAFE_OWNER.fullmatch(owner):
         raise ValueError("SHA/owner tidak valid")
     if (control/"state.json").exists():raise ValueError("Run sudah memiliki state; jangan ulang prepare")
+    # Retensi SEBELUM pemeriksaan headroom: tanpa itu disk yang penuh oleh env
+    # rilis lama mengunci deploy selamanya, termasuk deploy perbaikannya.
+    try:
+        retained_removed=retain_environments(app,control,keep_sha=target_sha)
+    except Exception:
+        # Bukti tak lengkap → tak ada yang dihapus. Deploy tetap lanjut; bila
+        # disk memang kurang, pemeriksaan headroom di bawah yang menghentikan.
+        retained_removed=None
+    storage=disk_headroom(root)
     stable=app/"backend/venv"
     if stable.is_symlink() and stable.lstat().st_uid!=os.geteuid():raise ValueError("Pointer venv bukan milik deployer")
     old_link=os.readlink(stable) if stable.is_symlink() else None
@@ -174,7 +270,8 @@ def prepare(app,control,target_sha,previous_sha,owner,lock_file,manual=False,ins
         "old_kind":"symlink" if old_link else "directory","old_link":old_link,"old_target":str(old),
         "old_saved":str(root/("legacy-"+uuid.uuid4().hex)),"old_inode":old.stat().st_ino,"old_device":old.stat().st_dev,
         "old_inventory":old_inventory,"candidate":str(root/(target_sha+"-"+uuid.uuid4().hex)),
-        "candidate_owned":False,"candidate_legacy":False,"phase":"preparing","base_python":str(base),"disk_before":storage}
+        "candidate_owned":False,"candidate_legacy":False,"phase":"preparing","base_python":str(base),"disk_before":storage,
+        "retained_removed":retained_removed}
     save(control,state)
     if manual:
         retained=[]
@@ -394,8 +491,15 @@ def main():
         elif args.action=="show":
             value=read_state(args.app,args.control)[3][args.field]
             print(int(value) if isinstance(value,bool) else value)
-    except Exception:
-        parser.exit(1,"GAGAL: transaksi environment backend tidak terverifikasi; periksa phase/state sebelum pemulihan.\n")
+    except Exception as error:
+        # Alasan spesifik WAJIB sampai ke log deploy: insiden 30 Nov 2026 hanya
+        # menyisakan pesan generik dan penyebabnya harus ditebak. Yang dicetak
+        # hanya jenis + pesan galat buatan helper ini (teks statis, angka, jalur
+        # di bawah aplikasi) — keluaran pip/proxy tak pernah masuk ke pesan
+        # (`run` membuangnya), jadi tak ada kredensial yang ikut tercetak.
+        alasan=" ".join(f"{type(error).__name__}: {error}".split())[:400]
+        parser.exit(1,"GAGAL: transaksi environment backend tidak terverifikasi; periksa phase/state sebelum pemulihan.\n"
+                      f"Alasan: {alasan}\n")
 
 
 if __name__=="__main__":main()

@@ -18,6 +18,25 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1168] Deploy tak lagi terkunci oleh venv rilis lama yang menumpuk — 2026-11-30
+
+- **Insiden**: deploy #1158 gagal di VPS pada tahap persiapan environment backend
+  dengan pesan generik. Setiap deploy membuat venv Python baru (±450 MB) dan
+  tak pernah menghapus yang lama; sejak 10 Nov ada ±47 rilis. Batas aman deploy
+  mewajibkan ruang kosong ≥3 GiB dan ≥20% disk (dugaan penyebab; angka pastinya
+  kini tercetak di log).
+- **Retensi berbukti** sebelum pemeriksaan ruang disk: hanya env yang terbukti
+  tak dipakai yang dihapus. Env aktif, env SHA target, env yang dirujuk journal
+  pemulihan atau dipakai proses, `legacy-*`, orphan tanpa descriptor, dan 2 env
+  terbaru (jalan rollback cepat) selalu dipertahankan. Bila buktinya tak lengkap,
+  tak ada yang dihapus dan deploy tetap lanjut.
+- **Pesan galat spesifik**: kegagalan helper kini menulis `Alasan: …` ke log
+  deploy, termasuk sisa ruang disk dalam GiB, sehingga penyebab tak perlu lagi
+  ditebak.
+- Runbook `docs/bukti-optimasi/OPT-25/clean-venv.md` dan
+  `scripts/releases/README.md` diperbarui; 7 uji baru di
+  `test_backend_environment.py`.
+
 ## [#1167] Laporan menyebut jenis nomor identitas: NIP, NI PPPK, NRP, atau NIK — 2026-11-30
 
 - **Laporan Eksekutif**: tabel Distribusi per Pengguna kini mencetak jenis nomor

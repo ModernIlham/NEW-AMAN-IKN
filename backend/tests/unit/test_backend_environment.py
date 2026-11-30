@@ -521,3 +521,129 @@ def test_replaced_candidate_inode_blocks_activation_and_cleanup(transaction):
     assert (candidate / "keep").read_bytes() == b"replacement must survive"
     assert original_allocation.is_dir()
     _assert_original(t)
+
+
+# ── Retensi env rilis lama (insiden 30 Nov 2026) ───────────────────────────
+#
+# Setiap deploy membuat env ±450 MB dan dulu TAK PERNAH ada yang dihapus;
+# setelah ±47 rilis deploy berhenti di pemeriksaan headroom disk. Retensi
+# menghapus hanya env yang lolos seluruh bukti — selebihnya dibiarkan.
+
+def _env_palsu(root, sha, mtime, *, descriptor=True, path_benar=True):
+    import uuid as _uuid
+    env = root / f"{sha}-{_uuid.uuid4().hex}"
+    env.mkdir(mode=0o755)
+    (env / "isi.bin").write_bytes(b"x" * 16)
+    if descriptor:
+        meta = env / ".aman-environment.json"
+        meta.write_text(json.dumps({
+            "protocol": environment.PROTOCOL, "source_sha": sha,
+            "path": str(env if path_benar else root / "lain"),
+            "requirements_sha256": "0" * 64, "distributions": {}}))
+        meta.chmod(0o644)
+        os.utime(meta, (mtime, mtime))
+    return env
+
+
+def _proc_kosong(tmp_path):
+    proc = tmp_path / "proc-kosong"
+    proc.mkdir(exist_ok=True)
+    return proc
+
+
+def test_retensi_menyisakan_env_terbaru_dan_yang_aktif(transaction, tmp_path):
+    t = transaction
+    lama = [_env_palsu(t.root, f"{i:x}" * 40, 1000 + i) for i in range(1, 6)]
+    control = t.new_control()
+    dihapus = environment.retain_environments(t.app, control, keep=2, proc=_proc_kosong(tmp_path))
+    # Dua terbaru (mtime terbesar) dipertahankan sebagai jalan rollback.
+    assert sorted(dihapus) == sorted(p.name for p in lama[:3])
+    assert all(not p.exists() for p in lama[:3])
+    assert all(p.exists() for p in lama[3:])
+    _assert_original(t)  # pointer aktif (direktori awal) tak tersentuh
+
+
+def test_retensi_tak_pernah_menghapus_target_pointer_aktif(transaction, tmp_path):
+    t = transaction
+    control, state = t.prepare()
+    environment.activate(t.app, control)
+    environment.finalize(t.app, control, success=True)
+    aktif = Path(state["candidate"])
+    import shutil as _shutil
+    _shutil.rmtree(control)  # seperti deploy_vps.sh pada run yang sukses
+    os.utime(aktif / ".aman-environment.json", (1, 1))  # paling tua
+    for i in range(3):
+        _env_palsu(t.root, "d" * 40, 5000 + i)
+    environment.retain_environments(t.app, t.new_control(), keep=0, proc=_proc_kosong(tmp_path))
+    assert aktif.exists() and t.stable.resolve() == aktif
+    _probe(t.stable, aktif, "2.0")
+
+
+def test_retensi_mempertahankan_yang_tak_terbukti(transaction, tmp_path):
+    t = transaction
+    tanpa_descriptor = _env_palsu(t.root, "1" * 40, 10, descriptor=False)
+    path_asing = _env_palsu(t.root, "2" * 40, 10, path_benar=False)
+    sha_target = _env_palsu(t.root, "3" * 40, 10)
+    dirujuk = _env_palsu(t.root, "4" * 40, 10)
+    dipakai = _env_palsu(t.root, "5" * 40, 10)
+    legacy = t.root / ("legacy-" + "e" * 32)
+    legacy.mkdir()
+    # Journal run lain yang tertinggal = pemulihan operator belum selesai.
+    yatim = t.new_control()
+    (yatim / "state.json").write_text(json.dumps({"phase": "prepared", "candidate": str(dirujuk)}))
+    (yatim / "state.json").chmod(0o600)
+    # Process yang berjalan dari dalam env.
+    proc = tmp_path / "proc"
+    (proc / "4242").mkdir(parents=True)
+    os.symlink(dipakai / "bin/python", proc / "4242/exe")
+    dihapus = environment.retain_environments(
+        t.app, t.new_control(), keep_sha="3" * 40, keep=0, proc=proc)
+    assert dihapus == []
+    for p in (tanpa_descriptor, path_asing, sha_target, dirujuk, dipakai, legacy):
+        assert p.exists(), p.name
+
+
+def test_journal_rusak_membatalkan_retensi_tanpa_menggagalkan_prepare(transaction, monkeypatch):
+    t = transaction
+    tua = _env_palsu(t.root, "6" * 40, 10)
+    rusak = t.new_control()
+    (rusak / "state.json").write_text("{bukan json")
+    (rusak / "state.json").chmod(0o600)
+    monkeypatch.setattr(environment, "RETAINED_ENVS", 0)
+    control, state = t.prepare()
+    assert state["phase"] == "prepared"
+    assert state["retained_removed"] is None
+    assert tua.exists()
+
+
+def test_prepare_meretensi_SEBELUM_memeriksa_headroom(transaction, monkeypatch):
+    """Disk yang penuh oleh env lama tak boleh mengunci deploy perbaikannya."""
+    t = transaction
+    tua = [_env_palsu(t.root, "7" * 40, 10 + i) for i in range(4)]
+    urutan = []
+
+    def headroom(path, minimum=environment.MIN_PREPARE_FREE_BYTES):
+        urutan.append(sum(1 for p in tua if p.exists()))
+        return {"available_bytes": 1, "total_bytes": 1, "minimum_bytes": minimum}
+    monkeypatch.setattr(environment, "disk_headroom", headroom)
+    control, state = t.prepare()
+    assert urutan[0] == environment.RETAINED_ENVS  # sudah diretensi saat diperiksa
+    assert len(state["retained_removed"]) == len(tua) - environment.RETAINED_ENVS
+
+
+def test_pesan_headroom_menyebut_angka(tmp_path, monkeypatch):
+    class Kapasitas:
+        f_blocks, f_frsize, f_bavail = 100 * 1024**2, 1024, 5 * 1024**2
+    monkeypatch.setattr(environment.os, "statvfs", lambda p: Kapasitas)
+    with pytest.raises(ValueError, match=r"tersedia 5\.0 GiB dari 100\.0 GiB"):
+        environment.disk_headroom(tmp_path)
+
+
+def test_cli_mencetak_alasan_spesifik(tmp_path):
+    hasil = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), "show", "--app", str(tmp_path / "tak-ada"),
+         "--control", str(tmp_path / "tak-ada/.run-x"), "--field", "base_python"],
+        capture_output=True, text=True, timeout=30)
+    assert hasil.returncode == 1
+    assert "tidak terverifikasi" in hasil.stderr
+    assert "Alasan: " in hasil.stderr
