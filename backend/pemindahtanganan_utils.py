@@ -8,7 +8,7 @@ tanpa persetujuan, hasil tidak disetor, tak ditindaklanjuti penghapusan).
 
 Fungsi murni tanpa Mongo/IO agar teruji unit.
 """
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 from pembukuan_utils import parse_harga
 
@@ -68,13 +68,14 @@ def validate_usulan_pt(data: dict) -> list:
     return errors
 
 
-def validate_transisi_pt(u: dict, ke: str, data: dict) -> list:
+def validate_transisi_pt(u: dict, ke: str, data: dict, hari_ini=None) -> list:
     """Validasi transisi status + dokumen wajib per tahap.
 
     disetujui  → wajib nomor persetujuan (+ instansi pemberi).
     dilaksanakan → wajib nomor dokumen pelaksanaan sesuai bentuk;
                    bentuk penjualan juga wajib NTPN setor PNBP.
-    selesai    → wajib nomor SK Penghapusan (tindak lanjut PMK 83/2016).
+    selesai    → wajib nomor + tanggal SK Penghapusan (tindak lanjut PMK
+                 83/2016); tanggal SK menjadi tanggal buku jurnal keluar.
     """
     errors = []
     dari = u.get("status")
@@ -94,8 +95,23 @@ def validate_transisi_pt(u: dict, ke: str, data: dict) -> list:
             errors.append(f"Nomor {label} wajib diisi")
         if u.get("bentuk", "").startswith("penjualan") and not str(data.get("ntpn") or "").strip():
             errors.append("NTPN bukti setor hasil penjualan ke Kas Negara wajib diisi")
-    if ke == "selesai" and not str(data.get("nomor_sk_penghapusan") or "").strip():
-        errors.append("Nomor SK Penghapusan wajib diisi (tindak lanjut PMK 83/2016)")
+    if ke == "selesai":
+        if not str(data.get("nomor_sk_penghapusan") or "").strip():
+            errors.append("Nomor SK Penghapusan wajib diisi (tindak lanjut PMK 83/2016)")
+        # Tanggal SK = tanggal buku jurnal keluar (301/303) dan tanggal
+        # tombstone LBKP/CaLBMN. Dulu tanggal klik "Selesai" yang dipakai, jadi
+        # SK Desember yang baru dicatat Januari jatuh ke semester yang salah.
+        tgl = _tgl(data.get("tanggal_sk_penghapusan"))
+        if hari_ini is None:
+            # Tanggal kalender WITA (IKN, UTC+8): SK bertanggal hari ini yang
+            # dicatat pagi hari WITA masih "kemarin" menurut jam UTC server.
+            hari_ini = (datetime.now(timezone.utc) + timedelta(hours=8)).date()
+        if tgl is None:
+            errors.append("Tanggal SK Penghapusan wajib diisi (format YYYY-MM-DD)")
+        elif tgl > hari_ini:
+            errors.append("Tanggal SK Penghapusan tidak boleh melewati hari ini")
+        elif _tgl(u.get("tanggal_persetujuan")) and tgl < _tgl(u.get("tanggal_persetujuan")):
+            errors.append("Tanggal SK Penghapusan tidak boleh sebelum tanggal persetujuan")
     return errors
 
 

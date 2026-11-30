@@ -191,11 +191,13 @@ async def _pemindahtanganan(asset_id, bentuk="hibah"):
         bentuk=bentuk, pihak="Pemda Penajam", asset_ids=[asset_id]), user=ADMIN)
     T = r_pt.TransisiPtIn
     await _unwrap(r_pt.transisi_pt)(u["id"], T(status="disetujui",
-                                               nomor_persetujuan="S-11/MK/2026"), admin=ADMIN)
+                                               nomor_persetujuan="S-11/MK/2026",
+                                               tanggal_persetujuan="2026-10-01"), admin=ADMIN)
     await _unwrap(r_pt.transisi_pt)(u["id"], T(status="dilaksanakan",
                                                nomor_dokumen="NH-02/2026"), admin=ADMIN)
     return await _unwrap(r_pt.transisi_pt)(u["id"], T(
-        status="selesai", nomor_sk_penghapusan="KEP-12/HPS/2026"), admin=ADMIN)
+        status="selesai", nomor_sk_penghapusan="KEP-12/HPS/2026",
+        tanggal_sk_penghapusan="2026-10-20"), admin=ADMIN)
 
 
 def _regex_mongomock(q):
@@ -337,6 +339,9 @@ def test_pemindahtanganan_setelah_revaluasi_saldo_nol(dbx, bentuk, kode):
         assert a["dihapus"] is True
         jurnal = await _jurnal(dbx, aid)
         assert jurnal[-1]["kode_transaksi"] == kode
+        # Tanggal buku = tanggal SK (dulu tanggal transisi diklik).
+        assert jurnal[-1]["tanggal_buku"] == "2026-10-20"
+        assert a["penghapusan"]["tanggal_sk"] == "2026-10-20"
         assert int(jurnal[-1]["nilai"]) == 15_000_000            # dulu 10 jt
         assert _saldo(jurnal) == 0                               # dulu 5 jt
         assert not await _dbkp_memuat(aid, dbx)

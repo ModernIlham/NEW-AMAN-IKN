@@ -751,10 +751,13 @@ ADMIN_BOOTSTRAP_TOKEN=
 TINIFY_API_KEY=xxx
 # Kunci Tinify tambahan (opsional, akun terpisah @500 kompresi/bulan). Dipakai
 # berurutan HANYA setelah kunci sebelumnya habis atau ditolak; tiap kunci tampil
-# sebagai bar sendiri di panel Kompresi Gambar. Hingga TINIFY_API_KEY_10.
+# sebagai ruas pada satu bar "Tinify" di panel Kompresi Gambar. Hingga TINIFY_API_KEY_10.
 TINIFY_API_KEY_2=
 TINIFY_API_KEY_3=
 TINIFY_API_KEY_4=
+TINIFY_API_KEY_5=
+TINIFY_API_KEY_6=
+TINIFY_API_KEY_7=
 RESEND_API_KEY=xxx
 SENDER_EMAIL=noreply@domain.com
 JWT_SECRET=your_secret_key

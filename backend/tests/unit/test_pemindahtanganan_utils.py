@@ -43,7 +43,8 @@ def test_transisi_dokumen_wajib_per_tahap():
     # selesai wajib SK penghapusan; status final tak bisa mundur
     u4 = _u(status="dilaksanakan")
     assert any("SK Penghapusan" in e for e in validate_transisi_pt(u4, "selesai", {}))
-    assert validate_transisi_pt(u4, "selesai", {"nomor_sk_penghapusan": "KEP-1"}) == []
+    assert validate_transisi_pt(u4, "selesai", {"nomor_sk_penghapusan": "KEP-1",
+                                                "tanggal_sk_penghapusan": "2026-01-05"}) == []
     assert TRANSISI_PT["selesai"] == set() and TRANSISI_PT["ditolak"] == set()
     for dari, tujuan in TRANSISI_PT.items():
         assert dari in STATUS_USULAN_PT and tujuan <= set(STATUS_USULAN_PT)
@@ -200,3 +201,21 @@ def test_taut_penghapusan_tanpa_tiket_atau_id():
 def test_taut_penghapusan_nomor_kosong():
     assert taut_penghapusan("", {"id": "x", "nomor_sk": "y"}) == {}
     assert taut_penghapusan(None, {"id": "x"}) == {}
+
+
+# ── Tanggal SK Penghapusan = tanggal buku (bukan tanggal klik "Selesai") ──
+
+def test_selesai_wajib_tanggal_sk_yang_sah():
+    from datetime import date
+    u = _u(status="dilaksanakan", tanggal_persetujuan="2026-10-01")
+    hari = date(2026, 11, 30)
+    sk = {"nomor_sk_penghapusan": "KEP-1"}
+    assert any("Tanggal SK" in e for e in validate_transisi_pt(u, "selesai", sk, hari))
+    assert any("Tanggal SK" in e for e in validate_transisi_pt(
+        u, "selesai", {**sk, "tanggal_sk_penghapusan": "30/11/2026"}, hari))
+    assert any("melewati hari ini" in e for e in validate_transisi_pt(
+        u, "selesai", {**sk, "tanggal_sk_penghapusan": "2026-12-01"}, hari))
+    assert any("sebelum tanggal persetujuan" in e for e in validate_transisi_pt(
+        u, "selesai", {**sk, "tanggal_sk_penghapusan": "2026-09-30"}, hari))
+    assert validate_transisi_pt(
+        u, "selesai", {**sk, "tanggal_sk_penghapusan": "2026-11-30"}, hari) == []

@@ -85,6 +85,7 @@ class TransisiPtIn(BaseModel):
     nomor_dokumen: str = ""            # risalah lelang / BAST / naskah hibah / PP
     ntpn: str = ""                     # bukti setor PNBP (penjualan)
     nomor_sk_penghapusan: str = ""
+    tanggal_sk_penghapusan: str = ""   # tanggal buku jurnal keluar & LBKP
     catatan: str = ""
 
 
@@ -106,7 +107,8 @@ async def export_pemindahtanganan(_user: dict = Depends(require_user)):
     w.writerow(["bentuk", "pihak", "status", "jumlah_aset",
                 "nilai_perolehan_total", "nomor_persetujuan",
                 "tanggal_persetujuan", "nomor_dokumen", "ntpn",
-                "nomor_sk_penghapusan", "tanggal_usulan", "keterangan",
+                "nomor_sk_penghapusan", "tanggal_sk_penghapusan",
+                "tanggal_usulan", "keterangan",
                 "jumlah_lampiran", "dibuat_oleh"])
     async for u in db.pemindahtanganan.find(scope_query_field_satker(_user), {"_id": 0}).sort("created_at", -1):
         aset = u.get("aset") or []
@@ -118,7 +120,7 @@ async def export_pemindahtanganan(_user: dict = Depends(require_user)):
             int(sum(parse_harga(a.get("harga")) for a in aset)),
             u.get("nomor_persetujuan"), u.get("tanggal_persetujuan"),
             u.get("nomor_dokumen"), u.get("ntpn"),
-            u.get("nomor_sk_penghapusan"),
+            u.get("nomor_sk_penghapusan"), u.get("tanggal_sk_penghapusan"),
             str(u.get("created_at") or "")[:10], u.get("keterangan"),
             len(u.get("lampiran") or []), u.get("created_by"),
         ])
@@ -209,6 +211,7 @@ async def buat_usulan_pt(payload: UsulanPtIn, user: dict = Depends(require_write
         "nomor_dokumen": "",
         "ntpn": "",
         "nomor_sk_penghapusan": "",
+        "tanggal_sk_penghapusan": "",
         "aset": aset_rows,
         "lampiran": [],
         "riwayat": [{"status": "diusulkan", "tanggal": now,
@@ -302,6 +305,7 @@ async def transisi_pt(usulan_id: str, payload: TransisiPtIn,
     if payload.status == "selesai":
         sk = payload.nomor_sk_penghapusan.strip()
         update["nomor_sk_penghapusan"] = sk
+        update["tanggal_sk_penghapusan"] = payload.tanggal_sk_penghapusan.strip()[:10]
         # §5A gap #5: taut FK ke tiket usulan_penghapusan bila nomor SK cocok
         # (bukan sekadar string) → penelusuran dua arah. Best-effort: tak cocok
         # → nomor teks tetap tersimpan tanpa FK (tak menggagalkan transisi).
@@ -350,7 +354,9 @@ async def transisi_pt(usulan_id: str, payload: TransisiPtIn,
                 "asset_id": a_row.get("asset_id"), "kode_transaksi": kode_trx,
                 "kode_barang": str((aset or {}).get("asset_code") or ""),
                 "nup": str((aset or {}).get("NUP") or ""),
-                "tanggal_buku": now[:10], "jumlah": 1,
+                "tanggal_buku": (str(res.get("tanggal_sk_penghapusan") or "")
+                                 .strip()[:10] or now[:10]),
+                "jumlah": 1,
                 "nilai": nilai_buku_aset(aset or {}),
                 "sumber_modul": "pemindahtanganan", "ref_id": res.get("id"),
                 "keterangan": (f"Pemindahtanganan {res.get('bentuk')} selesai — "
