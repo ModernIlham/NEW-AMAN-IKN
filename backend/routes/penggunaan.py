@@ -1000,17 +1000,18 @@ async def transisi_idle(tiket_id: str, payload: TransisiIdleIn,
     # 302 Transfer Keluar — hanya bila aset benar-benar terproyeksi (yang
     # sudah keluar buku lewat jalur lain tidak dijurnal KURANG lagi).
     if proj and terproyeksi:
-        from pembukuan_utils import parse_harga
+        from pembukuan_utils import nilai_buku_aset
         from shared_utils import catat_mutasi_bmn
         aset = await db.assets.find_one(
             {"id": res.get("asset_id")},
-            {"_id": 0, "asset_code": 1, "NUP": 1, "purchase_price": 1})
+            {"_id": 0, "asset_code": 1, "NUP": 1, "purchase_price": 1,
+             "nilai_wajar_terakhir": 1})
         await catat_mutasi_bmn({
             "asset_id": res.get("asset_id"), "kode_transaksi": "302",
             "kode_barang": str((aset or {}).get("asset_code") or ""),
             "nup": str((aset or {}).get("NUP") or ""),
             "tanggal_buku": now[:10], "jumlah": 1,
-            "nilai": parse_harga((aset or {}).get("purchase_price")),
+            "nilai": nilai_buku_aset(aset or {}),
             "sumber_modul": "penggunaan", "ref_id": res.get("id"),
             "keterangan": (f"Serah BMN idle ke Pengelola — BAST "
                            f"{res.get('nomor_bast_serah') or '-'}"),
@@ -1027,17 +1028,18 @@ async def transisi_idle(tiket_id: str, payload: TransisiIdleIn,
             r.get("status") == "usul_serah" for r in (res.get("riwayat") or [])):
         kode_henti = "402"
     if kode_henti:
-        from pembukuan_utils import parse_harga
+        from pembukuan_utils import nilai_buku_aset
         from shared_utils import catat_mutasi_bmn
         aset = await db.assets.find_one(
             {"id": res.get("asset_id")},
-            {"_id": 0, "asset_code": 1, "NUP": 1, "purchase_price": 1})
+            {"_id": 0, "asset_code": 1, "NUP": 1, "purchase_price": 1,
+             "nilai_wajar_terakhir": 1})
         await catat_mutasi_bmn({
             "asset_id": res.get("asset_id"), "kode_transaksi": kode_henti,
             "kode_barang": str((aset or {}).get("asset_code") or ""),
             "nup": str((aset or {}).get("NUP") or ""),
             "tanggal_buku": now[:10], "jumlah": 1,
-            "nilai": parse_harga((aset or {}).get("purchase_price")),
+            "nilai": nilai_buku_aset(aset or {}),
             "sumber_modul": "penggunaan", "ref_id": f"{res.get('id')}:{kode_henti}",
             "keterangan": ("Penghentian dari penggunaan aktif (usul serah "
                            f"{res.get('nomor_usulan') or '-'})"
@@ -1102,7 +1104,8 @@ async def catat_henti_guna(payload: HentiGunaIn,
     a = await db.assets.find_one(
         {"id": data["asset_id"]},
         {"_id": 0, "id": 1, "asset_code": 1, "NUP": 1, "asset_name": 1,
-         "purchase_price": 1, "dihapus": 1, "activity_id": 1})
+         "purchase_price": 1, "nilai_wajar_terakhir": 1,
+         "dihapus": 1, "activity_id": 1})
     if not a:
         raise HTTPException(status_code=404, detail="Aset tidak ditemukan")
     await pastikan_akses_aset(user, a)
@@ -1148,14 +1151,14 @@ async def catat_henti_guna(payload: HentiGunaIn,
         "updated_at": now,
     }
     await db.henti_guna.insert_one({**record})
-    from pembukuan_utils import parse_harga
+    from pembukuan_utils import nilai_buku_aset
     from shared_utils import catat_mutasi_bmn
     await catat_mutasi_bmn({
         "asset_id": a["id"], "kode_transaksi": "401",
         "kode_barang": str(a.get("asset_code") or ""),
         "nup": str(a.get("NUP") or ""),
         "tanggal_buku": (record["tanggal_dokumen"] or now[:10]),
-        "jumlah": 1, "nilai": parse_harga(a.get("purchase_price")),
+        "jumlah": 1, "nilai": nilai_buku_aset(a),
         "sumber_modul": "penggunaan", "ref_id": record["id"],
         "keterangan": (f"Henti guna mandiri — SK/BA "
                        f"{record['nomor_dokumen']} ({record['alasan']})"),
@@ -1196,18 +1199,19 @@ async def gunakan_kembali_henti(tiket_id: str, payload: GunakanKembaliIn,
     if res is None:
         raise HTTPException(status_code=409,
                             detail="Tiket sudah bukan berstatus dihentikan — muat ulang")
-    from pembukuan_utils import parse_harga
+    from pembukuan_utils import nilai_buku_aset
     from shared_utils import catat_mutasi_bmn
     aset = await db.assets.find_one(
         {"id": res.get("asset_id")},
-        {"_id": 0, "asset_code": 1, "NUP": 1, "purchase_price": 1})
+        {"_id": 0, "asset_code": 1, "NUP": 1, "purchase_price": 1,
+         "nilai_wajar_terakhir": 1})
     await catat_mutasi_bmn({
         "asset_id": res.get("asset_id"), "kode_transaksi": "402",
         "kode_barang": str((aset or {}).get("asset_code") or ""),
         "nup": str((aset or {}).get("NUP") or ""),
         "tanggal_buku": (res.get("tanggal_dokumen_kembali") or now[:10]),
         "jumlah": 1,
-        "nilai": parse_harga((aset or {}).get("purchase_price")),
+        "nilai": nilai_buku_aset(aset or {}),
         "sumber_modul": "penggunaan", "ref_id": res.get("id"),
         "keterangan": (f"Penggunaan kembali setelah henti guna — SK/BA "
                        f"{res.get('nomor_dokumen_kembali')}"),
@@ -1695,12 +1699,13 @@ async def transisi_proses(tiket_id: str, payload: TransisiProsesIn,
         # 302 Transfer Keluar HANYA untuk aset yang benar-benar terproyeksi —
         # aset yang sudah keluar buku lewat jalur lain (SK penghapusan 301 /
         # tiket idle) tidak dijurnal KURANG dua kali.
-        from pembukuan_utils import parse_harga
+        from pembukuan_utils import nilai_buku_aset
         from shared_utils import catat_mutasi_bmn
         for aid in terproyeksi:
             aset = await db.assets.find_one(
                 {"id": aid},
-                {"_id": 0, "asset_code": 1, "NUP": 1, "purchase_price": 1})
+                {"_id": 0, "asset_code": 1, "NUP": 1, "purchase_price": 1,
+                 "nilai_wajar_terakhir": 1})
             await catat_mutasi_bmn({
                 "asset_id": aid, "kode_transaksi": "302",
                 "kode_barang": str((aset or {}).get("asset_code") or ""),
@@ -1708,7 +1713,7 @@ async def transisi_proses(tiket_id: str, payload: TransisiProsesIn,
                 "tanggal_buku": (str(res.get("tanggal_sk_penghapusan") or "")
                                  .strip()[:10] or now[:10]),
                 "jumlah": 1,
-                "nilai": parse_harga((aset or {}).get("purchase_price")),
+                "nilai": nilai_buku_aset(aset or {}),
                 "sumber_modul": "penggunaan", "ref_id": res.get("id"),
                 "keterangan": (f"Alih status penggunaan ke {res.get('pihak_tujuan') or '-'}"
                                f" — SK {res.get('nomor_sk_penghapusan') or '-'}"),

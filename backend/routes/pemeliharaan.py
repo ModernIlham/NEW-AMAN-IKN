@@ -671,6 +671,15 @@ async def posting_kapitalisasi(catatan_id: str,
     harga_baru = harga_lama + biaya
     set_aset = {"purchase_price": str(int(round(harga_baru))),
                 "updated_at": now}
+    # Aset yang pernah direvaluasi memakai `nilai_wajar_terakhir` sebagai nilai
+    # buku (pembukuan_utils.nilai_buku_aset). Bila hanya `purchase_price` yang
+    # naik, kapitalisasi ini lenyap dari nilai buku: jurnal 202 menambah saldo
+    # Buku Barang, tetapi penghapusan kelak hanya mengurangkan nilai wajar lama
+    # → saldo menyisa sebesar biaya (uji test_siklus_bmn_e2e). Nilai wajar ikut
+    # naik sebesar biaya yang dikapitalisasi.
+    if aset.get("nilai_wajar_terakhir") is not None:
+        set_aset["nilai_wajar_terakhir"] = (
+            parse_harga(aset.get("nilai_wajar_terakhir")) + biaya)
     if tambah_tahun > 0:
         mm_lama = parse_harga(aset.get("masa_manfaat_tambah_tahun"))
         set_aset["masa_manfaat_tambah_tahun"] = int(round(mm_lama + tambah_tahun))

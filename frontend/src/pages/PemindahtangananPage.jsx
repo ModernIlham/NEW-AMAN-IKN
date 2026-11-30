@@ -301,7 +301,7 @@ export default function PemindahtangananPage({ user, onBack }) {
                           {u.nomor_sk_penghapusan && (
                             <span className="px-1.5 py-0.5 rounded bg-muted font-mono text-[10px] text-foreground/80 flex-shrink-0"
                               title="Surat Keputusan Penghapusan">
-                              SK Hapus {u.nomor_sk_penghapusan}
+                              SK Hapus {u.nomor_sk_penghapusan}{u.tanggal_sk_penghapusan ? ` · ${u.tanggal_sk_penghapusan}` : ""}
                             </span>
                           )}
                         </div>
@@ -355,7 +355,7 @@ export default function PemindahtangananPage({ user, onBack }) {
                           )}
                           {u.status === "dilaksanakan" && (
                             <Button size="sm" className="h-7 text-[11px] min-h-0 bg-emerald-600 hover:bg-emerald-700 text-white"
-                              onClick={() => setTrx({ usulan: u, ke: "selesai", saving: false, fields: { nomor_sk_penghapusan: "" } })}
+                              onClick={() => setTrx({ usulan: u, ke: "selesai", saving: false, fields: { nomor_sk_penghapusan: "", tanggal_sk_penghapusan: "" } })}
                               data-testid={`pemindahtanganan-selesai-${u.id}`}>
                               Selesai (SK)
                             </Button>
@@ -560,10 +560,21 @@ export default function PemindahtangananPage({ user, onBack }) {
             </div>
           )}
           {trx?.ke === "selesai" && (
-            <div>
-              <label className="text-xs font-medium text-foreground block mb-1" htmlFor="ptg-sk">No. SK Penghapusan</label>
-              <Input id="ptg-sk" placeholder="KEP-12/MK.6/2026" value={trx.fields.nomor_sk_penghapusan}
-                onChange={(e) => setTrxField("nomor_sk_penghapusan", e.target.value)} data-testid="pemindahtanganan-nomor-sk" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="sm:col-span-2">
+                <label className="text-xs font-medium text-foreground block mb-1" htmlFor="ptg-sk">No. SK Penghapusan</label>
+                <Input id="ptg-sk" placeholder="KEP-12/MK.6/2026" value={trx.fields.nomor_sk_penghapusan}
+                  onChange={(e) => setTrxField("nomor_sk_penghapusan", e.target.value)} data-testid="pemindahtanganan-nomor-sk" />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-foreground block mb-1" htmlFor="ptg-tgl-sk">Tanggal SK</label>
+                <Input id="ptg-tgl-sk" type="date" value={trx.fields.tanggal_sk_penghapusan}
+                  max={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}
+                  onChange={(e) => setTrxField("tanggal_sk_penghapusan", e.target.value)} data-testid="pemindahtanganan-tanggal-sk" />
+              </div>
+              <p className="sm:col-span-2 text-[11px] text-muted-foreground">
+                Tanggal SK menjadi tanggal pencatatan aset keluar di Buku Barang dan LBKP.
+              </p>
             </div>
           )}
           <DialogFooter className="gap-2">

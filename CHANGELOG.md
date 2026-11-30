@@ -18,6 +18,38 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1173] Uji siklus BMN ujung-ke-ujung + perbaikan nilai Buku Barang — 2026-11-30
+
+- **Permintaan pemilik**: review pengujian dari pengadaan sampai akhir siklus
+  dan penatausahaannya. Sebelumnya tiap modul hanya diuji di dalam batasnya
+  sendiri; uji pengadaan bahkan mematikan jurnal `catat_mutasi_bmn`.
+- Uji baru `backend/tests/unit/test_siklus_bmn_e2e.py`: satu aset lewat
+  handler sungguhan berurutan pada satu basis data — pengadaan (101) → PSP →
+  kapitalisasi pemeliharaan (202) → revaluasi (204/205) → rusak berat →
+  penghapusan (301), plus jalur pemindahtanganan (hibah 303 / tukar menukar
+  301) dan pemusnahan → usulan penghapusan. Invarian: setelah aset keluar
+  buku, saldo nilai Buku Barang aset itu **nol** dan aset tak tampil di DBKP.
+- Tiga sambungan putus yang ditemukan uji itu, diperbaiki:
+  - **Kapitalisasi setelah revaluasi** hanya menaikkan `purchase_price`,
+    padahal nilai buku aset yang pernah direvaluasi = `nilai_wajar_terakhir`
+    → nilai buku tak bertambah dan saldo menyisa sebesar biaya. Kini nilai
+    wajar ikut naik.
+  - **Jurnal 204/205** memakai `nilai_lama` ketikan operator. Kini selisih
+    dihitung dari nilai buku sistem; bila berbeda dari dokumen, register
+    koreksi menyimpan `nilai_buku_sistem` + `selisih_buku` dan keterangan
+    jurnal menyebut nilai lama di dokumen.
+  - **Jurnal keluar** (pemindahtanganan 301/303, serah idle & alih status
+    302, henti guna 401/402) memakai harga perolehan; kini nilai buku
+    (`nilai_buku_aset`), sama seperti penghapusan.
+- **Tanggal SK pada pemindahtanganan** (permintaan pemilik): dialog "Selesai"
+  kini meminta tanggal SK Penghapusan (wajib, tak boleh melewati hari ini WITA
+  maupun sebelum tanggal persetujuan). Tanggal itu menjadi tanggal buku jurnal
+  301/303 dan tanggal tombstone LBKP/CaLBMN; dulu dipakai tanggal tombol
+  diklik, sehingga SK Desember yang dicatat Januari masuk semester yang salah.
+  Ekspor CSV ikut memuat kolom tanggal SK.
+- README: contoh `.env` mencantumkan `TINIFY_API_KEY_5` … `_7` (kode sudah
+  mendukung hingga `_10`; kunci diisi di server, tidak di repositori).
+
 ## [#1172] Tinify jadi pemeriksaan terakhir setiap foto — 2026-11-30
 
 - **Permintaan pemilik**: foto yang belum sempat ditangani Tinify karena kuota
