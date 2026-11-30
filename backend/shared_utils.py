@@ -59,6 +59,69 @@ async def ensure_activity_not_sealed(activity_id):
         raise HTTPException(status_code=423, detail=SEALED_DETAIL)
 
 
+# --- Kunci periode pelaporan (tutup buku) ---
+# Pengesahan kegiatan inventarisasi menyegel HASIL SENSUS (kondisi, keberadaan,
+# foto; dokumen bertanda tangan diarsipkan saat disahkan). Transaksi nilai
+# yang terjadi SESUDAH sensus — kapitalisasi pemeliharaan, revaluasi — adalah
+# peristiwa baru berdokumen sendiri yang wajib dibukukan pada periode
+# terjadinya (basis akrual). Gerbang yang tepat untuknya adalah periode
+# pelaporan yang sudah dikunci (LBKP final), bukan segel kegiatan.
+
+async def ensure_periode_terbuka(tanggal, activity_id="") -> None:
+    """423 bila `tanggal` transaksi jatuh pada periode pelaporan TERKUNCI
+    milik satker aset (Semester I/II atau Tahunan). Tanggal tak terbaca →
+    lolos (validasi tanggal milik modul pemanggil)."""
+    tgl = str(tanggal or "").strip()[:10]
+    try:
+        tahun, bulan = int(tgl[:4]), int(tgl[5:7])
+    except (TypeError, ValueError):
+        return
+    if not 1 <= bulan <= 12:
+        return
+    ks = ""
+    if activity_id:
+        act = await db.inventory_activities.find_one(
+            {"id": activity_id}, {"_id": 0, "kode_satker": 1})
+        ks = str((act or {}).get("kode_satker") or "").strip()
+    sem = 1 if bulan <= 6 else 2
+    p = await db.periode_pelaporan.find_one(
+        {"status": "terkunci", "kode_satker": ks,
+         "tahun": {"$in": [tahun, str(tahun)]},
+         "semester": {"$in": [sem, str(sem), None]}},
+        {"_id": 0, "label": 1})
+    if p:
+        raise HTTPException(
+            status_code=423,
+            detail=(f"Periode pelaporan {p.get('label') or tgl[:7]} sudah dikunci — "
+                    f"transaksi bertanggal {tgl} tidak dapat dibukukan. Buka "
+                    f"kunci periode (Pelaporan) dengan alasan, atau gunakan "
+                    f"tanggal di periode yang masih terbuka."))
+
+
+# --- Kode keluar BMN yang dihentikan dari penggunaan ---
+# Kodefikasi transaksi SIMAK (registry aset_transaksi_ref): 401 = Penghentian
+# Aset Dari Penggunaan (aset keluar dari Aset Tetap ke kelompok "BMN Dihentikan",
+# disajikan sebagai Aset Lain-lain). Aset yang SEDANG dihentikan keluar dari
+# kelompok itu dengan kode 39x, bukan 30x — kalau tidak, nilainya dikurangkan
+# dua kali dari Aset Tetap (401 lalu 302).
+KODE_KELUAR_DIHENTIKAN = {"301": "391", "302": "392", "303": "393"}
+
+
+async def kode_keluar_aset(asset_id, kode: str) -> str:
+    """Kode jurnal keluar yang tepat untuk aset: 30x → 39x bila jurnal
+    henti-guna terakhir aset adalah 401 (belum dipulihkan 402)."""
+    kode = str(kode or "")
+    if kode not in KODE_KELUAR_DIHENTIKAN or not asset_id:
+        return kode
+    terakhir = await db.mutasi_bmn.find(
+        {"asset_id": asset_id, "kode_transaksi": {"$in": ["401", "402"]}},
+        {"_id": 0, "kode_transaksi": 1}).sort(
+        [("tanggal_buku", -1), ("created_at", -1)]).to_list(1)
+    if terakhir and terakhir[0].get("kode_transaksi") == "401":
+        return KODE_KELUAR_DIHENTIKAN[kode]
+    return kode
+
+
 # --- Shared base64 / data-URL helpers ---
 # Centralized here so all 6+ places that decode "data:image/...;base64,..."
 # strings use identical logic (DRY). Previously each route had its own

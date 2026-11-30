@@ -1001,13 +1001,16 @@ async def transisi_idle(tiket_id: str, payload: TransisiIdleIn,
     # sudah keluar buku lewat jalur lain tidak dijurnal KURANG lagi).
     if proj and terproyeksi:
         from pembukuan_utils import nilai_buku_aset
-        from shared_utils import catat_mutasi_bmn
+        from shared_utils import catat_mutasi_bmn, kode_keluar_aset
         aset = await db.assets.find_one(
             {"id": res.get("asset_id")},
             {"_id": 0, "asset_code": 1, "NUP": 1, "purchase_price": 1,
              "nilai_wajar_terakhir": 1})
         await catat_mutasi_bmn({
-            "asset_id": res.get("asset_id"), "kode_transaksi": "302",
+            "asset_id": res.get("asset_id"),
+            # Usul serah sudah menjurnal 401 (keluar dari Aset Tetap) →
+            # penyerahan keluar dari kelompok BMN dihentikan: 392, bukan 302.
+            "kode_transaksi": await kode_keluar_aset(res.get("asset_id"), "302"),
             "kode_barang": str((aset or {}).get("asset_code") or ""),
             "nup": str((aset or {}).get("NUP") or ""),
             "tanggal_buku": now[:10], "jumlah": 1,
@@ -1700,14 +1703,15 @@ async def transisi_proses(tiket_id: str, payload: TransisiProsesIn,
         # aset yang sudah keluar buku lewat jalur lain (SK penghapusan 301 /
         # tiket idle) tidak dijurnal KURANG dua kali.
         from pembukuan_utils import nilai_buku_aset
-        from shared_utils import catat_mutasi_bmn
+        from shared_utils import catat_mutasi_bmn, kode_keluar_aset
         for aid in terproyeksi:
             aset = await db.assets.find_one(
                 {"id": aid},
                 {"_id": 0, "asset_code": 1, "NUP": 1, "purchase_price": 1,
                  "nilai_wajar_terakhir": 1})
             await catat_mutasi_bmn({
-                "asset_id": aid, "kode_transaksi": "302",
+                "asset_id": aid,
+                "kode_transaksi": await kode_keluar_aset(aid, "302"),
                 "kode_barang": str((aset or {}).get("asset_code") or ""),
                 "nup": str((aset or {}).get("NUP") or ""),
                 "tanggal_buku": (str(res.get("tanggal_sk_penghapusan") or "")

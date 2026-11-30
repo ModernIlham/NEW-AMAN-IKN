@@ -36,6 +36,7 @@ import routes.penghapusan as r_penghapusan
 import routes.mutasi_bmn as r_mutasi
 import routes.pemindahtanganan as r_pt
 import routes.pemusnahan as r_pemusnahan
+import routes.penggunaan as r_guna
 import routes.assets  # noqa: F401 — jalur create aset dipakai pengadaan
 import shared_utils  # noqa: F401 — db dibagi semua modul
 from pembukuan_utils import nilai_buku_aset, parse_harga
@@ -116,12 +117,29 @@ async def _jurnal(dbx, asset_id):
 
 
 def _saldo(jurnal):
-    """Saldo nilai Buku Barang menurut ARAH RESMI tiap kode (registry SIMAK
-    yang juga dipakai LBKP/CaLBMN) — bukan tebakan dari digit pertama."""
+    """Saldo nilai ASET TETAP di Buku Barang menurut ARAH RESMI tiap kode
+    (registry SIMAK yang juga dipakai CaLBMN). Mutasi di dalam kelompok BMN
+    dihentikan (192/39x) bukan mutasi Aset Tetap — sama dengan CaLBMN."""
+    from lbp_utils import KODE_MUTASI_BMN_DIHENTIKAN
     from mutasi_bmn_utils import arah_transaksi
     tanda = {"tambah": 1, "kurang": -1}
     return sum(tanda.get(arah_transaksi(j.get("kode_transaksi")), 0)
-               * float(j.get("nilai") or 0) for j in jurnal)
+               * float(j.get("nilai") or 0) for j in jurnal
+               if j.get("kode_transaksi") not in KODE_MUTASI_BMN_DIHENTIKAN)
+
+
+def _saldo_dihentikan(jurnal):
+    """Saldo kelompok BMN dihentikan (Aset Lain-lain): 401 masuk, 402 dan
+    39x keluar, 192 masuk."""
+    from lbp_utils import KODE_MUTASI_BMN_DIHENTIKAN
+    total = 0.0
+    for j in jurnal:
+        k, n = j.get("kode_transaksi"), float(j.get("nilai") or 0)
+        if k in ("401", "192"):
+            total += n
+        elif k == "402" or k in KODE_MUTASI_BMN_DIHENTIKAN:
+            total -= n
+    return total
 
 
 def _kode(jurnal):
@@ -385,3 +403,122 @@ def test_penghapusan_tidak_menjurnal_dua_kali(dbx):
     _jalan(skenario())
 
 
+
+
+# ── BMN dihentikan dari penggunaan: keluar lewat 39x, bukan 30x ───────────
+
+async def _jadikan_idle(dbx, aid):
+    await dbx.assets.update_one({"id": aid}, {"$set": {"status": "Nonaktif", "user": ""}})
+
+
+def test_bmn_idle_diserahkan_tidak_dikurangkan_dua_kali(dbx):
+    """Usul serah = 401 (keluar Aset Tetap); diserahkan = 392 (keluar kelompok
+    BMN dihentikan). Dulu 302 → Aset Tetap berkurang dua kali (saldo −10 jt)."""
+    async def skenario():
+        await _seed(dbx)
+        _, aid = await _pengadaan(dbx, 10_000_000)
+        await _jadikan_idle(dbx, aid)
+        t = await _unwrap(r_guna.buat_tiket_idle)(r_guna.TiketIdleIn(asset_id=aid), user=ADMIN)
+        T = r_guna.TransisiIdleIn
+        await _unwrap(r_guna.transisi_idle)(t["id"], T(status="usul_serah", nomor_usulan="S-1/2026"), admin=ADMIN)
+        await _unwrap(r_guna.transisi_idle)(t["id"], T(status="diserahkan", nomor_bast_serah="BAST-9/2026"), admin=ADMIN)
+        jurnal = await _jurnal(dbx, aid)
+        assert _kode(jurnal) == [("101", 10_000_000), ("401", 10_000_000), ("392", 10_000_000)]
+        assert _saldo(jurnal) == 0 and _saldo_dihentikan(jurnal) == 0
+        assert not await _dbkp_memuat(aid, dbx)
+    _jalan(skenario())
+
+
+def test_henti_guna_lalu_dihapus_memakai_391(dbx):
+    async def skenario():
+        await _seed(dbx)
+        _, aid = await _pengadaan(dbx, 10_000_000)
+        await _unwrap(r_guna.catat_henti_guna)(r_guna.HentiGunaIn(
+            asset_id=aid, nomor_dokumen="BA-HG/01/2026", tanggal_dokumen="2026-08-01",
+            alasan="Tidak dipakai untuk tusi"), user=ADMIN)
+        await _rusak_berat(aid)
+        await _penghapusan(aid)
+        jurnal = await _jurnal(dbx, aid)
+        assert [k for k, _ in _kode(jurnal)] == ["101", "401", "391"]
+        assert _saldo(jurnal) == 0 and _saldo_dihentikan(jurnal) == 0
+    _jalan(skenario())
+
+
+def test_digunakan_kembali_lalu_dihapus_kembali_ke_301(dbx):
+    async def skenario():
+        await _seed(dbx)
+        _, aid = await _pengadaan(dbx, 10_000_000)
+        h = await _unwrap(r_guna.catat_henti_guna)(r_guna.HentiGunaIn(
+            asset_id=aid, nomor_dokumen="BA-HG/02/2026", tanggal_dokumen="2026-08-01",
+            alasan="Tidak dipakai untuk tusi"), user=ADMIN)
+        await _unwrap(r_guna.gunakan_kembali_henti)(h["id"], r_guna.GunakanKembaliIn(
+            nomor_dokumen="BA-GK/01/2026", tanggal_dokumen="2026-09-01"), admin=ADMIN)
+        await _rusak_berat(aid)
+        await _penghapusan(aid)
+        jurnal = await _jurnal(dbx, aid)
+        assert [k for k, _ in _kode(jurnal)] == ["101", "401", "402", "301"]
+        assert _saldo(jurnal) == 0 and _saldo_dihentikan(jurnal) == 0
+    _jalan(skenario())
+
+
+def test_calbmn_tabel_aset_tetap_tidak_menghitung_39x():
+    from lbp_utils import susun_mutasi_per_transaksi
+    jurnal = [{"kode_transaksi": "401", "jumlah": 1, "nilai": 10},
+              {"kode_transaksi": "392", "jumlah": 1, "nilai": 10}]
+    hasil = susun_mutasi_per_transaksi(jurnal, saldo_awal_qty=1, saldo_awal_nilai=10)
+    assert [b[0] for b in hasil["baris"]] == ["000", "401"]
+    assert hasil["total"] == (0, 0)
+
+
+# ── Tutup buku: kunci PERIODE, bukan segel kegiatan ───────────────────────
+
+async def _sahkan_kegiatan(dbx):
+    await dbx.inventory_activities.update_one(
+        {"id": KEGIATAN}, {"$set": {"status_pengesahan": "disahkan"}})
+
+
+def test_kegiatan_disahkan_tetap_menerima_kapitalisasi_dan_revaluasi(dbx):
+    """Segel kegiatan melindungi hasil sensus; transaksi nilai berdokumen
+    sesudahnya tetap dibukukan (dulu 423)."""
+    async def skenario():
+        await _seed(dbx)
+        _, aid = await _pengadaan(dbx, 10_000_000)
+        await _sahkan_kegiatan(dbx)
+        await _kapitalisasi(aid, 3_000_000)
+        await _revaluasi(aid, 13_000_000, 15_000_000)
+        assert _kode(await _jurnal(dbx, aid)) == [
+            ("101", 10_000_000), ("202", 3_000_000), ("204", 2_000_000)]
+    _jalan(skenario())
+
+
+def test_periode_terkunci_menolak_lalu_bisa_diulang_setelah_dibuka(dbx):
+    from fastapi import HTTPException
+    async def skenario():
+        await _seed(dbx)
+        _, aid = await _pengadaan(dbx, 10_000_000)
+        await dbx.periode_pelaporan.insert_one(
+            {"id": "p1", "kode_satker": "", "tahun": 2026, "semester": 1,
+             "label": "Semester I 2026", "status": "terkunci"})
+        rec = await _unwrap(r_pemeliharaan.create_pemeliharaan)(r_pemeliharaan.PemeliharaanIn(
+            asset_id=aid, tanggal="2026-05-10", jenis="berat",
+            uraian="Penggantian motherboard", biaya=3_000_000, pelaksana="CV Servis"),
+            user=ADMIN)
+        with pytest.raises(HTTPException) as e:
+            await _unwrap(r_pemeliharaan.posting_kapitalisasi)(
+                rec["id"], r_pemeliharaan.KapitalisasiIn(), admin=ADMIN)
+        assert e.value.status_code == 423 and "Semester I 2026" in e.value.detail
+        # Penolakan terjadi SEBELUM penanda CAS — catatan tidak macet "diposting".
+        assert not (await dbx.pemeliharaan.find_one({"id": rec["id"]})).get("kapitalisasi_diposting")
+        # Revaluasi bertanggal Semester II (terbuka) tetap jalan.
+        await _revaluasi(aid, 10_000_000, 12_000_000, tanggal="2026-08-01")
+        # Revaluasi bertanggal semester terkunci ditolak, register bisa diulang.
+        with pytest.raises(HTTPException) as e2:
+            await _revaluasi(aid, 12_000_000, 14_000_000, tanggal="2026-03-01")
+        assert e2.value.status_code == 423
+        reg = await dbx.penilaian_koreksi.find_one({"tanggal_dokumen": "2026-03-01"})
+        assert reg["status_sakti"] == "belum_dicatat"
+        await dbx.periode_pelaporan.update_one({"id": "p1"}, {"$set": {"status": "terbuka"}})
+        await _unwrap(r_pemeliharaan.posting_kapitalisasi)(
+            rec["id"], r_pemeliharaan.KapitalisasiIn(), admin=ADMIN)
+        assert ("202", 3_000_000) in _kode(await _jurnal(dbx, aid))
+    _jalan(skenario())

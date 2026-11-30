@@ -307,6 +307,13 @@ def label_transaksi_lbp(kode) -> str:
     return LABEL_TRANSAKSI_LBP.get(k, f"Transaksi {k}" if k else "Transaksi")
 
 
+# Mutasi DI DALAM kelompok "BMN Dihentikan dari Penggunaan" (registry
+# aset_transaksi_ref, kelompok henti_guna: masuk 192, keluar 39x). Tidak
+# termasuk 401/402, yang memindahkan aset keluar/masuk Aset Tetap.
+KODE_MUTASI_BMN_DIHENTIKAN = frozenset(
+    {"192", "391", "392", "393", "394", "396", "397"})
+
+
 def susun_mutasi_per_transaksi(jurnal, saldo_awal_qty=0,
                                saldo_awal_nilai=0.0) -> dict:
     """Susun tabel "Rincian Mutasi ... yang ditatausahakan" per kode
@@ -323,6 +330,11 @@ def susun_mutasi_per_transaksi(jurnal, saldo_awal_qty=0,
     agg = {}
     for j in jurnal or []:
         k = str(j.get("kode_transaksi") or "").strip() or "?"
+        # 39x = mutasi KELOMPOK BMN DIHENTIKAN (Aset Lain-lain). Aset itu sudah
+        # keluar dari Aset Tetap lewat 401 — menghitung 39x di sini akan
+        # mengurangi Aset Tetap dua kali.
+        if k in KODE_MUTASI_BMN_DIHENTIKAN:
+            continue
         q = float(j.get("jumlah") or 0)
         n = float(j.get("nilai") or 0)
         # Arah dari registry 99 kode (jurnal menyimpan magnitudo positif;

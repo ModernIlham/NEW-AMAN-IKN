@@ -265,12 +265,14 @@ async def transisi_usulan(usulan_id: str, payload: TransisiIn,
         # Pola sama dengan `terproyeksi` di routes/penggunaan.py.
         if terproyeksi:
             from pembukuan_utils import nilai_buku_aset
-            from shared_utils import catat_mutasi_bmn
+            from shared_utils import catat_mutasi_bmn, kode_keluar_aset
             aset = await db.assets.find_one(
                 {"id": res.get("asset_id")},
                 {"_id": 0, "asset_code": 1, "NUP": 1, "purchase_price": 1, "nilai_wajar_terakhir": 1})
             await catat_mutasi_bmn({
-                "asset_id": res.get("asset_id"), "kode_transaksi": "301",
+                "asset_id": res.get("asset_id"),
+                # 391 bila aset sedang dihentikan dari penggunaan (401).
+                "kode_transaksi": await kode_keluar_aset(res.get("asset_id"), "301"),
                 "kode_barang": str((aset or {}).get("asset_code") or ""),
                 "nup": str((aset or {}).get("NUP") or ""),
                 "tanggal_buku": (res.get("tanggal_sk") or now[:10]),
