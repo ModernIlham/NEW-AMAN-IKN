@@ -616,23 +616,36 @@ async def get_all_compression_quotas(_user: dict = Depends(require_user)):
     month = await get_current_month()
     quotas = []
 
-    # Tinify
-    tinify_quota = await status_tinify()
-    tinify_used = tinify_quota["used"]
-    quotas.append({
-        **tinify_quota,
-        "service": "tinify",
-        "name": "Tinify (TinyPNG)",
-        "used": tinify_used,
-        "limit": SERVICE_LIMITS["tinify"],
-        "remaining": tinify_quota["remaining"],
-        "available": tinify_quota["tersedia"],
-        "terpasang": bool(TINIFY_API_KEY),
-        "alasan": {"sementara": "Kuota belum dapat dipastikan; kompresi memakai layanan berikutnya",
-                   "tidak_tersedia": "Tinify belum tersedia atau kunci ditolak",
-                   "kuota": "Anggaran kompresi bulan ini habis"}.get(tinify_quota["status"], ""),
-        "month": month,
-    })
+    # Tinify — SATU BARIS PER KUNCI. Tiap kunci adalah akun Tinify sendiri
+    # (500 kompresi/bulan); rantai memakai kunci berikutnya hanya bila kunci
+    # sebelumnya habis. Permintaan pemilik: "batas bar masing-masing API".
+    from tinify_service import status_kuota_semua
+    from kompresi_rantai import periode_tagihan
+    hari_ini = datetime.now(timezone.utc).date()
+    _, reset_tinify = periode_tagihan(hari_ini, 1)
+    akun_tinify = await status_kuota_semua()
+    banyak = len(akun_tinify) > 1
+    for q in akun_tinify or [None]:
+        q = q or {"used": None, "remaining": 0, "tersedia": False,
+                  "status": "tidak_tersedia", "urutan": 1, "akhiran_kunci": ""}
+        n = q["urutan"]
+        nama = (f"Tinify {n}" + (f" (…{q['akhiran_kunci']})" if q.get("akhiran_kunci") else "")
+                if banyak else "Tinify (TinyPNG)")
+        quotas.append({
+            **q,
+            "service": "tinify" if n == 1 else f"tinify_{n}",
+            "name": nama,
+            "limit": SERVICE_LIMITS["tinify"],
+            "available": q["tersedia"],
+            "terpasang": bool(akun_tinify),
+            "alasan": {"sementara": "Kuota belum dapat dipastikan; kompresi memakai layanan berikutnya",
+                       "tidak_tersedia": "Tinify belum tersedia atau kunci ditolak",
+                       "kuota": (f"Kuota akun ini habis — memakai "
+                                 f"{'kunci/layanan' if banyak else 'layanan'} berikutnya sampai "
+                                 f"{_tanggal_id(reset_tinify)}")}.get(q["status"], ""),
+            "satuan": "kompresi", "reset_berikut": reset_tinify.isoformat(),
+            "month": month,
+        })
 
     # Compresto
     # `available` DULU berarti "env var terisi" — kebohongan yang membuat layar
@@ -680,6 +693,7 @@ async def get_all_compression_quotas(_user: dict = Depends(require_user)):
     # Layanan yang sedang DITAHAN penyedia (429) juga dilewati, sama seperti
     # rantainya — supaya "dipakai" tak menempel pada layanan yang menolak.
     pilihan_aktif = [q for q in quotas
-                     if (q["service"] != "tinify" or q["available"]) and not q.get("ditahan_sampai")]
+                     if (not q["service"].startswith("tinify") or q["available"])
+                     and not q.get("ditahan_sampai")]
     return {"quotas": quotas, "month": month,
             "aktif": layanan_aktif(pilihan_aktif), "urutan": list(URUTAN)}

@@ -84,15 +84,26 @@ export function sisaKuota(entri) {
 export function layakPakai(entri) {
   const e = entri || {};
   if (!e.terpasang) return false;
-  if (e.service === "tinify" && ["sementara", "tidak_tersedia", "kuota"].includes(e.status)) return false;
+  // "tinify", "tinify_2", … — tiap kunci Tinify adalah akun sendiri.
+  if (adalahTinify(e.service) && ["sementara", "tidak_tersedia", "kuota"].includes(e.status)) return false;
   // Ditahan penyedia (batas laju 429) → rantai server melewatinya; layar juga.
   if (e.ditahan_sampai) return false;
   return sisaKuota(e) !== 0;
 }
 
+function adalahTinify(nama) {
+  return nama === "tinify" || /^tinify_\d+$/.test(String(nama || ""));
+}
+
+// Cerminan `kompresi_rantai._prioritas`: kunci Tinify tambahan menempati posisi
+// Tinify, berurutan menurut nomornya — bukan "tak dikenal" di belakang Pillow.
 function prioritas(nama) {
-  const i = URUTAN.indexOf(nama);
-  return i < 0 ? URUTAN.length : i;   // tak dikenal → paling belakang
+  let dasar = nama;
+  let sub = 0;
+  const m = /^tinify_(\d+)$/.exec(String(nama || ""));
+  if (m) { dasar = "tinify"; sub = Number(m[1]); }
+  const i = URUTAN.indexOf(dasar);
+  return (i < 0 ? URUTAN.length : i) * 1000 + (i < 0 ? 0 : sub);   // tak dikenal → paling belakang
 }
 
 /**

@@ -113,10 +113,14 @@ async def test_migrasi_legacy_duplikat_tidak_dihapus_dan_provider_jadi_acuan(rig
 
 
 @pytest.mark.asyncio
-async def test_legacy_lebih_tinggi_tidak_dinolkan(rig):
+async def test_legacy_lebih_tinggi_dikoreksi_counter_resmi(rig):
+    """Counter legasi hanyalah nilai awal sebelum probe pertama. Tanpa operasi
+    ambigu yang masih dalam jendela, counter RESMI Tinify adalah acuan — dulu
+    nilai legasi yang lebih tinggi dipertahankan selamanya (laporan 30 Nov
+    2026: dasbor Tinify 367/500, AMAN 0/500)."""
     rig.database.compression_quotas.insert_one({"service": "tinify", "month": "2026-10", "used": 500})
-    assert (await ts.optimalkan(gambar())).status == "kuota"
-    assert budget(rig)["used"] == 500 and rig.count == 0
+    assert (await ts.optimalkan(gambar())).status == "ok"
+    assert budget(rig)["used"] == 1 and rig.count == 1
 
 
 @pytest.mark.asyncio
@@ -434,7 +438,11 @@ async def test_endpoint_lama_memakai_status_bersama_tanpa_sdk_sync(monkeypatch):
                 "tersedia": False, "status": "sementara"}
     async def quota(service):
         return {"used": 0}
+    async def semua():
+        return [{**(await status()), "urutan": 1, "akhiran_kunci": ""}]
     monkeypatch.setattr(media, "status_tinify", status)
+    # Panel kini membaca status PER KUNCI (satu bar per akun Tinify).
+    monkeypatch.setattr(ts, "status_kuota_semua", semua)
     monkeypatch.setattr(media, "get_quota", quota)
     out = await media.get_all_compression_quotas({})
     assert out["quotas"][0]["used"] == 450
@@ -449,3 +457,136 @@ def test_progres_kompresi_hanya_admin_utama():
     route = next(r for r in media_router.routes if r.path == "/photo-compression-progress")
     assert route.methods == {"GET"}
     assert any(d.call is require_super_admin for d in route.dependant.dependencies)
+
+
+# ── Rekonsiliasi dengan counter resmi (laporan 30 Nov 2026) ────────────────
+
+@pytest.mark.asyncio
+async def test_reservasi_ambigu_dilepas_setelah_jendelanya_lewat(rig):
+    rig.count = 498
+
+    async def gagal(request):
+        if "/output/" in request.url.path:
+            raise httpx.ReadTimeout("synthetic timeout")
+
+    rig.handler = gagal
+    assert (await ts.optimalkan(gambar(), webp=True)).status == "sementara"
+    assert budget(rig)["used"] == 500
+    rig.handler = None
+    rig.now += ts.JENDELA_AMBIGU + timedelta(minutes=1)
+    # Counter resmi 499 kini acuan penuh: convert ambigu ternyata tak ditagih.
+    assert (await ts.optimalkan(gambar())).status == "ok"
+    assert rig.count == 500 and budget(rig)["used"] == 500
+
+
+@pytest.mark.asyncio
+async def test_kuota_lokal_tidak_mengunci_sampai_bulan_depan(rig):
+    """Keadaan produksi: anggaran lokal 500 & status kuota sampai 1 Nov
+    berikutnya, padahal counter resmi Tinify baru 367."""
+    rig.database.tinify_budget.insert_one({
+        "_id": "tinify:2026-10", "month": "2026-10", "used": 500, "provider_used": 367,
+        "initialized": True, "status": "kuota", "retry_at": ts._bulan_depan(rig.now),
+        "checked_at": rig.now - timedelta(hours=2)})
+    rig.count = 367
+    assert (await ts.optimalkan(gambar())).status == "ok"
+    assert budget(rig)["used"] == 368 and rig.count == 368
+    q = await ts.status_kuota()
+    assert q["used"] == 368 and q["remaining"] == 132 and q["tersedia"]
+
+
+@pytest.mark.asyncio
+async def test_kuota_lokal_dicek_ulang_berjeda_bukan_tiap_permintaan(rig):
+    rig.database.tinify_budget.insert_one({
+        "_id": "tinify:2026-10", "month": "2026-10", "used": 500, "provider_used": 367,
+        "initialized": True, "status": "kuota", "retry_at": ts._bulan_depan(rig.now),
+        "checked_at": rig.now - timedelta(minutes=1)})
+    assert (await ts.optimalkan(gambar())).status == "kuota"
+    assert rig.calls == []
+
+
+# ── Beberapa kunci Tinify: berikutnya hanya bila sebelumnya habis ─────────
+
+def _per_kunci(rig, hitungan):
+    """Handler HTTP tiruan dengan counter per kunci (dibaca dari Basic Auth)."""
+    import base64
+
+    async def h(request):
+        kunci = base64.b64decode(request.headers["authorization"].split()[1]).decode().split(":", 1)[1]
+        rig.calls.append((request.method, str(request.url), request.content, kunci))
+        n = hitungan[kunci]
+        if request.url.path == "/shrink" and not request.content:
+            return httpx.Response(400, headers={"compression-count": str(n)}, json={})
+        if request.url.path == "/shrink":
+            hitungan[kunci] = n + 1
+            return httpx.Response(201, headers={"compression-count": str(n + 1),
+                                  "location": ts.API + "/output/x"}, json={})
+        return httpx.Response(200, headers={"compression-count": str(n)}, content=gambar())
+    return h
+
+
+KUNCI_1 = "synthetic-key-for-mock-only"
+KUNCI_2 = "kunci-kedua-tiruan-0002"
+KUNCI_4 = "kunci-keempat-tiruan-0004"
+
+
+@pytest.mark.asyncio
+async def test_kunci_kedua_dipakai_hanya_setelah_pertama_habis(rig, monkeypatch):
+    monkeypatch.setenv("TINIFY_API_KEY_2", KUNCI_2)
+    hitungan = {KUNCI_1: 499, KUNCI_2: 0}
+    rig.handler = _per_kunci(rig, hitungan)
+    assert (await ts.optimalkan(gambar())).status == "ok"
+    assert hitungan == {KUNCI_1: 500, KUNCI_2: 0}          # kunci 1 masih bersisa 1
+    assert (await ts.optimalkan(gambar())).status == "ok"
+    assert hitungan == {KUNCI_1: 500, KUNCI_2: 1}          # kunci 1 habis → kunci 2
+    ids = {d["_id"] for d in rig.database.tinify_budget.find()}
+    assert "tinify:2026-10" in ids and len(ids) == 2
+    # Kunci API tak pernah tersimpan di database — hanya sidik jarinya.
+    teks = repr(list(rig.database.tinify_budget.find()))
+    assert KUNCI_1 not in teks and KUNCI_2 not in teks
+
+
+@pytest.mark.asyncio
+async def test_semua_kunci_habis_melapor_kuota(rig, monkeypatch):
+    monkeypatch.setenv("TINIFY_API_KEY_2", KUNCI_2)
+    rig.handler = _per_kunci(rig, {KUNCI_1: 500, KUNCI_2: 500})
+    result = await ts.optimalkan(gambar())
+    assert result.status == "kuota" and result.retry_at == ts._bulan_depan(rig.now)
+
+
+@pytest.mark.asyncio
+async def test_gambar_rusak_tidak_dicoba_ke_akun_lain(rig, monkeypatch):
+    monkeypatch.setenv("TINIFY_API_KEY_2", KUNCI_2)
+    rig.handler = _per_kunci(rig, {KUNCI_1: 0, KUNCI_2: 0})
+    assert (await ts.optimalkan(b"bukan gambar")).status == "input_rusak"
+    assert rig.calls == []
+
+
+@pytest.mark.asyncio
+async def test_status_per_kunci_dan_gabungan(rig, monkeypatch):
+    monkeypatch.setenv("TINIFY_API_KEY_4", KUNCI_4)     # _2/_3 kosong: celah dilewati
+    rig.handler = _per_kunci(rig, {KUNCI_1: 367, KUNCI_4: 0})
+    semua = await ts.status_kuota_semua()
+    assert [(q["urutan"], q["used"], q["remaining"]) for q in semua] == [(1, 367, 133), (4, 0, 500)]
+    assert semua[1]["akhiran_kunci"] == "0004"
+    gabung = await ts.status_kuota()
+    assert gabung["limit"] == 1000 and gabung["remaining"] == 633 and gabung["tersedia"]
+
+
+def test_daftar_kunci_berurutan_tanpa_duplikat(monkeypatch):
+    monkeypatch.setenv("TINIFY_API_KEY", "a" * 20)
+    monkeypatch.setenv("TINIFY_API_KEY_2", "a" * 20)       # duplikat → dilewati
+    monkeypatch.setenv("TINIFY_API_KEY_3", "c" * 20)
+    monkeypatch.delenv("TINIFY_API_KEY_4", raising=False)
+    assert [n for n, _ in ts.daftar_kunci()] == [1, 3]
+
+
+@pytest.mark.asyncio
+async def test_gangguan_sesaat_kunci_pertama_tidak_membakar_kunci_kedua(rig, monkeypatch):
+    """Permintaan pemilik: kunci tambahan hanya bila kunci pertama BENAR-BENAR habis."""
+    monkeypatch.setenv("TINIFY_API_KEY_2", KUNCI_2)
+
+    async def sibuk(request):
+        return httpx.Response(503)
+    rig.handler = sibuk
+    assert (await ts.optimalkan(gambar())).status == "sementara"
+    assert all("tinify:2026-10:" not in d["_id"] for d in rig.database.tinify_budget.find())

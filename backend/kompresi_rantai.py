@@ -45,17 +45,23 @@ def _int(nilai, bawaan=None):
         return bawaan
 
 
-def _prioritas(nama: str, urutan=URUTAN) -> int:
+def _prioritas(nama: str, urutan=URUTAN) -> tuple:
     """Posisi layanan dalam rantai; yang tak dikenal ditaruh PALING BELAKANG.
 
     Dibuang begitu saja akan menyembunyikan layanan baru yang lupa didaftarkan
     di `URUTAN` — ia tetap boleh dipakai, hanya tak boleh mendahului yang sudah
     disepakati urutannya.
     """
+    # Kunci Tinify tambahan ("tinify_2", "tinify_3", …) menempati posisi
+    # Tinify di rantai, berurutan menurut nomornya — bukan "tak dikenal" yang
+    # dilempar ke belakang Pillow.
+    sub = 0
+    if nama.startswith("tinify_") and nama[7:].isdigit():
+        nama, sub = "tinify", int(nama[7:])
     try:
-        return urutan.index(nama)
+        return (urutan.index(nama), sub)
     except ValueError:
-        return len(urutan)
+        return (len(urutan), 0)
 
 
 def sisa_layanan(entri) -> int:

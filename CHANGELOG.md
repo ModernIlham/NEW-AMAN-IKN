@@ -18,9 +18,26 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
-## [#1169] Kuota Uploadcare dibaca seperti situs Uploadcare: operasi per siklus — 2026-11-30
+## [#1169] Kuota kompresi dibaca seperti situs penyedia; beberapa kunci Tinify — 2026-11-30
 
-- **Masalah**: panel Kompresi Gambar menulis Uploadcare *"dipakai 723/1000"*
+- **Tinify: AMAN menulis habis (0/500) padahal dasbor Tinify 367/500.**
+  Anggaran lokal dicatat SEBELUM tiap panggilan dan tak pernah dilepas bila
+  panggilan gagal/timeout; counter resmi Tinify (`Compression-Count`) hanya
+  dipakai untuk MENAIKKAN. Selisihnya menumpuk sampai anggaran lokal 500, lalu
+  status "kuota" dikunci sampai bulan depan tanpa pernah bertanya lagi.
+  Kini, saat memegang lease, counter resmi MENYAMAKAN anggaran lokal (naik
+  maupun turun) — kecuali ada operasi ambigu (timeout setelah permintaan
+  berbayar terkirim, worker mati memegang lease) yang belum lewat jendela
+  10 menit. Kuota yang habis hanya menurut anggaran lokal dicek ulang tiap
+  15 menit, bukan dikunci sebulan.
+- **Beberapa kunci Tinify** (`TINIFY_API_KEY_2` … `_10`): tiap kunci akun
+  sendiri dengan anggaran 500/bulan sendiri. Kunci berikutnya dipakai HANYA
+  bila kunci sebelumnya menjawab kuota habis atau kunci ditolak — gangguan
+  sesaat tidak membakar saldo akun berikutnya. Panel menampilkan satu bar per
+  kunci ("Tinify 2 (…abcd)"); kunci API tak pernah disimpan di database (id
+  dokumen anggaran memakai sidik jari SHA-256).
+
+- **Uploadcare — masalah**: panel Kompresi Gambar menulis Uploadcare *"dipakai 723/1000"*
   sementara billing Uploadcare menyatakan *"You've hit the usage limit"*:
   Operations 1.453 (Uploading 1.177 + Image processing 276), periode
   23 Nov – 23 Des. Angka 723 adalah SISA menurut penghitung lokal, yang hanya

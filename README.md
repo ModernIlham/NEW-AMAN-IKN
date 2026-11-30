@@ -749,6 +749,12 @@ MONGO_URL="mongodb://localhost:27017"
 DB_NAME="inventarisasi_bmn"
 ADMIN_BOOTSTRAP_TOKEN=
 TINIFY_API_KEY=xxx
+# Kunci Tinify tambahan (opsional, akun terpisah @500 kompresi/bulan). Dipakai
+# berurutan HANYA setelah kunci sebelumnya habis atau ditolak; tiap kunci tampil
+# sebagai bar sendiri di panel Kompresi Gambar. Hingga TINIFY_API_KEY_10.
+TINIFY_API_KEY_2=
+TINIFY_API_KEY_3=
+TINIFY_API_KEY_4=
 RESEND_API_KEY=xxx
 SENDER_EMAIL=noreply@domain.com
 JWT_SECRET=your_secret_key

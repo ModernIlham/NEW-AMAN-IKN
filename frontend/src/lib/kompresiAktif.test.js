@@ -268,3 +268,22 @@ describe("keterangan siklus — angka bisa dicocokkan dengan billing penyedia", 
     expect(tanggalSingkat("2026-13-01")).toBe("");
   });
 });
+
+describe("beberapa kunci Tinify — berikutnya hanya bila sebelumnya habis", () => {
+  const t = (service, sisa, status = "ok") => ({
+    service, terpasang: true, limit: 500, used: 500 - sisa, remaining: sisa, status });
+  const kuota = [
+    { service: "pillow", terpasang: true, limit: -1, remaining: -1 },
+    t("tinify_3", 500), t("tinify", 0, "kuota"), t("tinify_2", 500),
+    { service: "compresto", terpasang: true, limit: 500, used: 0, remaining: 500 },
+  ];
+
+  test("kunci ke-2 dipakai saat kunci ke-1 habis, sebelum Compresto", () => {
+    expect(entriAktif(kuota).service).toBe("tinify_2");
+  });
+
+  test("status kuota/sementara pada kunci tambahan juga dilewati", () => {
+    const k = kuota.map((q) => (q.service === "tinify_2" ? { ...q, status: "sementara" } : q));
+    expect(entriAktif(k).service).toBe("tinify_3");
+  });
+});

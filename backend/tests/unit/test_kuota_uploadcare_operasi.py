@@ -158,3 +158,36 @@ def test_panel_menampilkan_operasi_dan_tanggal_reset(rig, monkeypatch):
         # Uploadcare tak lagi ditandai "dipakai" — Pillow yang melayani.
         assert hasil["aktif"] != "uploadcare"
     asyncio.run(run())
+
+
+# ── Panel: satu bar per kunci Tinify ───────────────────────────────────────
+
+def test_rantai_kunci_tinify_tambahan_sebelum_compresto():
+    from kompresi_rantai import layanan_aktif
+    t = lambda s, sisa: {"service": s, "terpasang": True, "limit": 500, "remaining": sisa}
+    kuota = [{"service": "pillow", "terpasang": True, "limit": -1},
+             {"service": "compresto", "terpasang": True, "limit": 500, "remaining": 500},
+             t("tinify_4", 500), t("tinify", 0), t("tinify_2", 0), t("tinify_3", 500)]
+    assert layanan_aktif(kuota) == "tinify_3"
+
+
+def test_panel_satu_baris_per_kunci_tinify(rig, monkeypatch):
+    import tinify_service
+
+    async def semua():
+        base = {"limit": 500, "month": "2026-11", "retry_at": None, "provider_used": 0,
+                "anggaran_konservatif": True}
+        return [{**base, "urutan": 1, "akhiran_kunci": "dmb2", "used": 500, "remaining": 0,
+                 "tersedia": False, "status": "kuota"},
+                {**base, "urutan": 2, "akhiran_kunci": "vvC7", "used": 0, "remaining": 500,
+                 "tersedia": True, "status": "ok"}]
+    monkeypatch.setattr(tinify_service, "status_kuota_semua", semua)
+
+    async def run():
+        hasil = await media.get_all_compression_quotas(_user={"role": "admin"})
+        tin = [q for q in hasil["quotas"] if q["service"].startswith("tinify")]
+        assert [(q["service"], q["name"], q["remaining"]) for q in tin] == [
+            ("tinify", "Tinify 1 (…dmb2)", 0), ("tinify_2", "Tinify 2 (…vvC7)", 500)]
+        assert "habis" in tin[0]["alasan"] and tin[0]["reset_berikut"]
+        assert hasil["aktif"] == "tinify_2"
+    asyncio.run(run())
