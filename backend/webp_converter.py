@@ -53,6 +53,12 @@ logger = logging.getLogger(__name__)
 AKTIF = os.environ.get("WEBP_KONVERSI_AKTIF", "1") != "0"
 IDLE_DETIK = float(os.environ.get("WEBP_IDLE_DETIK", "90"))
 JEDA_ANTAR_FOTO = float(os.environ.get("WEBP_JEDA_FOTO", "8"))
+# Hari TERAKHIR bulan: sisa kuota Tinify hangus tengah malam UTC. Permintaan
+# pemilik: "maksimalkan sisa semua kuota tinify saat ini" — tempo dipercepat
+# (sepi lebih singkat, jeda antarfoto lebih pendek) agar sisa kuota terpakai
+# untuk foto yang belum ditangani Tinify sebelum hangus.
+IDLE_DETIK_AKHIR_BULAN = float(os.environ.get("WEBP_IDLE_DETIK_AKHIR_BULAN", "30"))
+JEDA_FOTO_AKHIR_BULAN = float(os.environ.get("WEBP_JEDA_FOTO_AKHIR_BULAN", "2"))
 JEDA_CEK = float(os.environ.get("WEBP_JEDA_CEK", "30"))
 JEDA_SELESAI = float(os.environ.get("WEBP_JEDA_SELESAI", "600"))
 KUOTA_SISA_MIN = int(os.environ.get("WEBP_KUOTA_SISA_MIN", "50"))
@@ -94,6 +100,7 @@ AMBANG_HEMAT_ULANG = AMBANG_HEMAT_PERSEN
 WIB = timezone(timedelta(hours=7))
 VERSI_PROGRES = 2
 _sumber_berikut = 0
+_ulang_berikut = 0
 
 
 # ───────────────────────── helper murni (mudah diuji) ─────────────────────────
@@ -119,6 +126,17 @@ def ambang_kuota_sisa(sekarang, ambang_normal=None) -> int:
     """
     normal = KUOTA_SISA_MIN if ambang_normal is None else int(ambang_normal)
     return 0 if hari_terakhir_bulan(sekarang) else normal
+
+
+def tempo_kerja(sekarang) -> tuple:
+    """`(detik_sepi, jeda_antar_foto)` untuk saat ini. MURNI.
+
+    Hari terakhir bulan (UTC, sama dengan periode kuota Tinify) → tempo cepat;
+    selain itu tempo normal yang ramah pengguna."""
+    if hari_terakhir_bulan(sekarang):
+        return (min(IDLE_DETIK, IDLE_DETIK_AKHIR_BULAN),
+                min(JEDA_ANTAR_FOTO, JEDA_FOTO_AKHIR_BULAN))
+    return IDLE_DETIK, JEDA_ANTAR_FOTO
 
 
 def hemat_persen(ukuran_lama, ukuran_baru) -> float:
@@ -387,9 +405,13 @@ def _pegawai_swap(field):
 
 
 def _meta_foto(meta):
-    """Pertahankan asal/ukuran awal; jangan bawa penanda gagal warisan."""
+    """Pertahankan asal/ukuran awal; jangan bawa penanda gagal warisan.
+
+    `perlu_tinify` juga tidak diwariskan: pemanggil menyetelnya ulang menurut
+    jalur yang menghasilkan blob baru (lokal → True, Tinify → tidak ada)."""
     return {k: v for k, v in meta.items()
-            if k not in {"webp_skip", "webp_gagal", "webp_ulang_selesai", "webp_progres"}}
+            if k not in {"webp_skip", "webp_gagal", "webp_ulang_selesai", "webp_progres",
+                         "perlu_tinify"}}
 
 
 SUMBER = [
@@ -458,7 +480,7 @@ async def _masih_dirujuk(fid):
         {"$or": [{"foto_file_id": fid}, {"foto_asli_file_id": fid}]}, {"_id": 1}))
 
 
-async def _proses_satu(sumber, cadangan=0, lokal_saja=False) -> str:
+async def _proses_satu(sumber, cadangan=0, lokal_saja=False, hanya_perlu_tinify=False) -> str:
     """Konversi SATU foto; None bila tidak ada kandidat yang boleh dicoba kini.
     Galat sementara tetap diantrekan; kualitas meragukan ditahan untuk review.
 
@@ -474,12 +496,21 @@ async def _proses_satu(sumber, cadangan=0, lokal_saja=False) -> str:
                     {"metadata.webp_progres.retry_at": {"$not": {"$type": "date"}}},
                     {"metadata.webp_progres.retry_at": {"$lte": now}}]
     syarat = {"metadata.webp_progres.status": {"$nin": ["plateau", "perlu_periksa", "yatim"]}}
+    # Foto yang ditunda HANYA karena Tinify tak bisa melayani tak perlu
+    # menunggu jadwal "bulan depan": mode lokal mengerjakannya sekarang, dan
+    # mode Tinify (dipanggil hanya saat kuota ADA) berarti kuotanya sudah pulih
+    # — permintaan pemilik: "saat kuota kembali pulih … langsung eksekusi".
+    boleh_dicoba.append({"metadata.webp_progres.alasan": {"$in": list(_TINIFY_TAK_MELAYANI)}})
     if lokal_saja:
-        # Foto yang ditunda HANYA karena kuota Tinify boleh dikonversi lokal
-        # sekarang juga; yang sudah ditolak jalur lokal menunggu Tinify.
-        boleh_dicoba.append({"metadata.webp_progres.alasan": {"$in": list(_TINIFY_TAK_MELAYANI)}})
+        # Yang sudah ditolak jalur lokal menunggu Tinify.
         syarat["metadata.webp_progres.lokal_ditolak"] = {"$ne": True}
-    query = {"$and": [sumber["query"], {**syarat, "$or": boleh_dicoba}]}
+    klausa = [sumber["query"], {**syarat, "$or": boleh_dicoba}]
+    if hanya_perlu_tinify:
+        # Blob yang BELUM melewati Tinify: ditandai, atau hasil konversi lokal
+        # yang dibuat sebelum penanda ini ada.
+        klausa.append({"$or": [{"metadata.perlu_tinify": True},
+                               {"metadata.webp_progres.metode": "lokal"}]})
+    query = {"$and": klausa}
     # Dahulukan foto tanpa flag plateau warisan agar validasi ulang tidak
     # menghabiskan kuota sebelum foto lain mendapat kesempatan. Dalam tiap
     # kelompok, yang belum pernah dicoba lalu percobaan terdahulu lebih dulu.
@@ -533,6 +564,10 @@ async def _proses_satu(sumber, cadangan=0, lokal_saja=False) -> str:
             tambahan = {"lokal_ditolak": True} if lokal_ditolak else {}
             await _catat_progres(old_id, meta, "menunggu", retry_at=retry,
                                  percobaan_gagal=n, alasan=hasil.status, **tambahan)
+            if hasil.status in _TINIFY_TAK_MELAYANI:
+                # Belum sempat ditangani Tinify → tandai; dikerjakan PALING
+                # DULU begitu kuota pulih (lihat `konversi_satu`).
+                await _tandai_blob(old_id, perlu_tinify=True)
         return hasil.status
 
     # Gerbang keamanan 1: hasil WebP utuh & dimensi identik dgn sumber.
@@ -552,11 +587,19 @@ async def _proses_satu(sumber, cadangan=0, lokal_saja=False) -> str:
                              ambang_persen=AMBANG_HEMAT_PERSEN,
                              hemat_terakhir=hemat_persen(len(old_bytes), len(webp)),
                              ukuran_sekarang=len(old_bytes))
+        if metode == "tinify":
+            # Tinify SUDAH memeriksa foto ini (pemeriksaan terakhir) — hemat
+            # tambahannya < 1%, jadi selesai. Penanda dicabut.
+            await _tandai_blob(old_id, perlu_tinify=False, tinify_diperiksa=now)
         return "hemat_tipis"
 
     # Simpan blob baru (metadata sumber dipertahankan), lalu gerbang keamanan 2:
     # baca ULANG blob baru.
     baru_meta = sumber["meta"](meta)
+    if metode == "lokal":
+        # Hasil jalur lain (lokal) BELUM ditangani Tinify: Tinify tetap jadi
+        # pemeriksaan terakhir begitu kuotanya ada.
+        baru_meta["perlu_tinify"] = True
     lama_progres = meta.get("webp_progres") or {}
     baru_meta["webp_progres"] = {
         "v": VERSI_PROGRES, "status": "menunggu", "diperiksa": now, "metode": metode,
@@ -593,20 +636,37 @@ async def konversi_satu(cadangan=0, lokal_saja=False) -> str:
     `lokal_saja`: Tinify tak bisa melayani — hanya konversi PERTAMA
     (JPEG/PNG→WebP) via Pillow, untuk GridFS maupun foto inline; kompres ulang
     WebP menunggu kuota Tinify."""
-    global _sumber_berikut
     from foto_inline_optimizer import proses_satu as proses_inline
-    jumlah = len(SUMBER) + 1
-    for _ in range(jumlah):
-        idx = _sumber_berikut % jumlah
-        _sumber_berikut = (idx + 1) % jumlah
-        if idx == len(SUMBER):
-            lokal = {"lokal_saja": True} if lokal_saja else {}
-            hasil = await proses_inline(cadangan=cadangan, masih_berwenang=_lease_masih_milik,
-                                        **lokal)
-        else:
-            hasil = await _proses_satu(SUMBER[idx], cadangan=cadangan, lokal_saja=lokal_saja)
-        if hasil is not None:
-            return hasil
+    if not lokal_saja:
+        # Kuota Tinify ADA: foto bertanda `perlu_tinify` (dikonversi jalur
+        # lain atau tertunda karena kuota habis) dikerjakan LEBIH DULU daripada
+        # antrean biasa — Tinify adalah langkah terakhir optimasi.
+        for sumber in SUMBER:
+            hasil = await _proses_satu(sumber, cadangan=cadangan, hanya_perlu_tinify=True)
+            if hasil is not None:
+                return hasil
+    # Dua lapis giliran. Lapis PERTAMA: foto yang BELUM pernah ditangani
+    # Tinify (konversi pertama GridFS + foto inline). Lapis KEDUA: kompres
+    # ulang foto WebP yang sudah ditangani — hanya bila lapis pertama kosong.
+    # Dulu keduanya bergiliran rata, sehingga kuota yang terbatas ikut habis
+    # untuk foto yang SUDAH ditangani Tinify sementara foto lama yang belum
+    # pernah ditangani masih mengantre (permintaan pemilik 30 Nov 2026).
+    INLINE = len(SUMBER)
+    pertama = [i for i, s in enumerate(SUMBER) if "ambang_hemat" not in s] + [INLINE]
+    ulang = [i for i, s in enumerate(SUMBER) if "ambang_hemat" in s]
+    for lapis, attr in ((pertama, "_sumber_berikut"), (ulang, "_ulang_berikut")):
+        mulai = globals()[attr]
+        for langkah in range(len(lapis)):
+            idx = lapis[(mulai + langkah) % len(lapis)]
+            globals()[attr] = (mulai + langkah + 1) % len(lapis)
+            if idx == INLINE:
+                lokal = {"lokal_saja": True} if lokal_saja else {}
+                hasil = await proses_inline(cadangan=cadangan, masih_berwenang=_lease_masih_milik,
+                                            **lokal)
+            else:
+                hasil = await _proses_satu(SUMBER[idx], cadangan=cadangan, lokal_saja=lokal_saja)
+            if hasil is not None:
+                return hasil
     return "kosong"
 
 
@@ -687,7 +747,8 @@ async def _loop():
                 await asyncio.sleep(300); continue
             if not await _pegang_lease():
                 await asyncio.sleep(JEDA_CEK); continue
-            if not await activity_tracker.aplikasi_idle(IDLE_DETIK):
+            detik_sepi, jeda_foto = tempo_kerja(datetime.now(timezone.utc))
+            if not await activity_tracker.aplikasi_idle(detik_sepi):
                 await asyncio.sleep(JEDA_CEK); continue        # ada aktivitas → tahan
 
             kerja = False
@@ -721,7 +782,7 @@ async def _loop():
             if await _lease_masih_milik() and (await _thumb_batch()) in ("sukses", "lewat"):
                 kerja = True
 
-            await asyncio.sleep(JEDA_ANTAR_FOTO if kerja else JEDA_SELESAI)
+            await asyncio.sleep(jeda_foto if kerja else JEDA_SELESAI)
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -771,7 +832,16 @@ async def ringkasan_progres() -> dict:
         {"$group": {"_id": "$status", "jumlah_hash": {"$sum": 1}}}
     ], maxTimeMS=5000).to_list(20)
     cursor = await db.app_runtime.find_one({"_id": "foto_inline_cursor_v1"}) or {}
+    # Foto yang BELUM melewati Tinify (hasil jalur lokal / tertunda kuota) —
+    # dikerjakan lebih dulu begitu kuota Tinify ada.
+    menunggu_tinify = await db["fs.files"].count_documents({"$and": [query, {
+        "metadata.webp_progres.status": {"$ne": "plateau"},
+        "$or": [{"metadata.perlu_tinify": True}, {"metadata.webp_progres.metode": "lokal"}]}]},
+        maxTimeMS=5000)
+    menunggu_tinify_inline = await db.foto_kompresi_status.count_documents(
+        {"perlu_tinify": True, "status": {"$nin": ["plateau"]}}, maxTimeMS=5000)
     return {
+        "menunggu_tinify": {"gridfs": menunggu_tinify, "inline_hash": menunggu_tinify_inline},
         "aktif": AKTIF, "ambang_persen": AMBANG_HEMAT_PERSEN,
         "gridfs": [{"status": g.pop("_id"), **g} for g in gridfs],
         "inline_teramati": [{"status": g.pop("_id"), **g} for g in inline],

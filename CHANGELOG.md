@@ -18,6 +18,32 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1172] Tinify jadi pemeriksaan terakhir setiap foto — 2026-11-30
+
+- **Permintaan pemilik**: foto yang belum sempat ditangani Tinify karena kuota
+  habis ditandai, dan begitu kuota pulih langsung dieksekusi; apa pun jalur
+  kompresi sebelumnya (lokal/layanan lain), langkah terakhirnya Tinify.
+- Penanda `perlu_tinify` dipasang pada blob hasil konversi lokal dan blob yang
+  tertunda karena kuota/kunci Tinify; ledger foto inline mencatat hal yang
+  sama untuk hasil lokal.
+- Saat kuota Tinify ada, konverter menjalankan **putaran prioritas** lebih dulu
+  untuk foto bertanda (termasuk hasil lokal dari #1162 yang dibuat sebelum
+  penanda ada). Foto yang ditunda HANYA karena kuota/kunci tak lagi menunggu
+  jadwal "bulan depan" — langsung dikerjakan begitu kuota pulih (GridFS & inline).
+- Penanda dicabut setelah Tinify memeriksanya: sukses (blob baru) atau hemat
+  < 1% (plateau = sudah diperiksa Tinify).
+- Bantalan 50 kompresi untuk unggahan pengguna kini hanya dipotong dari kunci
+  Tinify TERAKHIR, bukan dari tiap kunci (4 kunci = 200 tertahan).
+- Ringkasan progres admin menampilkan jumlah foto yang menunggu Tinify.
+- **Kuota dipakai untuk foto yang BELUM pernah ditangani Tinify lebih dulu**:
+  antrean dibagi dua lapis — konversi pertama (GridFS + inline) bergiliran
+  sendiri; kompres ulang foto yang sudah ditangani Tinify hanya berjalan bila
+  lapis pertama kosong. Dulu keduanya bergiliran rata.
+- **Hari terakhir bulan**: sisa kuota hangus tengah malam UTC, jadi tempo
+  dipercepat — mulai setelah sepi 30 detik (biasa 90) dengan jeda 2 detik
+  antarfoto (biasa 8). Tetap hanya saat aplikasi sepi; bantalan kuota sudah
+  dilepas pada hari itu.
+
 ## [#1171] Foto tetap diubah ke WebP walau kuota Tinify habis — 2026-11-30
 
 - **Masalah** (laporan pemilik): foto layar penuh dan hasil unduhan masih

@@ -303,7 +303,7 @@ def test_pembatalan_worker_tidak_mengubah_foto(lingkungan, monkeypatch):
     _jalan(run())
 
 
-@pytest.mark.parametrize("status", ["kuota", "sementara", "tidak_tersedia"])
+@pytest.mark.parametrize("status", ["sementara"])
 def test_kuota_gangguan_dan_kunci_tidak_mengunci_foto_permanen(lingkungan, monkeypatch, status):
     # Semantik antrean ulang Tinify; jalur lokal diuji terpisah di bawah.
     import webp_converter
@@ -565,4 +565,47 @@ def test_inline_mode_lokal_saja_tak_memanggil_tinify(lingkungan, monkeypatch):
                                           "photos": [_uri(_foto_bertekstur())]})
         assert await fio.proses_satu(lokal_saja=True) == "sukses"
         assert calls == []
+    _jalan(run())
+
+
+
+@pytest.mark.parametrize("status", ["kuota", "tidak_tersedia"])
+def test_tertunda_kuota_langsung_dieksekusi_saat_kuota_pulih(lingkungan, monkeypatch, status):
+    """Permintaan pemilik: foto yang belum sempat ditangani Tinify karena kuota
+    habis langsung dieksekusi begitu kuota pulih — tidak menunggu bulan depan.
+    Mode lokal (kuota masih habis) tetap menghormati jadwalnya."""
+    import webp_converter
+    monkeypatch.setattr(webp_converter, "LOKAL_AKTIF", False)
+    database, _, clock = lingkungan
+    calls = []
+
+    async def provider(data, **kwargs):
+        calls.append(data)
+        if len(calls) == 1:
+            return HasilTinify(status=status, retry_at=clock[0] + timedelta(days=20))
+        return HasilTinify(data=_webp(data), status="ok")
+    monkeypatch.setattr(fio, "optimalkan", provider)
+
+    async def run():
+        await database.assets.insert_one({"id": "a", "version": 1, "photos": [_uri(_foto())]})
+        assert await fio.proses_satu() == ("kuota" if status == "kuota" else "sementara")
+        assert await fio.proses_satu(lokal_saja=True) is None or len(calls) == 1
+        assert await fio.proses_satu() == "sukses"
+        assert len(calls) == 2
+    _jalan(run())
+
+
+def test_hasil_lokal_inline_ditandai_perlu_tinify(lingkungan, monkeypatch):
+    database, _, _ = lingkungan
+
+    async def habis(data, **kwargs):
+        return HasilTinify(status="kuota")
+    monkeypatch.setattr(fio, "optimalkan", habis)
+
+    async def run():
+        await database.assets.insert_one({"id": "a", "version": 1,
+                                          "photos": [_uri(_foto_bertekstur())]})
+        assert await fio.proses_satu() == "sukses"
+        hasil = await database.foto_kompresi_status.find_one({"perlu_tinify": True})
+        assert hasil is not None and hasil["status"] == "pending"
     _jalan(run())
