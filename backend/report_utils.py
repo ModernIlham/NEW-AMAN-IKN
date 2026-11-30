@@ -58,6 +58,9 @@ def distribusi_pengguna(assets, pegawai_by_nip=None):
       Nama tanpa nomor tidak ditebak cocok dengan Master Pegawai.
     - Nama tampilan: prioritas nama pegawai dari master (`pegawai_by_nip[nip]`),
       fallback field aset `user`, lalu "(nama tak dicatat)".
+    - `jenis_identitas` = label jenis nomor ('NIP'/'NI PPPK'/'NRP'/'NIK'/
+      'No. Identitas'; "" bila tanpa nomor) — status kepegawaian master
+      dipakai bila formatnya sendiri tak memastikan jenisnya.
     - `unit_kerja`, `jabatan`, dan jalur `eselon1`..`eselon5` dari master (bila
       NIP terdaftar). `terdaftar` = NIP ada di master pegawai. Jalur eselonnya
       dibawa apa adanya — pemanggil yang memutuskan jenjang mana dipakai,
@@ -66,6 +69,7 @@ def distribusi_pengguna(assets, pegawai_by_nip=None):
     ringkas = {jumlah_pengguna, jumlah_tak_terdaftar, jumlah_tanpa_nomor,
     ada_tanpa_nip}. MURNI.
     """
+    from pegawai_utils import label_identitas_cetak
     peg = pegawai_by_nip or {}
     grup = {}
     for a in (assets or []):
@@ -86,6 +90,10 @@ def distribusi_pengguna(assets, pegawai_by_nip=None):
                 nama = nama_aset or _TANPA_PENGGUNA
             g = grup[key] = {
                 "nip": nip, "nama": nama,
+                # Jenis nomor (NIP/NI PPPK/NRP/NIK) — laporan menyatakannya,
+                # bukan membiarkan pembaca menebak dari panjang angkanya.
+                "jenis_identitas": (label_identitas_cetak(
+                    nip, (master or {}).get("status_kepegawaian")) if nip else ""),
                 "unit_kerja": str((master or {}).get("unit_kerja") or "").strip(),
                 "jabatan": str((master or {}).get("jabatan")
                                or a.get("pengguna_jabatan") or "").strip(),

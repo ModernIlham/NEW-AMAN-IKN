@@ -359,7 +359,12 @@
         /* Baris DAUN selalu berlatar putih apa pun kedalamannya: ia data, bukan
            pembagi, dan warna pembagi di atasnya yang menyatakan letaknya. */
         .hier-table tr.daun td { background: #ffffff; font-weight: 400; }
-        .hier-table .sel-nip { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 6.5px; color: #475569; white-space: nowrap; width: 96px; }
+        /* 104px (dulu 96px) + padding kiri 4px: label jenis nomor terpanjang
+           "NI PPPK" + 18 digit = ±93px harus muat di kotak isi tanpa membungkus.
+           Lebar yang ditambahkan diambil dari kolom nama — `PX_NAMA_PENGGUNA_1`
+           di laporan_kolom.py ikut dikurangi 8px. */
+        .hier-table .sel-nip { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 6.5px; color: #475569; white-space: nowrap; width: 104px; }
+        .hier-table th.sel-nip { font-family: inherit; font-size: 6px; }
         /* Jabatan MEMEPET batas NIP di kiri dan batas batang di kanan: kolom
            nama dijepit supaya sisanya jatuh ke jabatan, bukan menganggur di
            tengah. Keduanya kolom yang teksnya membungkus, jadi keduanya yang
@@ -370,7 +375,11 @@
            paling dulu diciutkan tata letak tabel dan namanya pecah jadi
            empat-lima baris pendek. */
         .hier-table.hier-rapat .hier-name { width: 36%; }
-        .hier-table .sel-nip { padding-right: 4px; }
+        .hier-table .sel-nip { padding-left: 4px; padding-right: 4px; }
+        /* Jenis nomor (NIP/NI PPPK/NRP/NIK) di depan angkanya — huruf
+           proporsional kecil supaya "NI PPPK" + 18 digit tetap sebaris di
+           kolom 96px yang tak membungkus. */
+        .hier-table .jenis-id { font-family: 'Inter', -apple-system, sans-serif; font-size: 5.5px; font-weight: 700; color: #64748b; margin-right: 2px; letter-spacing: 0; }
         .hier-table .sel-nip-gabung { display: block; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 6px; color: #64748b; }
         .hier-table.hier-rapat td { padding: 1.5px 5px; }
         .hier-table .tag-warn { color: #d97706; font-size: 6px; font-weight: 700; }
@@ -751,9 +760,9 @@
    berbeda pendapat dengan penghitung halaman, dan "Hal 2 dari 3" pada kop lalu
    berbohong tanpa satu pun galat. #}
 {% macro sel_dist(b, jenis, batang, gabung) -%}
-<td class="hier-name" style="padding-left:{{ (4 if gabung else 6) + b.depth * (6 if gabung else 11) }}px">{% if jenis == 'pengguna' and b.daun %}{{ b.name }}{% if b.kunci_ikon and ikon_svg %}{{ ikon_svg[b.kunci_ikon]|safe }}{% endif %}{% if gabung %}<span class="sel-nip-gabung">{{ b.nip if b.nip else '—' }}</span>{% endif %}{% if not b.terdaftar and not b.tanpa_pengguna %} <span class="tag-warn">(belum terdaftar)</span>{% endif %}{% else %}{{ b.name }}{% endif %}</td>
+<td class="hier-name" style="padding-left:{{ (4 if gabung else 6) + b.depth * (6 if gabung else 11) }}px">{% if jenis == 'pengguna' and b.daun %}{{ b.name }}{% if b.kunci_ikon and ikon_svg %}{{ ikon_svg[b.kunci_ikon]|safe }}{% endif %}{% if gabung %}<span class="sel-nip-gabung">{% if b.nip %}<span class="jenis-id">{{ b.jenis_identitas }}</span>{{ b.nip }}{% else %}—{% endif %}</span>{% endif %}{% if not b.terdaftar and not b.tanpa_pengguna %} <span class="tag-warn">(belum terdaftar)</span>{% endif %}{% else %}{{ b.name }}{% endif %}</td>
 {%- if jenis == 'pengguna' %}
-{%- if not gabung %}<td class="sel-nip">{% if b.daun %}{{ b.nip if b.nip else '—' }}{% endif %}</td>{% endif %}
+{%- if not gabung %}<td class="sel-nip">{% if b.daun %}{% if b.nip %}<span class="jenis-id">{{ b.jenis_identitas }}</span>{{ b.nip }}{% else %}—{% endif %}{% endif %}</td>{% endif %}
 <td class="hier-name sel-jabatan">{% if b.daun %}{{ b.jabatan if b.jabatan else '—' }}{% endif %}</td>
 {%- endif %}
 {%- if batang %}<td class="hier-bar-cell">{% if b.bar_pct is defined %}<div class="hier-bar" style="width:{{ b.bar_pct }}%"></div>{% endif %}</td>{% endif %}
@@ -768,8 +777,8 @@
    dibagi rata dan kolom nama tinggal sepertiga tabel. Namanya membungkus
    dua-tiga kali lebih sering, halamannya penuh oleh baris yang seharusnya
    sebaris, dan tak ada satu pun galat yang menyebutkannya. #}
-<thead><tr><th class="hier-name">{{ judul_kolom }}{% if jenis == 'pengguna' and gabung %} / NIP{% endif %}</th>
-{%- if jenis == 'pengguna' %}{% if not gabung %}<th class="sel-nip">NIP/NIK</th>{% endif %}<th class="sel-jabatan">Jabatan</th>{% endif %}
+<thead><tr><th class="hier-name">{{ judul_kolom }}{% if jenis == 'pengguna' and gabung %} / No. Identitas{% endif %}</th>
+{%- if jenis == 'pengguna' %}{% if not gabung %}<th class="sel-nip">No. Identitas</th>{% endif %}<th class="sel-jabatan">Jabatan</th>{% endif %}
 {%- if batang %}<th class="hier-bar-cell"></th>{% endif %}
 <th class="r val-cell">NUP</th><th class="r money-cell">Nilai (Rp)</th></tr></thead>
 {%- endmacro %}
@@ -964,7 +973,7 @@
     <div class="tim-header"><div class="dot" style="background:#0ea5e9;width:7px;height:7px;border-radius:2px;"></div>Penanggung Jawab</div>
     <div class="tim-grid" style="grid-template-columns:1fr;">
         <div class="tim-card" style="background:#f0f9ff;text-align:left;">
-            <div class="name" style="font-size:9px;">{{ pj_nama }}</div><div class="role">{{ pj_jabatan or '-' }}</div><div class="nip">NIP. {{ pj_nip or '-' }}</div>
+            <div class="name" style="font-size:9px;">{{ pj_nama }}</div><div class="role">{{ pj_jabatan or '-' }}</div>{% if pj_nip_berlabel %}<div class="nip">{{ pj_nip_berlabel }}</div>{% endif %}
         </div>
     </div>
 </div>
@@ -973,7 +982,7 @@
     <div class="tim-header"><div class="dot" style="background:#0f172a;width:7px;height:7px;border-radius:2px;"></div>Tim Peneliti (Eksternal)</div>
     <div class="tim-grid" style="grid-template-columns:repeat({{ kolom_kartu_peneliti }}, 1fr);">
         {% for t in tim %}
-        <div class="tim-card"><div class="role">{{ t.jabatan or '-' }}</div><div class="name">{{ t.nama or '-' }}</div><div class="nip">NIP. {{ t.nip or '-' }}</div></div>
+        <div class="tim-card"><div class="role">{{ t.jabatan or '-' }}</div><div class="name">{{ t.nama or '-' }}</div>{% if t.nip_berlabel %}<div class="nip">{{ t.nip_berlabel }}</div>{% endif %}</div>
         {% endfor %}
     </div>
 </div>
@@ -991,8 +1000,8 @@
     {% for t in potong %}
     <table class="tim-tabel tim-tabel-ungu{% if loop.first %} tim-tabel-pertama{% endif %}">
         <colgroup>{% for w in lebar_kolom_pendukung %}<col style="width:{{ w }}px">{% endfor %}</colgroup>
-        <thead><tr><th>Nama</th><th>Jabatan</th><th>NIP</th><th>Dari Pihak</th></tr></thead>
-        <tbody>{% for m in data_tim[t.kunci][t.awal:t.akhir] %}<tr><td class="tebal">{{ m.nama or '-' }}</td><td>{{ m.jabatan or '-' }}</td><td>{{ m.nip or '-' }}</td><td style="color:#7c3aed;font-weight:500;">{{ m.dari_pihak or '-' }}</td></tr>{% endfor %}</tbody>
+        <thead><tr><th>Nama</th><th>Jabatan</th><th>No. Identitas</th><th>Dari Pihak</th></tr></thead>
+        <tbody>{% for m in data_tim[t.kunci][t.awal:t.akhir] %}<tr><td class="tebal">{{ m.nama or '-' }}</td><td>{{ m.jabatan or '-' }}</td><td>{{ m.nip_berlabel or '-' }}</td><td style="color:#7c3aed;font-weight:500;">{{ m.dari_pihak or '-' }}</td></tr>{% endfor %}</tbody>
     </table>
     {% endfor %}
 </div>
@@ -1002,8 +1011,8 @@
 {% macro tabel_tim(anggota, pertama) -%}
 <table class="tim-tabel{% if pertama %} tim-tabel-pertama{% endif %}">
     <colgroup>{% for w in lebar_kolom_tim %}<col style="width:{{ w }}px">{% endfor %}</colgroup>
-    <thead><tr><th>Peran</th><th>Nama</th><th>Jabatan</th><th>NIP/NIK</th><th>Unit</th></tr></thead>
-    <tbody>{% for t in anggota %}<tr><td class="{% if t.is_ketua %}ketua{% endif %}">{% if t.is_ketua %}Ketua Tim{% else %}Anggota{% endif %}</td><td class="tebal">{{ t.nama or '-' }}</td><td>{{ t.jabatan or '-' }}</td><td>{{ t.nip or '-' }}</td><td>{{ t.unit or '-' }}</td></tr>{% endfor %}</tbody>
+    <thead><tr><th>Peran</th><th>Nama</th><th>Jabatan</th><th>No. Identitas</th><th>Unit</th></tr></thead>
+    <tbody>{% for t in anggota %}<tr><td class="{% if t.is_ketua %}ketua{% endif %}">{% if t.is_ketua %}Ketua Tim{% else %}Anggota{% endif %}</td><td class="tebal">{{ t.nama or '-' }}</td><td>{{ t.jabatan or '-' }}</td><td>{{ t.nip_berlabel or '-' }}</td><td>{{ t.unit or '-' }}</td></tr>{% endfor %}</tbody>
 </table>
 {%- endmacro %}
 
