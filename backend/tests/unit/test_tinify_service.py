@@ -590,3 +590,17 @@ async def test_gangguan_sesaat_kunci_pertama_tidak_membakar_kunci_kedua(rig, mon
     rig.handler = sibuk
     assert (await ts.optimalkan(gambar())).status == "sementara"
     assert all("tinify:2026-10:" not in d["_id"] for d in rig.database.tinify_budget.find())
+
+
+@pytest.mark.asyncio
+async def test_bantalan_unggahan_hanya_dipotong_dari_kunci_terakhir(rig, monkeypatch):
+    """Dulu 50 kompresi disisakan di TIAP kunci (4 kunci = 200 tertahan)."""
+    monkeypatch.setenv("TINIFY_API_KEY_2", KUNCI_2)
+    hitungan = {KUNCI_1: 470, KUNCI_2: 470}
+    rig.handler = _per_kunci(rig, hitungan)
+    assert (await ts.optimalkan(gambar(), cadangan=50)).status == "ok"
+    assert hitungan == {KUNCI_1: 471, KUNCI_2: 470}          # kunci 1 terpakai penuh
+    hitungan[KUNCI_1] = 500
+    # Kunci terakhir menjaga bantalan: 470 + 1 > 500 - 50 → tidak dipakai latar.
+    assert (await ts.optimalkan(gambar(), cadangan=50)).status == "kuota"
+    assert hitungan[KUNCI_2] == 470

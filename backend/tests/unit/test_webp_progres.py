@@ -66,6 +66,10 @@ class _Koleksi:
     async def find_one_and_update(self, *args, **kwargs):
         return self.koleksi.find_one_and_update(*args, **kwargs)
 
+    async def count_documents(self, query, **kwargs):
+        kwargs.pop("maxTimeMS", None)
+        return self.koleksi.count_documents(query, **kwargs)
+
 
 class _DB:
     def __init__(self, data):
@@ -295,7 +299,7 @@ async def test_plateau_legacy_masih_hemat_dua_persen_dilanjutkan(dunia, monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", ["sementara", "kuota", "tidak_tersedia"])
+@pytest.mark.parametrize("status", ["sementara"])
 async def test_lebih_dari_tiga_galat_sementara_tetap_bisa_retry(dunia, status, monkeypatch):
     # Semantik antrean ulang Tinify; jalur lokal diuji terpisah di bawah.
     monkeypatch.setattr(wc, "LOKAL_AKTIF", False)
@@ -432,7 +436,9 @@ async def test_tanpa_pemilik_tidak_memakai_kuota(dunia):
 async def test_round_robin_memberi_giliran_semua_sumber_termasuk_inline(monkeypatch):
     giliran = []
 
-    async def gridfs(sumber, cadangan=0, lokal_saja=False):
+    async def gridfs(sumber, cadangan=0, lokal_saja=False, hanya_perlu_tinify=False):
+        if hanya_perlu_tinify:
+            return None          # putaran prioritas kosong → antrean biasa
         giliran.append(sumber["nama"])
         assert cadangan == 50 and not lokal_saja
         return "sukses"
@@ -457,7 +463,9 @@ async def test_round_robin_kosong_tetap_memeriksa_seluruh_sumber(monkeypatch):
     monkeypatch.setattr(wc, "_proses_satu", gridfs)
     monkeypatch.setitem(sys.modules, "foto_inline_optimizer", SimpleNamespace(proses_satu=inline))
     assert await wc.konversi_satu() == "kosong"
-    assert gridfs.await_count == len(wc.SUMBER)
+    biasa = [c for c in gridfs.await_args_list if not c.kwargs.get("hanya_perlu_tinify")]
+    prioritas = [c for c in gridfs.await_args_list if c.kwargs.get("hanya_perlu_tinify")]
+    assert len(biasa) == len(wc.SUMBER) and len(prioritas) == len(wc.SUMBER)
     inline.assert_awaited_once()
 
 
@@ -608,14 +616,28 @@ async def test_mode_lokal_saja_tak_memanggil_tinify_dan_melewati_kompres_ulang(d
 
 
 @pytest.mark.asyncio
-async def test_mode_lokal_mengambil_foto_yang_ditunda_karena_kuota(dunia):
+@pytest.mark.parametrize("lokal", [True, False])
+async def test_foto_yang_ditunda_karena_kuota_langsung_dikerjakan(dunia, lokal):
+    """Permintaan pemilik: "saat kuota kembali pulih yang sebelumnya belum
+    sempat tolong langsung eksekusi" — jadwal "bulan depan" diabaikan, baik
+    jalur lokal maupun Tinify (loop memanggil mode Tinify hanya saat kuota ada)."""
     d = dunia
     d.bita[d.lama] = _foto_bertekstur()
     d.mem["fs.files"].update_one({"_id": ObjectId(d.lama)}, {"$set": {"metadata.webp_progres": {
         "v": 2, "status": "menunggu", "alasan": "kuota",
         "retry_at": datetime.now(timezone.utc) + timedelta(days=20)}}})
-    assert await wc._proses_satu(d.sumber) is None            # mode biasa menghormati retry_at
-    assert await wc._proses_satu(d.sumber, lokal_saja=True) == "sukses"
+    if not lokal:
+        d.api.return_value = HasilTinify(data=wc.webp_lokal(_foto_bertekstur()), status="ok")
+    assert await wc._proses_satu(d.sumber, lokal_saja=lokal) == "sukses"
+
+
+@pytest.mark.asyncio
+async def test_galat_sementara_tetap_menghormati_jadwal_ulang(dunia):
+    d = dunia
+    d.mem["fs.files"].update_one({"_id": ObjectId(d.lama)}, {"$set": {"metadata.webp_progres": {
+        "v": 2, "status": "menunggu", "alasan": "sementara",
+        "retry_at": datetime.now(timezone.utc) + timedelta(minutes=20)}}})
+    assert await wc._proses_satu(d.sumber) is None
 
 
 @pytest.mark.asyncio
@@ -686,3 +708,64 @@ async def test_loop_tanpa_kuota_tinify_tetap_jalan_mode_lokal(monkeypatch, sisa,
     assert kerja.await_args.kwargs["lokal_saja"] is lokal
     # tidur[0] = jeda awal startup; tidur[1] = jeda sesudah satu giliran.
     assert tidur[1] == wc.JEDA_ANTAR_FOTO           # ada kerja → lanjut cepat
+
+
+
+# ── Tinify sebagai PEMERIKSAAN TERAKHIR (permintaan pemilik 30 Nov 2026) ──
+
+@pytest.mark.asyncio
+async def test_hasil_lokal_ditandai_perlu_tinify(dunia):
+    d = dunia
+    d.bita[d.lama] = _foto_bertekstur()
+    d.api.return_value = HasilTinify(status="kuota")
+    assert await wc._proses_satu(d.sumber) == "sukses"
+    assert _meta(d, d.baru)["perlu_tinify"] is True
+
+
+@pytest.mark.asyncio
+async def test_tertunda_kuota_tanpa_jalur_lokal_ditandai_perlu_tinify(dunia, monkeypatch):
+    monkeypatch.setattr(wc, "LOKAL_AKTIF", False)
+    d = dunia
+    d.api.return_value = HasilTinify(status="kuota")
+    assert await wc._proses_satu(d.sumber) == "kuota"
+    assert _meta(d)["perlu_tinify"] is True
+
+
+@pytest.mark.asyncio
+async def test_putaran_prioritas_hanya_mengambil_yang_perlu_tinify(dunia):
+    d = dunia
+    assert await wc._proses_satu(d.sumber, hanya_perlu_tinify=True) is None
+    d.mem["fs.files"].update_one({"_id": ObjectId(d.lama)}, {"$set": {"metadata.perlu_tinify": True}})
+    assert await wc._proses_satu(d.sumber, hanya_perlu_tinify=True) == "sukses"
+
+
+@pytest.mark.asyncio
+async def test_tinify_plateau_mencabut_penanda(dunia):
+    """Hemat Tinify < 1% tetap berarti SUDAH diperiksa Tinify — selesai."""
+    d = dunia
+    asal = wc.webp_lokal(_foto_bertekstur())
+    d.bita[d.lama] = asal
+    d.mem["fs.files"].update_one({"_id": ObjectId(d.lama)}, {"$set": {
+        "metadata.content_type": "image/webp", "metadata.perlu_tinify": True}})
+    ulang = next(s for s in wc.SUMBER if s["nama"] == "aset_ulang")
+    d.api.return_value = HasilTinify(data=asal, status="ok")           # tak lebih kecil
+    assert await wc._proses_satu(ulang, hanya_perlu_tinify=True) == "hemat_tipis"
+    assert _meta(d)["perlu_tinify"] is False and _meta(d)["webp_progres"]["status"] == "plateau"
+
+
+@pytest.mark.asyncio
+async def test_konversi_satu_mendahulukan_perlu_tinify(monkeypatch):
+    panggil = []
+
+    async def gridfs(sumber, cadangan=0, lokal_saja=False, hanya_perlu_tinify=False):
+        panggil.append((sumber["nama"], hanya_perlu_tinify))
+        return "sukses" if hanya_perlu_tinify and sumber["nama"] == "aset_ulang" else None
+    monkeypatch.setattr(wc, "_proses_satu", gridfs)
+    monkeypatch.setitem(sys.modules, "foto_inline_optimizer",
+                        SimpleNamespace(proses_satu=AsyncMock(return_value=None)))
+    assert await wc.konversi_satu() == "sukses"
+    assert all(prio for _, prio in panggil)          # antrean biasa belum disentuh
+    # Mode lokal tak menjalankan putaran prioritas (tak ada Tinify).
+    panggil.clear()
+    await wc.konversi_satu(lokal_saja=True)
+    assert not any(prio for _, prio in panggil)

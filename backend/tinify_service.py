@@ -447,8 +447,12 @@ async def optimalkan(data: bytes, *, webp=False, cadangan=0) -> HasilTinify:
     if not kunci:
         return HasilTinify(status="tidak_tersedia")
     hasil = []
-    for urutan, k in kunci:
-        result, _ = await _dibatasi(data, webp, cadangan, urutan=urutan, kunci=k)
+    for i, (urutan, k) in enumerate(kunci):
+        # Bantalan untuk unggahan pengguna berlaku pada KOLAM kuota, jadi hanya
+        # dipotong dari kunci TERAKHIR — bukan 50 di tiap kunci (4 kunci = 200
+        # kompresi tertahan).
+        bantalan = cadangan if i == len(kunci) - 1 else 0
+        result, _ = await _dibatasi(data, webp, bantalan, urutan=urutan, kunci=k)
         if result.status not in _PINDAH_KUNCI:
             return result
         hasil.append(result)

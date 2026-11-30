@@ -125,11 +125,20 @@ def _validasi_sumber(data):
         return "corrupt"
 
 
-def _layak(state, now):
-    if (state or {}).get("status") in _TERMINAL:
+def _layak(state, now, kuota_pulih=False):
+    """`kuota_pulih`: pemanggil memastikan kuota Tinify ADA. Foto yang ditunda
+    HANYA karena kuota/kunci tak perlu menunggu jadwal "bulan depan" —
+    permintaan pemilik: begitu kuota pulih, langsung dieksekusi."""
+    state = state or {}
+    if state.get("status") in _TERMINAL:
         return False
-    return all(not _utc((state or {}).get(field))
-               or _utc(state[field]) <= now for field in ("retry_at", "busy_until"))
+    sibuk = _utc(state.get("busy_until"))
+    if sibuk and sibuk > now:
+        return False
+    if kuota_pulih and state.get("reason") in ("kuota", "tidak_tersedia"):
+        return True
+    retry = _utc(state.get("retry_at"))
+    return not retry or retry <= now
 
 
 async def _catat(key, token, status, **fields):
@@ -139,8 +148,11 @@ async def _catat(key, token, status, **fields):
          "$unset": {"processing_token": "", "busy_until": ""}})
 
 
-async def _klaim(key, data):
-    """Satu hash satu percobaan; crash pulih setelah lease pendek kadaluwarsa."""
+async def _klaim(key, data, kuota_pulih=False):
+    """Satu hash satu percobaan; crash pulih setelah lease pendek kadaluwarsa.
+
+    `kuota_pulih`: aturan yang sama dengan `_layak` — foto yang ditunda hanya
+    karena kuota/kunci Tinify boleh diklaim walau jadwal ulangnya belum tiba."""
     now = _sekarang()
     await db.foto_kompresi_status.update_one(
         {"_id": key}, {"$setOnInsert": {
@@ -151,6 +163,8 @@ async def _klaim(key, data):
     tersedia = [{"$or": [{field: {"$exists": False}}, {field: None},
                           {field: {"$lte": now}}]}
                 for field in ("retry_at", "busy_until")]
+    if kuota_pulih:
+        tersedia[0]["$or"].append({"reason": {"$in": ["kuota", "tidak_tersedia"]}})
     state = await db.foto_kompresi_status.find_one_and_update(
         {"_id": key, "status": {"$nin": sorted(_TERMINAL)}, "$and": tersedia},
         {"$set": {"processing_token": token, "busy_until": now + timedelta(minutes=10),
@@ -180,7 +194,7 @@ async def _berwenang(callback):
 
 async def _proses(owner, nama, slot, data, key, masalah, cadangan, masih_berwenang,
                   lokal_saja=False):
-    state, token = await _klaim(key, data)
+    state, token = await _klaim(key, data, kuota_pulih=not lokal_saja)
     if not state:
         return "lewat"
     masalah = masalah or await asyncio.to_thread(_validasi_sumber, data)
@@ -205,11 +219,12 @@ async def _proses(owner, nama, slot, data, key, masalah, cadangan, masih_berwena
     # penurunan mutu); sumber WebP menunggu kuota seperti sebelumnya.
     from webp_converter import LOKAL_AKTIF, webp_lokal
     sumber_webp = bytes(data[8:12]) == b"WEBP"
+    hasil_lokal = False
     if (LOKAL_AKTIF and not sumber_webp and hasil.status in ("kuota", "tidak_tersedia")):
         lokal = await asyncio.to_thread(webp_lokal, data)
         if (lokal and await asyncio.to_thread(verifikasi_foto, data, lokal)
                 and hemat_persen(len(data), len(lokal)) >= AMBANG_HEMAT_PERSEN):
-            hasil = HasilTinify(data=lokal, status="ok")
+            hasil, hasil_lokal = HasilTinify(data=lokal, status="ok"), True
     if hasil.status != "ok":
         if hasil.status == "input_rusak":
             # Sudah terdekode lokal: penolakan penyedia bukan bukti sumber rusak.
@@ -239,7 +254,10 @@ async def _proses(owner, nama, slot, data, key, masalah, cadangan, masih_berwena
             "baseline_bytes": state.get("baseline_bytes", len(data)),
             "current_bytes": len(hasil.data), "previous_bytes": len(data),
             "pass_count": int(state.get("pass_count", 0)) + 1,
-            "attempt_count": 0, "last_savings_percent": savings}}, upsert=True)
+            "attempt_count": 0, "last_savings_percent": savings,
+            # Hasil jalur lokal BELUM ditangani Tinify — Tinify tetap jadi
+            # pemeriksaan terakhir begitu kuotanya ada.
+            "perlu_tinify": hasil_lokal}}, upsert=True)
     path, parent, _value = slot
     query = {"id": owner["id"], parent: _nilai(owner, parent)}
     changes = {"$set": {
@@ -309,7 +327,7 @@ async def proses_satu(cadangan: int = 0, masih_berwenang=None, lokal_saja: bool 
                 data, key, masalah = await asyncio.to_thread(_decode, slots[index][2])
                 if key:
                     ledger = await db.foto_kompresi_status.find_one({"_id": key})
-                    if _layak(ledger, _sekarang()):
+                    if _layak(ledger, _sekarang(), kuota_pulih=not lokal_saja):
                         pos["ada_kerja"] = True
                         await simpan((source_index + 1) % len(_SUMBER))
                         return await _proses(owner, nama, slots[index], data, key,

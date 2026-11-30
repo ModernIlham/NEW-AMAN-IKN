@@ -387,9 +387,13 @@ def _pegawai_swap(field):
 
 
 def _meta_foto(meta):
-    """Pertahankan asal/ukuran awal; jangan bawa penanda gagal warisan."""
+    """Pertahankan asal/ukuran awal; jangan bawa penanda gagal warisan.
+
+    `perlu_tinify` juga tidak diwariskan: pemanggil menyetelnya ulang menurut
+    jalur yang menghasilkan blob baru (lokal → True, Tinify → tidak ada)."""
     return {k: v for k, v in meta.items()
-            if k not in {"webp_skip", "webp_gagal", "webp_ulang_selesai", "webp_progres"}}
+            if k not in {"webp_skip", "webp_gagal", "webp_ulang_selesai", "webp_progres",
+                         "perlu_tinify"}}
 
 
 SUMBER = [
@@ -458,7 +462,7 @@ async def _masih_dirujuk(fid):
         {"$or": [{"foto_file_id": fid}, {"foto_asli_file_id": fid}]}, {"_id": 1}))
 
 
-async def _proses_satu(sumber, cadangan=0, lokal_saja=False) -> str:
+async def _proses_satu(sumber, cadangan=0, lokal_saja=False, hanya_perlu_tinify=False) -> str:
     """Konversi SATU foto; None bila tidak ada kandidat yang boleh dicoba kini.
     Galat sementara tetap diantrekan; kualitas meragukan ditahan untuk review.
 
@@ -474,12 +478,21 @@ async def _proses_satu(sumber, cadangan=0, lokal_saja=False) -> str:
                     {"metadata.webp_progres.retry_at": {"$not": {"$type": "date"}}},
                     {"metadata.webp_progres.retry_at": {"$lte": now}}]
     syarat = {"metadata.webp_progres.status": {"$nin": ["plateau", "perlu_periksa", "yatim"]}}
+    # Foto yang ditunda HANYA karena Tinify tak bisa melayani tak perlu
+    # menunggu jadwal "bulan depan": mode lokal mengerjakannya sekarang, dan
+    # mode Tinify (dipanggil hanya saat kuota ADA) berarti kuotanya sudah pulih
+    # — permintaan pemilik: "saat kuota kembali pulih … langsung eksekusi".
+    boleh_dicoba.append({"metadata.webp_progres.alasan": {"$in": list(_TINIFY_TAK_MELAYANI)}})
     if lokal_saja:
-        # Foto yang ditunda HANYA karena kuota Tinify boleh dikonversi lokal
-        # sekarang juga; yang sudah ditolak jalur lokal menunggu Tinify.
-        boleh_dicoba.append({"metadata.webp_progres.alasan": {"$in": list(_TINIFY_TAK_MELAYANI)}})
+        # Yang sudah ditolak jalur lokal menunggu Tinify.
         syarat["metadata.webp_progres.lokal_ditolak"] = {"$ne": True}
-    query = {"$and": [sumber["query"], {**syarat, "$or": boleh_dicoba}]}
+    klausa = [sumber["query"], {**syarat, "$or": boleh_dicoba}]
+    if hanya_perlu_tinify:
+        # Blob yang BELUM melewati Tinify: ditandai, atau hasil konversi lokal
+        # yang dibuat sebelum penanda ini ada.
+        klausa.append({"$or": [{"metadata.perlu_tinify": True},
+                               {"metadata.webp_progres.metode": "lokal"}]})
+    query = {"$and": klausa}
     # Dahulukan foto tanpa flag plateau warisan agar validasi ulang tidak
     # menghabiskan kuota sebelum foto lain mendapat kesempatan. Dalam tiap
     # kelompok, yang belum pernah dicoba lalu percobaan terdahulu lebih dulu.
@@ -533,6 +546,10 @@ async def _proses_satu(sumber, cadangan=0, lokal_saja=False) -> str:
             tambahan = {"lokal_ditolak": True} if lokal_ditolak else {}
             await _catat_progres(old_id, meta, "menunggu", retry_at=retry,
                                  percobaan_gagal=n, alasan=hasil.status, **tambahan)
+            if hasil.status in _TINIFY_TAK_MELAYANI:
+                # Belum sempat ditangani Tinify → tandai; dikerjakan PALING
+                # DULU begitu kuota pulih (lihat `konversi_satu`).
+                await _tandai_blob(old_id, perlu_tinify=True)
         return hasil.status
 
     # Gerbang keamanan 1: hasil WebP utuh & dimensi identik dgn sumber.
@@ -552,11 +569,19 @@ async def _proses_satu(sumber, cadangan=0, lokal_saja=False) -> str:
                              ambang_persen=AMBANG_HEMAT_PERSEN,
                              hemat_terakhir=hemat_persen(len(old_bytes), len(webp)),
                              ukuran_sekarang=len(old_bytes))
+        if metode == "tinify":
+            # Tinify SUDAH memeriksa foto ini (pemeriksaan terakhir) — hemat
+            # tambahannya < 1%, jadi selesai. Penanda dicabut.
+            await _tandai_blob(old_id, perlu_tinify=False, tinify_diperiksa=now)
         return "hemat_tipis"
 
     # Simpan blob baru (metadata sumber dipertahankan), lalu gerbang keamanan 2:
     # baca ULANG blob baru.
     baru_meta = sumber["meta"](meta)
+    if metode == "lokal":
+        # Hasil jalur lain (lokal) BELUM ditangani Tinify: Tinify tetap jadi
+        # pemeriksaan terakhir begitu kuotanya ada.
+        baru_meta["perlu_tinify"] = True
     lama_progres = meta.get("webp_progres") or {}
     baru_meta["webp_progres"] = {
         "v": VERSI_PROGRES, "status": "menunggu", "diperiksa": now, "metode": metode,
@@ -595,6 +620,14 @@ async def konversi_satu(cadangan=0, lokal_saja=False) -> str:
     WebP menunggu kuota Tinify."""
     global _sumber_berikut
     from foto_inline_optimizer import proses_satu as proses_inline
+    if not lokal_saja:
+        # Kuota Tinify ADA: foto bertanda `perlu_tinify` (dikonversi jalur
+        # lain atau tertunda karena kuota habis) dikerjakan LEBIH DULU daripada
+        # antrean biasa — Tinify adalah langkah terakhir optimasi.
+        for sumber in SUMBER:
+            hasil = await _proses_satu(sumber, cadangan=cadangan, hanya_perlu_tinify=True)
+            if hasil is not None:
+                return hasil
     jumlah = len(SUMBER) + 1
     for _ in range(jumlah):
         idx = _sumber_berikut % jumlah
@@ -771,7 +804,16 @@ async def ringkasan_progres() -> dict:
         {"$group": {"_id": "$status", "jumlah_hash": {"$sum": 1}}}
     ], maxTimeMS=5000).to_list(20)
     cursor = await db.app_runtime.find_one({"_id": "foto_inline_cursor_v1"}) or {}
+    # Foto yang BELUM melewati Tinify (hasil jalur lokal / tertunda kuota) —
+    # dikerjakan lebih dulu begitu kuota Tinify ada.
+    menunggu_tinify = await db["fs.files"].count_documents({"$and": [query, {
+        "metadata.webp_progres.status": {"$ne": "plateau"},
+        "$or": [{"metadata.perlu_tinify": True}, {"metadata.webp_progres.metode": "lokal"}]}]},
+        maxTimeMS=5000)
+    menunggu_tinify_inline = await db.foto_kompresi_status.count_documents(
+        {"perlu_tinify": True, "status": {"$nin": ["plateau"]}}, maxTimeMS=5000)
     return {
+        "menunggu_tinify": {"gridfs": menunggu_tinify, "inline_hash": menunggu_tinify_inline},
         "aktif": AKTIF, "ambang_persen": AMBANG_HEMAT_PERSEN,
         "gridfs": [{"status": g.pop("_id"), **g} for g in gridfs],
         "inline_teramati": [{"status": g.pop("_id"), **g} for g in inline],
