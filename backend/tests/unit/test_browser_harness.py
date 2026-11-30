@@ -349,3 +349,53 @@ def test_devtools_menjawab_setelah_sempat_lambat(tmp_path, monkeypatch):
         assert b.ws.url == "ws://palsu"
     finally:
         b.close()
+
+
+
+def _peramban_tiruan(buat_jawaban):
+    """Instans klien CDP tanpa Chromium. `buat_jawaban(modul)` menghasilkan
+    jawaban `call` berurutan — dari modul YANG SAMA, karena tiap `script()`
+    memuat salinan modul baru dengan kelas galat yang berbeda identitasnya."""
+    ub = script("uji_browser")
+    obj = object.__new__(ub.Browser)
+    antrean = list(buat_jawaban(ub))
+
+    def call(method, params=None):
+        item = antrean.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+    obj.call = call
+    return ub, obj
+
+
+def test_wait_menganggap_galat_cdp_saat_muat_ulang_sebagai_belum_siap(monkeypatch):
+    """Run CI 30 Nov 2026: `wait()` tepat sesudah `Page.reload` luring gagal
+    fatal karena `Runtime.evaluate` dijawab galat CDP (konteks hilang)."""
+    ub, peramban = _peramban_tiruan(lambda m: [
+        m.CdpGagal("Runtime.evaluate"), m.CdpGagal("Runtime.evaluate"),
+        {"result": {"value": False}}, {"result": {"value": True}}])
+    monkeypatch.setattr(ub.time, "sleep", lambda s: None)
+    peramban.wait("ready")  # tak melempar
+
+
+def test_wait_tetap_fatal_untuk_pengecualian_javascript():
+    _, peramban = _peramban_tiruan(lambda m: [{"exceptionDetails": {"text": "x"}}])
+    with pytest.raises(RuntimeError, match="Eksekusi browser gagal"):
+        peramban.wait("document.querySelector(null).x")
+
+
+def test_wait_tetap_bertenggat_bila_galat_cdp_berlanjut(monkeypatch):
+    ub, peramban = _peramban_tiruan(lambda m: [m.CdpGagal("Runtime.evaluate")] * 50)
+    detik = iter(range(0, 1000, 10))
+    monkeypatch.setattr(ub.time, "monotonic", lambda: next(detik))
+    monkeypatch.setattr(ub.time, "sleep", lambda s: None)
+    with pytest.raises(RuntimeError, match="Tenggat"):
+        peramban.wait("ready", timeout=30)
+
+
+def test_galat_cdp_di_luar_evaluate_tetap_fatal(monkeypatch):
+    ub, peramban = _peramban_tiruan(lambda m: [m.CdpGagal("Page.reload")])
+    monkeypatch.setattr(ub.time, "sleep", lambda s: None)
+    with pytest.raises(ub.CdpGagal):
+        peramban.wait("ready")

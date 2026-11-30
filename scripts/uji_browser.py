@@ -51,6 +51,20 @@ def local_target(value):
     return value.rstrip("/")
 
 
+class CdpGagal(RuntimeError):
+    """Galat tingkat protokol DevTools (bukan pengecualian JavaScript halaman).
+
+    `Runtime.evaluate` yang tiba saat halaman sedang dimuat ulang dijawab
+    galat CDP ("execution context destroyed") — artinya "belum siap", bukan
+    kegagalan aplikasi. Dua run CI 30 Nov 2026 gagal karena `wait()` tepat
+    sesudah `Page.reload` luring memperlakukannya sebagai fatal.
+    """
+
+    def __init__(self, method):
+        super().__init__(f"CDP {method} gagal")
+        self.method = method
+
+
 class ChromiumBelumSiap(RuntimeError):
     """Chromium tidak membuka port DevTools dalam tenggatnya."""
 
@@ -142,7 +156,7 @@ class Browser:
             message = json.loads(self.ws.recv(timeout=45))
             if message.get("id") == number:
                 if "error" in message:
-                    raise RuntimeError(f"CDP {method} gagal")
+                    raise CdpGagal(method)
                 return message.get("result", {})
 
     def js(self, expression):
@@ -156,7 +170,16 @@ class Browser:
     def wait(self, expression, timeout=30):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            if self.js(expression):
+            try:
+                siap = self.js(expression)
+            except CdpGagal as exc:
+                # Konteks halaman sedang berganti (muat ulang/navigasi): sama
+                # dengan "belum siap". Tenggat tetap berlaku; pengecualian
+                # JavaScript halaman ("Eksekusi browser gagal") tetap fatal.
+                if exc.method != "Runtime.evaluate":
+                    raise
+                siap = False
+            if siap:
                 return
             time.sleep(.15)
         raise RuntimeError("Tenggat kondisi browser terlampaui")

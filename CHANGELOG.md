@@ -18,6 +18,18 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1170] Uji browser CI tak lagi gagal acak saat halaman dimuat ulang — 2026-11-30
+
+- Merge #1160 tertahan deploy-nya karena job **Chromium** di `main` gagal pada
+  tahap `offline_reload_snapshot`: `wait()` di `scripts/uji_browser.py`
+  mengevaluasi JavaScript tepat sesudah `Page.reload`, saat konteks halaman
+  sedang diganti, dan galat CDP-nya ("execution context destroyed") dianggap
+  fatal padahal artinya "belum siap".
+- Galat tingkat CDP pada `Runtime.evaluate` di dalam `wait()` kini diperlakukan
+  sebagai "belum siap" — tenggat tetap berlaku, pengecualian JavaScript
+  halaman dan galat CDP perintah lain tetap fatal. 4 uji baru di
+  `test_browser_harness.py` (tanpa Chromium).
+
 ## [#1169] Kuota kompresi dibaca seperti situs penyedia; beberapa kunci Tinify — 2026-11-30
 
 - **Tinify: AMAN menulis habis (0/500) padahal dasbor Tinify 367/500.**
