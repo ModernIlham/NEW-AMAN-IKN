@@ -469,10 +469,10 @@ PEMICU = {
 # STATUS PENGGUNAAN BARANG MILIK NEGARA harusnya tidak diperlukan."* Itu
 # benar menurut teksnya: Pasal 11 ayat (2) tidak pernah meminta BAST sebagai
 # lampiran yang berdiri sendiri. BAST muncul di sana hanya sebagai
-# `dok_lain_bast` — PENGGANTI dokumen kepemilikan yang tidak ada. BAST PSP
-# yang dicetak AMAN adalah dokumen serah terima INTERNAL kepada pemegang,
-# terbit SESUDAH SK-nya ada; ia bukan berkas yang diunggah untuk memperoleh
-# SK itu. Menagihnya sebagai syarat akan membalik urutan sebab-akibat.
+# `dok_lain_bast` — PENGGANTI dokumen kepemilikan yang tidak ada. Keluaran
+# "BAST PSP" yang dulu dicetak AMAN sudah DIHAPUS (permintaan pemilik
+# 1 Des 2026): register PSP kini wadah permohonan dan arsip SK PSP yang sudah
+# ditandatangani (lampiran jenis `sk_psp`), bukan penerbit berita acara.
 
 _PSP = (
     ("surat_permohonan", "wajib", None,

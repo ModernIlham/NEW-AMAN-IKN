@@ -18,6 +18,28 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1178] PSP: wadah permohonan + arsip SK bertanda tangan, BAST PSP dihapus — 2026-12-01
+
+- **Permintaan pemilik**: BAST PSP tidak diperlukan; register PSP cukup
+  menjadi wadah permohonan PSP dan arsip SK PSP yang sudah ditandatangani.
+- **Dihapus**: endpoint dan tombol "Unduh BAST (PDF)" PSP. Tombol booking
+  nomor di halaman Aset per Pemegang kini berreferensi "BAST" (BAST serah
+  terima pemegang), bukan "BAST PSP".
+- **Alur permohonan**: tombol utama kini "Usulan PSP" (draf) → Ajukan →
+  Tetapkan/Kembalikan/Tolak. Operator boleh mengajukan (dulu 403 meski tombol
+  tampil); penetapan, penolakan, dan pengembalian tetap admin. Usulan draf
+  (termasuk yang dikembalikan) kini bisa diubah — jenis, penetap, keterangan,
+  dan daftar aset (dulu hanya lampirannya).
+- **Arsip SK**: penetapan mewajibkan unggah SK PSP yang sudah ditandatangani
+  (dialog Tetapkan: nomor, tanggal, berkas). SK yang tercatat tanpa arsip
+  (mis. dari data SIMAN) ditandai dengan tombol "Unggah SK bertanda tangan";
+  ringkasan menghitung SK belum terarsip. Arsip satu-satunya pada SK yang
+  sudah ditetapkan tidak bisa dihapus sebelum ada penggantinya.
+- **Gerbang aset**: aset yang sudah dihapus dari pembukuan tidak bisa
+  diusulkan; satu aset hanya satu penetapan PSP aktif (draf/diajukan/
+  ditetapkan) — jenis lain tidak dibatasi. "Aset ter-PSP" hanya menghitung
+  aset yang masih aktif.
+
 ## [#1177] Sesi opname persediaan ber-tanggal cut-off — 2026-12-01
 
 - **Permintaan pemilik**: tanggal opname mengikuti tanggal penghitungan

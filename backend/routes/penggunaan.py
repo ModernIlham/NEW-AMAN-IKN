@@ -24,7 +24,7 @@ from auth_utils import (
 )
 from db import db
 from organisasi_luar_utils import kunci_ikon
-from pegawai_utils import baris_identitas_isian, label_identitas_cetak
+from pegawai_utils import label_identitas_cetak
 from report_filters import active_asset_filter, tanpa_dummy_filter
 from shared_utils import (kode_satker_user, scope_query_aset,
                           scope_query_field_satker, blok_ttd_kpb_titik,
@@ -267,11 +267,23 @@ async def daftar_psp(_user: dict = Depends(require_user)):
             "psp",
             [str(l.get("jenis") or "") for l in (s.get("lampiran") or [])],
             s.get("konteks_dokumen") or {})
+        s["sk_terarsip"] = sk_psp_terarsip(s)
     from shared_utils import filter_aset_perhitungan
-    total_aset = await db.assets.count_documents(
-        await filter_aset_perhitungan(await scope_query_aset(_user, {})))
+    q_aktif = await filter_aset_perhitungan(await scope_query_aset(_user, {}))
+    total_aset = await db.assets.count_documents(q_aktif)
     ringkasan = rekap_psp(items)
     ringkasan["total_aset"] = total_aset
+    # "Aset ter-PSP" hanya aset yang masih aktif — aset yang sudah dihapus
+    # dari pembukuan tetap tercantum di SK lamanya, tetapi tak boleh membuat
+    # cakupan melampaui jumlah aset.
+    tercakup = list({a.get("asset_id") for s in items
+                     if s["status_pengajuan"] == "ditetapkan"
+                     for a in s.get("aset") or [] if a.get("asset_id")})
+    if tercakup and "aset_tercakup" in ringkasan:
+        ringkasan["aset_tercakup"] = await db.assets.count_documents(
+            {"$and": [q_aktif, {"id": {"$in": tercakup}}]})
+    ringkasan["sk_belum_terarsip"] = sum(
+        1 for s in items if s["status_pengajuan"] == "ditetapkan" and not s["sk_terarsip"])
     return {"items": items, "ringkasan": ringkasan,
             "label_jenis": JENIS_PSP,
             "label_status_pengajuan": STATUS_PENGAJUAN_PSP,
@@ -352,6 +364,43 @@ async def export_psp(_user: dict = Depends(require_user)):
                  'attachment; filename="register_sk_psp.csv"'})
 
 
+_STATUS_PSP_AKTIF = ("draf", "diajukan", "ditetapkan")
+
+
+async def _periksa_aset_psp(asset_ids, jenis: str, kecuali_sk: str = "") -> None:
+    """Gerbang aset untuk permohonan/SK PSP.
+
+    - Aset yang sudah keluar pembukuan (dihapus) tidak dapat ditetapkan
+      status penggunaannya.
+    - Satu aset hanya punya SATU penetapan status penggunaan (jenis "psp")
+      yang aktif: usulan lain yang masih draf/diajukan atau SK yang sudah
+      terbit untuk aset yang sama ditolak — dua SK PSP atas satu barang
+      membuat register (dan "Aset ter-PSP") tidak bisa dipercaya. Jenis lain
+      (alih status, penggunaan sementara, dst.) tidak dibatasi di sini.
+    """
+    ids = list(dict.fromkeys(str(x) for x in asset_ids or [] if x))
+    async for a in db.assets.find({"id": {"$in": ids}, "dihapus": True},
+                                  {"_id": 0, "asset_code": 1, "NUP": 1}):
+        raise HTTPException(status_code=400, detail=(
+            f"Aset {a.get('asset_code')} NUP {a.get('NUP')} sudah dihapus dari "
+            f"pembukuan — tidak dapat ditetapkan status penggunaannya"))
+    if jenis != "psp":
+        return
+    q = {"jenis": "psp", "aset.asset_id": {"$in": ids},
+         "$or": [{"status_pengajuan": {"$in": list(_STATUS_PSP_AKTIF)}},
+                 {"status_pengajuan": {"$exists": False}}]}
+    if kecuali_sk:
+        q["id"] = {"$ne": kecuali_sk}
+    lain = await db.psp.find_one(q, {"_id": 0, "nomor_sk": 1, "status_pengajuan": 1, "aset": 1})
+    if lain:
+        dobel = next((x for x in lain.get("aset") or [] if x.get("asset_id") in ids), {})
+        status = STATUS_PENGAJUAN_PSP.get(status_pengajuan_psp(lain), "")
+        raise HTTPException(status_code=409, detail=(
+            f"Aset {dobel.get('asset_code') or ''} NUP {dobel.get('NUP') or ''} sudah "
+            f"tercakup PSP lain ({lain.get('nomor_sk') or 'usulan tanpa nomor'} — {status}). "
+            f"Satu aset hanya satu penetapan status penggunaan."))
+
+
 @penggunaan_router.post("/penggunaan/psp")
 async def catat_psp(payload: PspIn, user: dict = Depends(require_writer)):
     """Catat satu SK penetapan penggunaan multi-aset (snapshot identitas)."""
@@ -362,6 +411,7 @@ async def catat_psp(payload: PspIn, user: dict = Depends(require_writer)):
     errors = validate_psp(data, today_iso, draf=bool(data.get("sebagai_draf")))
     if errors:
         raise HTTPException(status_code=400, detail="; ".join(errors))
+    await _periksa_aset_psp(data["asset_ids"], data["jenis"])
     aset_rows = []
     from shared_utils import kode_satker_efektif_dari_aset, pastikan_akses_aset
     for aid in dict.fromkeys(data["asset_ids"]):
@@ -399,21 +449,97 @@ async def catat_psp(payload: PspIn, user: dict = Depends(require_writer)):
     return record
 
 
+class UbahPspIn(BaseModel):
+    """Perbaikan usulan PSP berstatus draf (baru atau dikembalikan)."""
+    jenis: str
+    penetap: str = ""
+    keterangan: str = ""
+    asset_ids: list[str] = Field(min_length=1, max_length=200)
+
+
+JENIS_LAMPIRAN_SK_PSP = "sk_psp"   # arsip SK PSP yang sudah ditandatangani
+
+
+def sk_psp_terarsip(sk: dict) -> bool:
+    """True bila SK PSP bertanda tangan sudah diunggah (lampiran jenis sk_psp)."""
+    return any(str(l.get("jenis") or "") == JENIS_LAMPIRAN_SK_PSP
+               for l in (sk or {}).get("lampiran") or [])
+
+
+@penggunaan_router.put("/penggunaan/psp/{sk_id}")
+async def ubah_usulan_psp(sk_id: str, payload: UbahPspIn,
+                          user: dict = Depends(require_writer)):
+    """Perbaiki usulan PSP yang masih DRAF — termasuk yang dikembalikan
+    pejabat untuk perbaikan. Dulu usulan yang dikembalikan hanya bisa
+    diganti lampirannya; daftar aset dan keterangannya terkunci."""
+    sk = await db.psp.find_one({"id": sk_id}, {"_id": 0})
+    if not sk:
+        raise HTTPException(status_code=404, detail="Usulan tidak ditemukan")
+    await pastikan_akses_dok_satker(user, sk)
+    if status_pengajuan_psp(sk) != "draf":
+        raise HTTPException(status_code=409, detail=(
+            "Hanya usulan berstatus draf yang dapat diubah — usulan yang sudah "
+            "diajukan dikembalikan dulu oleh admin"))
+    if payload.jenis not in JENIS_PSP:
+        raise HTTPException(status_code=400, detail="Jenis penetapan tidak dikenal")
+    await _periksa_aset_psp(payload.asset_ids, payload.jenis, kecuali_sk=sk_id)
+    from shared_utils import pastikan_akses_aset
+    aset_rows = []
+    for aid in dict.fromkeys(payload.asset_ids):
+        a = await db.assets.find_one({"id": aid}, _PROJ_IDLE)
+        if not a:
+            raise HTTPException(status_code=404, detail=f"Aset {aid} tidak ditemukan")
+        await pastikan_akses_aset(user, a)
+        aset_rows.append({"asset_id": a["id"], "asset_code": a.get("asset_code"),
+                          "NUP": a.get("NUP"), "asset_name": a.get("asset_name"),
+                          "condition": a.get("condition"),
+                          "purchase_price": a.get("purchase_price")})
+    now = datetime.now(timezone.utc).isoformat()
+    res = await db.psp.find_one_and_update(
+        {"id": sk_id, "status_pengajuan": "draf"},
+        {"$set": {"jenis": payload.jenis, "penetap": payload.penetap.strip(),
+                  "keterangan": payload.keterangan.strip(), "aset": aset_rows,
+                  "updated_at": now},
+         "$push": {"riwayat_pengajuan": {"status": "draf", "tanggal": now,
+                                         "oleh": user.get("username"),
+                                         "catatan": "Usulan diperbaiki"}}},
+        projection={"_id": 0}, return_document=True)
+    if not res:
+        raise HTTPException(status_code=409, detail="Usulan berubah oleh proses lain — muat ulang")
+    return res
+
+
 @penggunaan_router.post("/penggunaan/psp/{sk_id}/status")
 async def transisi_pengajuan_psp(sk_id: str, payload: TransisiPengajuanIn,
-                                 admin: dict = Depends(require_admin)):
-    """Pindahkan status pengajuan PSP (admin — SK wajib saat penetapan)."""
+                                 admin: dict = Depends(require_writer)):
+    """Pindahkan status pengajuan PSP.
+
+    Operator (writer) boleh MENGAJUKAN usulan draf — dulu seluruh transisi
+    khusus admin padahal tombol "Ajukan" tampil untuk operator, sehingga
+    operator selalu menerima 403. Penetapan, penolakan, dan pengembalian tetap
+    khusus admin. Penetapan wajib nomor/tanggal SK DAN arsip SK PSP yang
+    sudah ditandatangani (lampiran jenis `sk_psp`)."""
     from datetime import datetime as dt
 
     sk = await db.psp.find_one({"id": sk_id}, {"_id": 0})
     if not sk:
         raise HTTPException(status_code=404, detail="Usulan tidak ditemukan")
     await pastikan_akses_dok_satker(admin, sk)  # isolasi satker
+    if payload.status != "diajukan" and admin.get("role") != "admin":
+        raise HTTPException(status_code=403, detail=(
+            "Penetapan, penolakan, dan pengembalian usulan PSP hanya oleh admin"))
     today_iso = dt.now(timezone.utc).date().isoformat()
     data = payload.model_dump()
     errors = validate_transisi_pengajuan_psp(sk, payload.status, data, today_iso)
     if errors:
         raise HTTPException(status_code=400, detail="; ".join(errors))
+    if payload.status in ("diajukan", "ditetapkan"):
+        await _periksa_aset_psp([a.get("asset_id") for a in sk.get("aset") or []],
+                                sk.get("jenis"), kecuali_sk=sk_id)
+    if payload.status == "ditetapkan" and not sk_psp_terarsip(sk):
+        raise HTTPException(status_code=400, detail=(
+            "Unggah SK PSP yang sudah ditandatangani (jenis dokumen 'SK PSP') "
+            "sebelum menetapkan — register PSP menjadi arsip SK-nya"))
     now = dt.now(timezone.utc).isoformat()
     update = {"status_pengajuan": payload.status, "updated_at": now}
     if payload.status == "ditetapkan":
@@ -434,187 +560,6 @@ async def transisi_pengajuan_psp(sk_id: str, payload: TransisiPengajuanIn,
         raise HTTPException(status_code=409,
                             detail="Status usulan berubah oleh proses lain — muat ulang")
     return res
-
-
-@penggunaan_router.get("/penggunaan/psp/{sk_id}/bast-pdf")
-async def bast_psp_pdf(sk_id: str, nilai: str = "",
-                       _user: dict = Depends(require_user)):
-    """BAST penetapan status penggunaan siap tanda tangan (PMK 40/2024).
-
-    Kop surat satker, narasi dasar SK penetapan, tabel aset multi-baris,
-    blok tanda tangan pihak yang menyerahkan/menerima + KPB. Data murni
-    dari register SK — tanpa isian dummy.
-    """
-    from io import BytesIO
-
-    from fastapi.responses import StreamingResponse
-    from reportlab.lib.units import mm as rl_mm
-    from reportlab.platypus import Paragraph, Spacer, Table
-
-    from routes.reports import (
-        _fit_col_widths, _fmt_tanggal_id, _get_report_styles, _kop_surat_flowables,
-        _page_footer_factory, _signature_block, _std_doc, _std_table_style,
-        _title_block,
-    )
-
-    sk = await db.psp.find_one({"id": sk_id}, {"_id": 0})
-    if not sk:
-        raise HTTPException(status_code=404, detail="SK tidak ditemukan")
-    await pastikan_akses_dok_satker(_user, sk)
-    if status_pengajuan_psp(sk) != "ditetapkan":
-        raise HTTPException(status_code=400,
-                            detail="BAST hanya untuk usulan yang sudah ditetapkan (SK terbit)")
-    from shared_utils import pengaturan_kop
-    from satker_utils import pilihan_nilai_dari_query, tampilkan_nilai_dokumen
-    settings = await pengaturan_kop(kode_satker=sk.get("kode_satker"))
-    # Kolom Nilai Perolehan ikut kebijakan satker; `?nilai=0/1` untuk mencetak
-    # salinan tanpa/dengan nilai tanpa mengubah data.
-    tampil_nilai = tampilkan_nilai_dokumen(
-        settings, pilihan_nilai_dari_query(nilai))
-    aset = sk.get("aset") or []
-    # SK era lama men-snapshot tanpa kondisi/nilai perolehan — lengkapi saat
-    # render dari master aset agar kolom Kondisi & Nilai tidak selalu kosong.
-    kurang = [str(a.get("asset_id") or "") for a in aset
-              if "purchase_price" not in a or "condition" not in a]
-    if any(kurang):
-        peta = {m["id"]: m async for m in db.assets.find(
-            {"id": {"$in": [k for k in kurang if k]}},
-            {"_id": 0, "id": 1, "condition": 1, "purchase_price": 1})}
-        for a in aset:
-            m = peta.get(str(a.get("asset_id") or ""))
-            if m:
-                a.setdefault("condition", m.get("condition"))
-                a.setdefault("purchase_price", m.get("purchase_price"))
-    jenis = JENIS_PSP.get(sk.get("jenis"), sk.get("jenis") or "-")
-
-    buffer = BytesIO()
-    doc = _std_doc(buffer)
-    st = _get_report_styles()
-    elements = []
-    elements.extend(_kop_surat_flowables(settings, doc.width))
-    elements.extend(_title_block(
-        "BERITA ACARA SERAH TERIMA\nPENETAPAN STATUS PENGGUNAAN "
-        "BARANG MILIK NEGARA",
-        nomor="......./......./........"))
-    penetap = str(sk.get("penetap") or "").strip()
-    from pelaporan_utils import narasi_hari_tanggal as _nht
-    _hari = datetime.now(timezone.utc).date().isoformat()
-    _nar = _nht(_hari)
-    _frasa_hari = (f"Pada hari ini, {_nar['hari']}, tanggal "
-                   f"{_nar['tanggal_terbilang']}, bulan {_nar['bulan']}, "
-                   f"tahun {_nar['tahun_terbilang']} ({_fmt_tanggal_id(_hari)}), "
-                   if _nar else "Pada hari ini, ")
-    elements.append(Paragraph(
-        f"{_frasa_hari}berdasarkan Surat Keputusan {jenis} Nomor "
-        f"<b>{sk.get('nomor_sk') or '-'}</b> tanggal "
-        f"{_fmt_tanggal_id(sk.get('tanggal_sk'))}"
-        + (f" yang ditetapkan oleh {penetap}" if penetap else "")
-        + f", telah dilakukan serah terima {len(aset)} unit "
-        f"Barang Milik Negara untuk penyelenggaraan tugas dan fungsi "
-        f"(PMK 40 Tahun 2024).",
-        st['Meta']))
-    elements.append(Spacer(1, 2 * rl_mm))
-
-    # Struktur PASAL (audit BAST: naskah resmi berbentuk pasal, konsisten
-    # dengan generator BAST utama) + tabel diperkaya kondisi & nilai + total.
-    from reportlab.lib.colors import HexColor as _HC
-    from reportlab.lib.enums import TA_CENTER as _TAC, TA_JUSTIFY as _TAJ
-    from reportlab.lib.styles import ParagraphStyle as _PS
-    from xml.sax.saxutils import escape as _esc
-    _isi = _PS('PspIsi', parent=st['Body'], fontSize=8.6, leading=11.6,
-               alignment=_TAJ, textColor=_HC("#111827"), spaceAfter=1.5)
-    _pasal = _PS('PspPasal', parent=st['Body'], fontSize=9, leading=11.5,
-                 alignment=_TAC, spaceBefore=5, spaceAfter=2.5,
-                 textColor=_HC("#111827"))
-
-    from pembukuan_utils import parse_harga as _ph
-    elements.append(Paragraph("<b>PASAL 1 — OBJEK SERAH TERIMA</b>", _pasal))
-    headers = ["No", "Kode Barang", "NUP", "Nama Barang", "Kondisi"]
-    lebar = [24, 112, 42, 172, 52]
-    if tampil_nilai:
-        headers.append("Nilai Perolehan (Rp)")
-        lebar.append(80)
-    table_data = [[Paragraph(h, st['TableHeader']) for h in headers]]
-    total_nilai = 0.0
-    for i, a in enumerate(aset, start=1):
-        nilai = _ph(a.get("purchase_price"))
-        total_nilai += nilai
-        baris = [
-            Paragraph(str(i), st['CellCenter']),
-            Paragraph(a.get("asset_code") or "-", st['Cell']),
-            Paragraph(str(a.get("NUP") or "-"), st['CellCenter']),
-            Paragraph(a.get("asset_name") or "-", st['Cell']),
-            Paragraph(a.get("condition") or "-", st['CellCenter']),
-        ]
-        if tampil_nilai:
-            baris.append(Paragraph(
-                f"{nilai:,.0f}".replace(",", ".") if nilai else "-",
-                st.get('CellRight', st['CellCenter'])))
-        table_data.append(baris)
-    if tampil_nilai:
-        table_data.append([
-            Paragraph("", st['Cell']), Paragraph("<b>JUMLAH</b>", st['Cell']),
-            Paragraph("", st['Cell']), Paragraph("", st['Cell']),
-            Paragraph("", st['Cell']),
-            Paragraph(f"<b>{total_nilai:,.0f}</b>".replace(",", "."),
-                      st.get('CellRight', st['CellCenter']))])
-    table = Table(table_data,
-                  colWidths=_fit_col_widths(lebar, doc.width),
-                  repeatRows=1)
-    table.setStyle(_std_table_style(zebra=True, total_row=tampil_nilai))
-    elements.append(table)
-    if not tampil_nilai:
-        elements.append(Paragraph(
-            "Nilai perolehan BMN tidak ditampilkan pada salinan ini sesuai "
-            "kebijakan penyajian dokumen satuan kerja; data nilai tetap "
-            "tercatat pada Daftar Barang Kuasa Pengguna.", st['Meta']))
-
-    from reportlab.platypus import KeepTogether as _KT
-    elements.append(_KT([
-        Paragraph("<b>PASAL 2 — PERALIHAN TANGGUNG JAWAB</b>", _pasal),
-        Paragraph(
-            "Terhitung sejak ditandatanganinya Berita Acara ini, tanggung "
-            "jawab penggunaan, pengamanan, pemeliharaan, dan penatausahaan "
-            "Barang Milik Negara sebagaimana dimaksud pada Pasal 1 beralih "
-            "kepada pihak yang menerima, dan dicatat pada Daftar Barang "
-            "Pengguna sesuai ketentuan peraturan perundang-undangan.", _isi)]))
-    if str(sk.get("keterangan") or "").strip():
-        elements.append(_KT([
-            Paragraph("<b>PASAL 3 — KETENTUAN LAIN</b>", _pasal),
-            Paragraph(_esc(str(sk["keterangan"]).strip()), _isi)]))
-    elements.append(_KT([
-        Paragraph(f"<b>PASAL {4 if str(sk.get('keterangan') or '').strip() else 3}"
-                  f" — PENUTUP</b>", _pasal),
-        Paragraph(
-            "Demikian Berita Acara Serah Terima ini dibuat dengan sebenarnya "
-            "dalam rangkap 2 (dua) yang masing-masing mempunyai kekuatan "
-            "hukum yang sama, untuk dipergunakan sebagaimana mestinya.", _isi)]))
-    elements.append(Spacer(1, 6 * rl_mm))
-    # SATU blok ttd 3 penanda tangan (menyerahkan/menerima berdampingan +
-    # KPB di bawah-tengah) — layout _signature_block pola BA resmi; baris
-    # tempat-tanggal di kolom kanan.
-    from routes.reports import _tempat_tanggal_laporan
-    elements.extend(_signature_block([
-        {'header': 'Pihak yang Menyerahkan,',
-         'nama': '................................',
-         'after': baris_identitas_isian(None)},
-        {'pre': [_tempat_tanggal_laporan(settings, None)],
-         'header': 'Pihak yang Menerima,',
-         'nama': '................................',
-         'after': baris_identitas_isian(None)},
-        # KPB melekat ke satker DOKUMEN (SK-nya sendiri) — konsisten dengan kop
-        # di atas; unduhan super-admin lintas-satker tetap KPB satker penerbit.
-        await blok_ttd_kpb_titik(
-            settings, kode_satker=str(sk.get("kode_satker") or "").strip()
-            or kode_satker_user(_user)),
-    ], doc.width))
-    footer = _page_footer_factory("BAST Penetapan Status Penggunaan BMN")
-    await asyncio.to_thread(doc.build, elements, onFirstPage=footer,
-                            onLaterPages=footer)
-    buffer.seek(0)
-    nama_file = (sk.get("nomor_sk") or "SK").replace("/", "-").replace(" ", "-")
-    return StreamingResponse(buffer, media_type="application/pdf",
-                             headers={"Content-Disposition": f'attachment; filename="BAST_PSP_{nama_file}.pdf"'})
 
 
 @penggunaan_router.delete("/penggunaan/psp/{sk_id}")
@@ -796,6 +741,15 @@ async def unduh_lampiran_psp(sk_id: str, file_id: str, request: Request,
 async def hapus_lampiran_psp(sk_id: str, file_id: str,
                              _admin: dict = Depends(require_admin)):
     """Hapus lampiran salah unggah (khusus admin)."""
+    sk = await db.psp.find_one(scope_query_field_satker(_admin, {"id": sk_id}),
+                               {"_id": 0, "lampiran": 1, "status_pengajuan": 1})
+    if sk and status_pengajuan_psp(sk) == "ditetapkan":
+        arsip = [l for l in sk.get("lampiran") or []
+                 if str(l.get("jenis") or "") == JENIS_LAMPIRAN_SK_PSP]
+        if len(arsip) == 1 and arsip[0].get("file_id") == file_id:
+            raise HTTPException(status_code=409, detail=(
+                "Ini satu-satunya arsip SK PSP bertanda tangan untuk SK yang sudah "
+                "ditetapkan — unggah penggantinya dulu, baru hapus yang lama"))
     res = await db.psp.update_one(
         scope_query_field_satker(_admin, {"id": sk_id}),
         {"$pull": {"lampiran": {"file_id": file_id}},
@@ -1331,7 +1285,7 @@ async def daftar_pemegang_pdf(
     # Urutan baris ditetapkan saat pengelompokan bidang di bawah (bidang →
     # kode barang → NUP terkecil), bukan menurut nama barang seperti dulu.
     # Kop per-satker (bukan report_settings global): dokumen resmi satker ini
-    # harus berkop satker ini — selaras bast_psp_pdf di atas.
+    # harus berkop satker ini.
     from shared_utils import pengaturan_kop
     settings = await pengaturan_kop(kode_satker=kode_satker_user(_user))
 
