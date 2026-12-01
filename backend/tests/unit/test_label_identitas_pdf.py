@@ -410,8 +410,11 @@ class TestPerkecualianLembarIsianTangan:
         assert baris_identitas_isian("  Sari  ") == []
 
     def test_berlaku_di_seluruh_lembar_isian_tangan(self):
-        """Empat modul mencetak lembar semacam itu. Yang terlewat akan tampak
+        """Tiga modul mencetak lembar semacam itu. Yang terlewat akan tampak
         benar — hanya kehilangan satu baris yang tak seorang pun sadari.
+
+        routes/penggunaan.py keluar dari daftar ini karena lembar isian
+        tangannya (BAST PSP) dihapus atas permintaan pemilik (1 Des 2026).
 
         DIHITUNG PEMANGGILANNYA, bukan kemunculan namanya. Versi pertama uji
         ini hanya mencari teks "baris_identitas_isian" di berkasnya — dan
@@ -419,7 +422,7 @@ class TestPerkecualianLembarIsianTangan:
         berhenti memanggilnya tetap lolos.
         """
         for nama in ("routes/persediaan.py", "routes/pemusnahan.py",
-                     "routes/wasdal.py", "routes/penggunaan.py"):
+                     "routes/wasdal.py"):
             pohon = ast.parse((AKAR / nama).read_text(encoding="utf-8"))
             panggil = [n for n in ast.walk(pohon)
                        if isinstance(n, ast.Call)
