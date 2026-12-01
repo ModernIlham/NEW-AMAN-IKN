@@ -310,6 +310,9 @@ async def create_indexes() -> None:
         # Register hasil hitung opname (sesuai + selisih) — cakupan & BAOF.
         await _idx(db.opname_persediaan_hasil, [("persediaan_id", 1), ("tanggal", -1)])
         await _idx(db.opname_persediaan_hasil, "tanggal")
+        await _idx(db.opname_persediaan_hasil, [("sesi_id", 1), ("persediaan_id", 1)])
+        await _idx(db.opname_persediaan_sesi, [("kode_satker", 1), ("status", 1)])
+        await _idx(db.opname_persediaan_sesi, "id")
         await _idx(db.assets, "sumber_draft.perolehan_id", sparse=True)
         await _idx(db.assets, "perolehan_id", sparse=True)
         # Daftar Transaksi (filter kode → kunci `jenis`) & derivasi daftar

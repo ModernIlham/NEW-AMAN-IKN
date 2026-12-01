@@ -709,3 +709,38 @@ def baris_csv_transaksi(transaksi_list) -> list:
             t.get("keterangan") or "",
         ])
     return rows
+
+
+# ── Sesi opname ber-tanggal cut-off ─────────────────────────────────────
+# Opname semesteran dihitung PER TANGGAL tertentu (mis. 31 Desember) tetapi
+# sering baru dicatat beberapa hari kemudian, ketika barang sudah keluar-masuk
+# lagi. Selisih yang benar adalah fisik(cut-off) − buku(cut-off), dibukukan
+# bertanggal cut-off; stok KINI disesuaikan sebesar selisih yang sama.
+
+def stok_buku_per_tanggal(stok_kini, jurnal_rows, tanggal_cutoff: str) -> int:
+    """Saldo buku (kuantitas) pada AKHIR `tanggal_cutoff` (WIB) direkonstruksi
+    dari stok kini dikurangi mutasi SESUDAH cut-off: masuk dikurangkan,
+    keluar ditambahkan. Jurnal lain (hapus/nilai/mutasi gudang) tidak
+    mengubah total kuantitas. Tidak bergantung pada kelengkapan jurnal lama
+    sebelum cut-off. MURNI."""
+    t = str(tanggal_cutoff or "")[:10]
+    stok = int(stok_kini or 0)
+    for r in jurnal_rows or []:
+        if tanggal_wib(r.get("timestamp")) <= t:
+            continue
+        n = int(r.get("jumlah", 0) or 0)
+        if r.get("arah") == "masuk":
+            stok -= n
+        elif r.get("arah") == "keluar":
+            stok += n
+    return stok
+
+
+def timestamp_akhir_hari_wib(tanggal: str) -> str:
+    """ISO UTC untuk pukul 23:59:59 WIB pada `tanggal` — jurnal penyesuaian
+    opname dibukukan di ujung hari cut-off sehingga mengikuti semua transaksi
+    hari itu dan masuk periode yang benar. MURNI."""
+    from datetime import date
+    d = date.fromisoformat(str(tanggal)[:10])
+    lokal = datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=WIB)
+    return lokal.astimezone(timezone.utc).isoformat()
