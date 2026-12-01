@@ -95,6 +95,14 @@ async def _scope_jurnal(user, query=None) -> dict:
     return q
 
 
+async def _kop_persediaan(user) -> dict:
+    """Setelan kop untuk PDF persediaan: kop SATKER pengguna (multi-satker),
+    bukan setelan global — dokumen opname/posisi/mutasi satker A dulu
+    tercetak dengan kop instansi global."""
+    from shared_utils import kode_satker_user, pengaturan_kop
+    return await pengaturan_kop(kode_satker=kode_satker_user(user)) or {}
+
+
 async def _kpb_signer(settings, per_iso=None, user=None):
     """Penanda tangan Kuasa Pengguna Barang untuk PDF persediaan — delegasi ke
     resolver bersama `shared_utils.resolve_penandatangan_kpb` (temuan #26/#41:
@@ -1154,7 +1162,7 @@ async def opname_kertas_kerja_pdf(gudang: str = "",
         _title_block,
     )
 
-    settings = await db.report_settings.find_one({"type": "global"}, {"_id": 0}) or {}
+    settings = await _kop_persediaan(_user)
     filter_gudang = str(gudang or "").strip()
     query = ({"lokasi": {"$regex": f"^{re.escape(filter_gudang)}$", "$options": "i"}}
              if filter_gudang else {})
@@ -1232,10 +1240,23 @@ async def opname_baof_pdf(
         _title_block,
     )
 
-    settings = await db.report_settings.find_one({"type": "global"}, {"_id": 0}) or {}
-    rows = [r async for r in db.transaksi_persediaan.find(
-        await _scope_jurnal(_user, {"jenis": "opname"}), {"_id": 0})]
-    rows = [r for r in rows if tanggal_wib(r.get("timestamp")) == tanggal]
+    settings = await _kop_persediaan(_user)
+    # Register HASIL HITUNG (sesuai + selisih) — BAOF memuat seluruh barang
+    # yang dihitung pada tanggal itu, bukan hanya yang berselisih. Jurnal
+    # opname lama tanpa baris hasil tetap ikut (data sebelum register ada).
+    from shared_utils import scope_query_field_satker
+    ids = [p["id"] async for p in db.persediaan.find(
+        scope_query_field_satker(_user), {"_id": 0, "id": 1}) if p.get("id")]
+    rows = [{"kode_barang": h.get("kode_barang"), "nama_barang": h.get("nama_barang"),
+             "stok_sebelum": h.get("stok_buku", 0), "stok_sesudah": h.get("stok_fisik", 0),
+             "keterangan": h.get("alasan") or ("Sesuai buku" if not h.get("selisih") else ""),
+             "jurnal_id": h.get("jurnal_id"), "timestamp": h.get("created_at")}
+            async for h in db.opname_persediaan_hasil.find(
+                {"persediaan_id": {"$in": ids}, "tanggal": tanggal}, {"_id": 0})]
+    sudah_ada = {r["jurnal_id"] for r in rows if r.get("jurnal_id")}
+    rows += [r async for r in db.transaksi_persediaan.find(
+        await _scope_jurnal(_user, {"jenis": "opname"}), {"_id": 0})
+        if tanggal_wib(r.get("timestamp")) == tanggal and r.get("id") not in sudah_ada]
     rows.sort(key=lambda r: (r.get("nama_barang") or "", r.get("timestamp") or ""))
 
     buffer = BytesIO()
@@ -1246,14 +1267,15 @@ async def opname_baof_pdf(
     elements.extend(_title_block("BERITA ACARA OPNAME FISIK PERSEDIAAN (BAOF)"))
     elements.append(Paragraph(
         f"Pada tanggal {_fmt_tanggal_id(tanggal)} telah dilakukan opname fisik persediaan "
-        f"dengan hasil penyesuaian sebagai berikut. Selisih telah dibukukan pada jurnal "
-        f"transaksi; penjelasan selisih diungkapkan pada kolom alasan (bahan CaLK).",
+        f"dengan hasil sebagai berikut ({len(rows)} barang dihitung). Selisih telah "
+        f"dibukukan pada jurnal transaksi; penjelasan selisih diungkapkan pada kolom "
+        f"alasan (bahan CaLK).",
         st['Meta']))
     elements.append(Spacer(1, 4 * rl_mm))
 
     if not rows:
         elements.append(Paragraph(
-            "Tidak ada penyesuaian opname pada tanggal tersebut (fisik = buku untuk seluruh barang yang diopname).",
+            "Belum ada hasil opname yang dicatat pada tanggal tersebut.",
             st['Cell']))
     else:
         headers = ["No", "Kode Barang", "Nama Barang", "Buku", "Fisik", "Selisih", "Alasan"]
@@ -1298,16 +1320,31 @@ async def opname_status(_user: dict = Depends(require_user)):
     """Status opname semester berjalan — pengingat opname semesteran."""
     from datetime import datetime, timezone
 
-    from persediaan_utils import status_opname_semester
+    from persediaan_utils import status_cakupan_opname
+    from shared_utils import scope_query_field_satker
 
     today_iso = today_wib()   # tanggal lokal WIB (#25/#44)
+    awal = f"{today_iso[:4]}-{'01' if int(today_iso[5:7]) <= 6 else '07'}-01"
     # Isolasi satker (REVIEW-9 R10): tanpa scope, pengingat opname semesteran
     # satker ini "padam" hanya karena satker LAIN sudah opname (kepatuhan palsu).
-    terakhir = await db.transaksi_persediaan.find_one(
-        await _scope_jurnal(_user, {"jenis": "opname"}),
-        {"_id": 0, "timestamp": 1}, sort=[("timestamp", -1)])
-    tanggal = tanggal_wib((terakhir or {}).get("timestamp"))
-    return status_opname_semester(tanggal, today_iso)
+    ids = [p["id"] async for p in db.persediaan.find(
+        scope_query_field_satker(_user), {"_id": 0, "id": 1}) if p.get("id")]
+    terhitung = set(await db.opname_persediaan_hasil.distinct(
+        "persediaan_id", {"persediaan_id": {"$in": ids}, "tanggal": {"$gte": awal}}))
+    # Kompatibilitas: opname ber-selisih sebelum register hasil ada.
+    tanggal_terakhir = ""
+    async for j in db.transaksi_persediaan.find(
+            {"jenis": "opname", "persediaan_id": {"$in": ids}},
+            {"_id": 0, "persediaan_id": 1, "timestamp": 1}):
+        tgl = tanggal_wib(j.get("timestamp"))
+        tanggal_terakhir = max(tanggal_terakhir, tgl or "")
+        if tgl and tgl >= awal:
+            terhitung.add(j.get("persediaan_id"))
+    akhir_hasil = await db.opname_persediaan_hasil.find_one(
+        {"persediaan_id": {"$in": ids}}, {"_id": 0, "tanggal": 1}, sort=[("tanggal", -1)])
+    tanggal_terakhir = max(tanggal_terakhir, (akhir_hasil or {}).get("tanggal") or "")
+    return status_cakupan_opname(tanggal_terakhir or None, today_iso,
+                                 len(terhitung & set(ids)), len(ids))
 
 
 @persediaan_router.get("/persediaan/laporan/posisi-pdf")
@@ -1330,7 +1367,7 @@ async def laporan_posisi_pdf(gudang: str = "",
         _title_block,
     )
 
-    settings = await db.report_settings.find_one({"type": "global"}, {"_id": 0}) or {}
+    settings = await _kop_persediaan(_user)
     uraian_kelompok = {}
     async for k in db.kodefikasi.find({"level": 3}, {"_id": 0, "kode": 1, "uraian": 1}):
         uraian_kelompok[k["kode"]] = k.get("uraian") or ""
@@ -1479,7 +1516,7 @@ async def laporan_mutasi_pdf(
     if sampai < dari:
         raise HTTPException(status_code=400, detail="Tanggal akhir sebelum tanggal awal")
 
-    settings = await db.report_settings.find_one({"type": "global"}, {"_id": 0}) or {}
+    settings = await _kop_persediaan(_user)
     rows = [r async for r in db.transaksi_persediaan.find(
         await _scope_jurnal(_user), {"_id": 0})]
     rekap = mutasi_periode(rows, dari, sampai)
@@ -2183,7 +2220,8 @@ async def bangun_lpb_pdf(lpb_id: str, _user: dict,
         raise HTTPException(status_code=404, detail="LPB tidak ditemukan")
     from shared_utils import pastikan_akses_dok_satker
     await pastikan_akses_dok_satker(_user, lpb)  # isolasi satker (REVIEW-9 R9)
-    settings = await db.report_settings.find_one({"type": "global"}, {"_id": 0}) or {}
+    from shared_utils import pengaturan_kop as _pk
+    settings = await _pk(kode_satker=str(lpb.get("kode_satker") or "")) or {}  # kop satker LPB
 
     buffer = BytesIO()
     doc = _std_doc(buffer, landscape_mode=True)
@@ -2612,7 +2650,8 @@ async def kirim_ttd_lpb(lpb_id: str, payload: KirimTtdLpbIn,
     if not daftar:
         _kode = kode_satker_user(user)
         _tgl = lpb.get("tanggal")
-        settings = await db.report_settings.find_one({"type": "global"}, {"_id": 0}) or {}
+        from shared_utils import pengaturan_kop as _pk
+        settings = await _pk(kode_satker=str(lpb.get("kode_satker") or "")) or {}  # kop satker LPB
         _kpb = await resolve_penandatangan_kpb(settings, per_iso=_tgl,
                                                kode_satker=_kode)
         # KPB menandatangani LPB dalam KAPASITAS "Kuasa Pengguna Barang"
@@ -3347,7 +3386,38 @@ async def pindah_gudang_persediaan(item_id: str, data: PindahGudangIn,
 
 class OpnameIn(BaseModel):
     stok_fisik: int = Field(ge=0)
-    alasan: str = Field(min_length=3, max_length=500)
+    # Alasan WAJIB hanya bila ada selisih (bahan CaLK); hasil yang sesuai
+    # buku tetap dicatat sebagai bukti barang itu sudah dihitung.
+    alasan: str = Field(default="", max_length=500)
+    # Saldo buku yang dilihat petugas saat menghitung. Bila berbeda dengan
+    # saldo saat dicatat/disetujui (ada transaksi di antaranya), selisih yang
+    # dihitung ulang tidak lagi mencerminkan hasil hitung fisik → 409.
+    stok_buku: Optional[int] = Field(default=None, ge=0)
+
+
+async def _catat_hasil_opname(item, user, now, stok_buku, stok_fisik, jurnal_id, alasan):
+    """Register HASIL HITUNG opname (`opname_persediaan_hasil`): satu baris
+    per barang yang dihitung — sesuai maupun selisih. Jurnal P01 hanya lahir
+    untuk selisih; register inilah yang membuktikan cakupan opname semester
+    (status pengingat) dan mengisi BAOF."""
+    tanggal = tanggal_wib(now.isoformat())
+    rec = {
+        "id": str(uuid.uuid4()),
+        "kode_satker": str(item.get("kode_satker") or ""),
+        "persediaan_id": item.get("id"),
+        "kode_barang": item.get("kode_barang"), "nup": item.get("nup"),
+        "nama_barang": item.get("nama_barang"), "satuan": item.get("satuan"),
+        "lokasi": item.get("lokasi"),
+        "tanggal": tanggal,
+        "stok_buku": int(stok_buku), "stok_fisik": int(stok_fisik),
+        "selisih": int(stok_fisik) - int(stok_buku),
+        "jurnal_id": jurnal_id or "",
+        "alasan": str(alasan or "").strip(),
+        "petugas": user.get("username") or user.get("user_id") or "-",
+        "created_at": now.isoformat(),
+    }
+    await db.opname_persediaan_hasil.insert_one({**rec})
+    return rec
 
 
 @persediaan_router.post("/persediaan/{item_id}/opname")
@@ -3370,6 +3440,22 @@ async def opname_persediaan(item_id: str, data: OpnameIn,
         from shared_utils import pastikan_akses_dok_satker
         await pastikan_akses_dok_satker(user, item)
         stok_sebelum = int(item.get("stok", 0) or 0)
+        if data.stok_buku is not None and int(data.stok_buku) != stok_sebelum:
+            raise HTTPException(status_code=409, detail=(
+                f"Saldo buku berubah sejak barang dihitung ({data.stok_buku} → "
+                f"{stok_sebelum}); ada transaksi di antaranya. Hitung ulang atau "
+                f"catat hasil hitung terhadap saldo buku terbaru."))
+        if int(data.stok_fisik) == stok_sebelum:
+            # Sesuai buku: tidak ada penyesuaian/jurnal, tetapi hasil hitung
+            # tetap DICATAT — bukti cakupan opname & isi BAOF.
+            hasil = await _catat_hasil_opname(item, user, now, stok_sebelum,
+                                              int(data.stok_fisik), "", data.alasan)
+            return {"message": "Opname tercatat — stok fisik sesuai buku",
+                    "stok": stok_sebelum, "transaksi": None, "hasil": hasil,
+                    "version": item.get("version")}
+        if len(str(data.alasan or "").strip()) < 3:
+            raise HTTPException(status_code=400, detail=(
+                "Alasan selisih wajib diisi (minimal 3 karakter) — bahan CaLK"))
         batches_lama = item.get("batches") or []
         batch_id = str(uuid.uuid4())
         try:
@@ -3420,8 +3506,10 @@ async def opname_persediaan(item_id: str, data: OpnameIn,
             raise HTTPException(status_code=500, detail="Gagal mencatat jurnal — opname dibatalkan")
 
         selisih = int(data.stok_fisik) - stok_sebelum
+        hasil = await _catat_hasil_opname(updated, user, now, stok_sebelum,
+                                          int(data.stok_fisik), jurnal["id"], data.alasan)
         return {"message": f"Opname tercatat (selisih {'+' if selisih > 0 else ''}{selisih})",
-                "stok": int(data.stok_fisik), "transaksi": jurnal,
+                "stok": int(data.stok_fisik), "transaksi": jurnal, "hasil": hasil,
                 "version": updated.get("version")}
 
     raise HTTPException(status_code=409,
@@ -3502,7 +3590,7 @@ async def kartu_barang_pdf(item_id: str, _user: dict = Depends(require_user)):
                    for jenis, kode in JENIS_KE_KODE.items()}
     label_jenis["pindah_gudang"] = "Pindah Gudang"
 
-    settings = await db.report_settings.find_one({"type": "global"}, {"_id": 0}) or {}
+    settings = await _kop_persediaan(_user)
     buffer = BytesIO()
     doc = _std_doc(buffer)
     st = _get_report_styles()

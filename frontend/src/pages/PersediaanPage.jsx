@@ -485,17 +485,18 @@ export default function PersediaanPage({ user, onBack }) {
     if (!opname) return;
     const fisik = parseInt(opname.stok_fisik, 10);
     if (Number.isNaN(fisik) || fisik < 0) { toast.error("Stok fisik tidak valid"); return; }
-    if ((opname.alasan || "").trim().length < 3) { toast.error("Alasan selisih wajib diisi (bahan CaLK)"); return; }
+    const adaSelisih = fisik !== Number(opname.item.stok || 0);
+    if (adaSelisih && (opname.alasan || "").trim().length < 3) { toast.error("Alasan selisih wajib diisi (bahan CaLK)"); return; }
     setSaving(true);
     try {
       if (wajibSetuju) {
         await ajukanPermohonan("opname", opname.item.id,
-          { stok_fisik: fisik, alasan: opname.alasan.trim() });
+          { stok_fisik: fisik, alasan: (opname.alasan || "").trim(), stok_buku: Number(opname.item.stok || 0) });
         setOpname(null);
         return;
       }
       const r = await axios.post(`${API}/persediaan/${opname.item.id}/opname`, {
-        stok_fisik: fisik, alasan: opname.alasan.trim(),
+        stok_fisik: fisik, alasan: (opname.alasan || "").trim(), stok_buku: Number(opname.item.stok || 0),
       });
       toast.success(r.data?.message || "Opname tercatat");
       setOpname(null);
@@ -1680,8 +1681,9 @@ export default function PersediaanPage({ user, onBack }) {
           <DialogHeader>
             <DialogTitle>Opname Fisik — {opname?.item?.nama_barang}</DialogTitle>
             <DialogDescription className="text-xs">
-              Stok buku saat ini: <b>{opname?.item?.stok}</b>. Selisih akan dibukukan
-              otomatis (kurang = konsumsi FIFO; lebih = layer penyesuaian) + jurnal opname.
+              Stok buku saat ini: <b>{opname?.item?.stok}</b>. Hasil yang sesuai buku tetap
+              dicatat sebagai bukti barang sudah dihitung. Selisih dibukukan otomatis
+              (kurang = konsumsi FIFO; lebih = layer penyesuaian) + jurnal opname.
             </DialogDescription>
           </DialogHeader>
           {opname && (
@@ -1694,7 +1696,7 @@ export default function PersediaanPage({ user, onBack }) {
                   data-testid="persediaan-opname-fisik" />
               </div>
               <div>
-                <label className="text-xs font-medium text-foreground block mb-1" htmlFor="psd-op-alasan">Alasan Selisih (wajib — bahan CaLK)</label>
+                <label className="text-xs font-medium text-foreground block mb-1" htmlFor="psd-op-alasan">Alasan Selisih (wajib bila fisik ≠ buku — bahan CaLK)</label>
                 <Input id="psd-op-alasan" placeholder="cth. susut pemakaian tidak tercatat"
                   value={opname.alasan}
                   onChange={(e) => setOpname((m) => ({ ...m, alasan: e.target.value }))}

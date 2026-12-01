@@ -18,6 +18,29 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1176] Peminjaman BMN (BAST penggunaan sementara) & opname persediaan — 2026-12-01
+
+- **Review pemilik**: alur barang dipinjamkan setelah BAST ditandatangani, dan
+  inventarisasi persediaan.
+- **Pinjam barang yang masih dipegang ditolak.** Finalisasi BAST penggunaan
+  sementara menimpa pemegang; BAST pengembalian lalu mengosongkannya, sehingga
+  pemegang semula (melekat) hilang dan amanah BMN Saya-nya tercabut permanen.
+  Kini barang ber-amanah BAST atau ber-NIP pemegang harus dikembalikan dulu
+  (atau dimutasi bila memang dialihkan permanen).
+- **Barang yang sedang dipinjam** hanya menerima BAST Pengembalian atau revisi
+  BAST pinjamannya (perpanjangan). Usulan penghapusan, pemindahtanganan,
+  pemusnahan (usulan & BA), henti guna, dan alih status keluar ditolak (409)
+  sampai barang kembali.
+- **Wasdal "BAST sementara lewat tenggat"** kini hanya menghitung pinjaman yang
+  barangnya masih dipinjam (dulu termasuk yang sudah dikembalikan/direvisi).
+- **Opname persediaan:** hasil hitung yang sesuai buku kini dicatat (register
+  `opname_persediaan_hasil`, tanpa jurnal P01); alasan hanya wajib bila ada
+  selisih. Pengingat semester berdasarkan **cakupan seluruh barang** (dulu satu
+  barang diopname sudah memadamkannya). Opname ditolak bila saldo buku berubah
+  sejak barang dihitung (termasuk saat permohonan baru disetujui). BAOF memuat
+  seluruh barang yang dihitung. PDF persediaan (kertas kerja, BAOF, posisi,
+  mutasi, kartu barang) memakai kop satker; LPB memakai kop satker LPB-nya.
+
 ## [#1175] BMN dihentikan disajikan sebagai Aset Lain-lain + skrip koreksi jurnal lama — 2026-11-30
 
 - **Lanjutan rekomendasi #1174** (permintaan pemilik).

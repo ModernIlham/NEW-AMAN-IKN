@@ -607,6 +607,25 @@ def status_opname_semester(tanggal_opname_terakhir, today_iso: str) -> dict:
             "pesan": pesan}
 
 
+def status_cakupan_opname(tanggal_opname_terakhir, today_iso: str,
+                          diopname: int, total: int) -> dict:
+    """Status opname semester berjalan berdasarkan CAKUPAN: semester dianggap
+    sudah diopname hanya bila SELURUH barang persediaan sudah dihitung
+    (sesuai maupun selisih). Dulu satu barang yang diopname sudah memadamkan
+    pengingat untuk seluruh gudang. MURNI."""
+    dasar = status_opname_semester(tanggal_opname_terakhir, today_iso)
+    diopname, total = max(0, int(diopname or 0)), max(0, int(total or 0))
+    sudah = total > 0 and diopname >= total
+    out = {**dasar, "sudah": sudah, "diopname": diopname, "total": total}
+    if sudah or not dasar.get("label"):
+        out["pesan"] = "" if sudah else dasar.get("pesan", "")
+    elif diopname:
+        out["pesan"] = (f"Opname {dasar['label']} baru mencakup {diopname} dari "
+                        f"{total} barang persediaan — lanjutkan penghitungan "
+                        f"barang yang belum (termasuk yang sesuai buku).")
+    return out
+
+
 def status_stok(stok: int, batas_kritis) -> str:
     """'habis' | 'kritis' | 'aman' — untuk peringatan & nota dinas kelak."""
     try:
