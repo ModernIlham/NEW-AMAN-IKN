@@ -471,6 +471,43 @@ async def _periksa_bast_luar(payload, user):
         raise HTTPException(status_code=409, detail=kp.PESAN_GERBANG)
 
 
+def _gerbang_pinjaman(jenis, aset, sumber_revisi=None):
+    """Aturan penggunaan sementara (pinjam pakai internal) — MURNI, 409.
+
+    1. Barang yang SEDANG dipinjam hanya boleh menerima BAST Pengembalian
+       (atau revisi BAST pinjamannya sendiri). Mutasi/penggunaan melekat ke
+       orang lain di tengah pinjaman diam-diam mengubah pinjaman menjadi
+       penyerahan tetap.
+    2. Barang yang MASIH dipegang pegawai (amanah BAST, atau NIP pemegang
+       tercatat) tidak boleh langsung dipinjamkan ke orang lain: finalisasi
+       BAST menimpa pemegang, lalu BAST pengembalian mengosongkannya —
+       pemegang semula hilang dan amanah BMN Saya-nya dicabut permanen.
+       Kembalikan dulu ke satker (BAST Pengembalian), atau gunakan Mutasi
+       Pemegang bila memang dialihkan permanen.
+    """
+    from shared_utils import info_pinjaman_aktif
+    id_revisi = (sumber_revisi or {}).get("id")
+    for a in aset or []:
+        label = f"{a.get('asset_code') or ''} NUP {a.get('NUP') or ''}".strip()
+        pinjam = info_pinjaman_aktif(a)
+        if pinjam and jenis not in _JENIS_PENGEMBALIAN and pinjam["bast_id"] != id_revisi:
+            raise HTTPException(status_code=409, detail=(
+                f"Aset {label} sedang dipinjam {pinjam['peminjam'] or 'pegawai'} "
+                f"(BAST {pinjam['nomor'] or pinjam['bast_id']}). Buat BAST "
+                f"Pengembalian dahulu."))
+        if jenis != "penggunaan_sementara":
+            continue
+        amanah = a.get("amanah_bast") or {}
+        dipegang = ((amanah.get("aksi") == "serah" and amanah.get("bast_id") != id_revisi)
+                    or str(a.get("pengguna_nip") or "").strip())
+        if dipegang and not pinjam:
+            raise HTTPException(status_code=409, detail=(
+                f"Aset {label} masih dipegang {a.get('user') or 'pegawai'}. "
+                f"Penggunaan sementara hanya untuk barang yang tidak sedang "
+                f"dipegang: buat BAST Pengembalian dahulu, atau gunakan BAST "
+                f"Mutasi Pemegang bila barang memang dialihkan permanen."))
+
+
 @bast_router.post("/bast")
 async def buat_bast(payload: BastIn, request: Request = None,
                     user: dict = Depends(require_writer_satker)):
@@ -580,6 +617,7 @@ async def buat_bast(payload: BastIn, request: Request = None,
                             detail="Sebagian aset tidak ditemukan/terhapus")
     for a in aset:
         await pastikan_akses_aset(user, a)
+    _gerbang_pinjaman(payload.jenis, aset, sumber_revisi)
 
     # Stempel efektif SATU kali untuk BAST + surat booking + default pihak
     # pertama: dokumen buatan super-admin pusat ikut satker aset yang

@@ -148,6 +148,12 @@ async def _data_pemantauan(ambang_hari: int, user=None):
         opname_q, {"_id": 0, "timestamp": 1},
         sort=[("timestamp", -1)])
     tanggal_opname = tanggal_wib((opname_doc or {}).get("timestamp"))
+    # Register hasil hitung juga mencatat opname yang SESUAI buku (tanpa
+    # jurnal P01) — tanggal terbaru dari keduanya.
+    q_hasil = {k: v for k, v in opname_q.items() if k != "jenis"}
+    hasil_doc = await db.opname_persediaan_hasil.find_one(
+        q_hasil, {"_id": 0, "tanggal": 1}, sort=[("tanggal", -1)])
+    tanggal_opname = max(tanggal_opname or "", (hasil_doc or {}).get("tanggal") or "") or tanggal_opname
     # Integrasi register kasus Pengamanan → Wasdal: kasus AKTIF (belum
     # selesai) membuat asetnya tampil sebagai temuan sengketa meski master
     # belum menandai (read-side join — master tidak dimutasi).
@@ -201,12 +207,11 @@ async def pemantauan_wasdal(
                                       "ditolak"]}})),
         "bmn_idle_aktif": await db.bmn_idle.count_documents(
             _sqc({"status": {"$in": ["klarifikasi", "usul_serah"]}})),
-        # BAST penggunaan sementara yang jangka waktunya sudah lewat —
-        # barang mestinya sudah kembali (tindak lanjut manual/pengembalian).
-        "bast_sementara_lewat_tenggat": await db.bast_serah_terima.count_documents(
-            _sqc({"jenis": "penggunaan_sementara",
-                  "jangka_sampai": {"$gt": "", "$lt":
-                                    datetime.now(timezone.utc).date().isoformat()}})),
+        # BAST penggunaan sementara yang jangka waktunya sudah lewat DAN
+        # barangnya masih di tangan peminjam. Dulu semua BAST lewat tenggat
+        # dihitung — termasuk yang sudah dikembalikan/direvisi — sehingga
+        # angkanya hanya bisa naik dan tak bisa ditindaklanjuti.
+        "bast_sementara_lewat_tenggat": await _hitung_pinjaman_lewat_tenggat(_sqc),
     }
     respons = {
         "periode": periode,
@@ -231,6 +236,25 @@ async def pemantauan_wasdal(
     }
     await cache_set("wasdal", kunci, respons)
     return respons
+
+
+async def _hitung_pinjaman_lewat_tenggat(sqc) -> int:
+    """Jumlah BAST penggunaan sementara lewat tenggat yang barangnya MASIH
+    dipinjam (amanah aset menunjuk BAST itu dengan aksi serah)."""
+    from datetime import timedelta
+    # Tanggal kalender WITA (IKN, UTC+8) — tenggat "hari ini" milik pengguna.
+    hari_ini = (datetime.now(timezone.utc) + timedelta(hours=8)).date().isoformat()
+    ids = [b["id"] async for b in db.bast_serah_terima.find(
+        sqc({"jenis": "penggunaan_sementara",
+             "jangka_sampai": {"$gt": "", "$lt": hari_ini},
+             "direvisi_oleh": {"$in": [None, ""]}}), {"_id": 0, "id": 1})]
+    if not ids:
+        return 0
+    masih = await db.assets.distinct(
+        "amanah_bast.bast_id",
+        {"amanah_bast.bast_id": {"$in": ids}, "amanah_bast.aksi": "serah",
+         "dihapus": {"$ne": True}})
+    return len(set(masih))
 
 
 class PenertibanIn(BaseModel):

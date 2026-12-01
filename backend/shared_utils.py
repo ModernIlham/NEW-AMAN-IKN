@@ -122,6 +122,44 @@ async def kode_keluar_aset(asset_id, kode: str) -> str:
     return kode
 
 
+def info_pinjaman_aktif(aset) -> dict:
+    """{} bila aset TIDAK sedang dipinjam; selain itu {bast_id, nomor,
+    peminjam, jangka_sampai}. Aset dianggap dipinjam bila amanah BAST
+    terakhirnya adalah penyerahan (aksi "serah") lewat BAST penggunaan
+    sementara — penanda ini dipasang finalisasi BAST (portal_bast) dan
+    dilepas BAST pengembalian. MURNI."""
+    a = aset or {}
+    bt = a.get("bast_terakhir") or {}
+    am = a.get("amanah_bast") or {}
+    if (bt.get("jenis") != "penggunaan_sementara" or am.get("aksi") != "serah"
+            or am.get("bast_id") != bt.get("id")):
+        return {}
+    return {"bast_id": bt.get("id"), "nomor": bt.get("nomor") or "",
+            "peminjam": bt.get("penerima") or a.get("user") or ""}
+
+
+PROJ_PINJAMAN = {"bast_terakhir": 1, "amanah_bast": 1, "user": 1,
+                 "asset_code": 1, "NUP": 1}
+
+
+async def pastikan_tidak_dipinjam(asset_ids, tindakan: str) -> None:
+    """409 bila salah satu aset sedang dipinjam (BAST penggunaan sementara
+    aktif). Barang yang masih di tangan peminjam harus dikembalikan dulu
+    lewat BAST Pengembalian sebelum dihapus, dipindahtangankan, dihentikan,
+    atau diserahkan ke pihak lain — kalau tidak, amanah peminjam tertinggal
+    pada barang yang sudah keluar dari penguasaan satker."""
+    ids = [str(x) for x in (asset_ids or []) if x]
+    if not ids:
+        return
+    async for a in db.assets.find({"id": {"$in": ids}}, {"_id": 0, **PROJ_PINJAMAN}):
+        p = info_pinjaman_aktif(a)
+        if p:
+            raise HTTPException(status_code=409, detail=(
+                f"Aset {a.get('asset_code') or ''} NUP {a.get('NUP') or ''} sedang "
+                f"dipinjam {p['peminjam'] or 'pegawai'} (BAST {p['nomor'] or p['bast_id']}). "
+                f"Selesaikan BAST Pengembalian dahulu sebelum {tindakan}."))
+
+
 async def proyeksikan_penghentian(asset_id, aktif: bool, tanggal: str,
                                   sumber: str, ref_id: str = "") -> None:
     """Proyeksi master `penghentian` (Prinsip 3: jurnal 401/402 = transaksi,

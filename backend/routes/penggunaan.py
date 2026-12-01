@@ -1119,6 +1119,8 @@ async def catat_henti_guna(payload: HentiGunaIn,
         raise HTTPException(status_code=400,
                             detail="Aset sudah keluar pembukuan — tidak bisa "
                                    "dihentikan dari penggunaan")
+    from shared_utils import pastikan_tidak_dipinjam
+    await pastikan_tidak_dipinjam([a["id"]], "dihentikan dari penggunaan")
     aktif = await db.henti_guna.find_one(
         {"asset_id": a["id"], "status": "dihentikan"}, {"_id": 0, "id": 1})
     if aktif:
@@ -1624,6 +1626,9 @@ async def buat_proses(payload: ProsesIn, user: dict = Depends(require_writer)):
                 "kategori": str(b.get("kategori") or "").strip(),
                 "nilai": float(b.get("nilai") or 0)})
     else:
+        if data["jenis_proses"] == "alih_status" and data["arah"] == "keluar":
+            from shared_utils import pastikan_tidak_dipinjam
+            await pastikan_tidak_dipinjam(data["asset_ids"], "dialihstatuskan")
         for aid in dict.fromkeys(data["asset_ids"]):
             a = await db.assets.find_one(
                 {"id": aid},
