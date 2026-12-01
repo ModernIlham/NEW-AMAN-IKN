@@ -84,8 +84,13 @@ def test_registry_sumber_prioritas_dan_query():
     # — baru setelah SEMUANYA habis, konversi ULANG WebP memakai sisa kuota.
     # Daftar sengaja diuji PERSIS (bukan sekadar "mengandung"): sumber baru yang
     # disisipkan di tengah akan menggeser prioritas tanpa ada yang menyadari.
+    # Fase 4 (1 Des 2026) DITAMBAHKAN DI AKHIR — foto orang luar & lampiran
+    # foto bukti; prioritas sumber lama tidak bergeser. Lapisan konversi
+    # pertama vs kompres ulang dipisah lewat `ambang_hemat`, bukan urutan.
     assert nama == ["aset", "pegawai", "pegawai_asli",
-                    "aset_ulang", "pegawai_ulang", "pegawai_asli_ulang"]
+                    "aset_ulang", "pegawai_ulang", "pegawai_asli_ulang",
+                    "pegawai_luar", "pegawai_luar_asli", "lampiran_foto",
+                    "pegawai_luar_ulang", "pegawai_luar_asli_ulang", "lampiran_foto_ulang"]
     q_aset = wc.SUMBER[0]["query"]
     # Query aset tak boleh menyeret blob ber-`jenis` (mis. foto pegawai).
     assert q_aset["metadata.jenis"] == {"$exists": False}
