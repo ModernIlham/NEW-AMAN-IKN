@@ -160,6 +160,32 @@ async def pastikan_tidak_dipinjam(asset_ids, tindakan: str) -> None:
                 f"Selesaikan BAST Pengembalian dahulu sebelum {tindakan}."))
 
 
+async def pastikan_tidak_dimanfaatkan(asset_ids, tindakan: str) -> None:
+    """409 bila salah satu aset masih terikat perjanjian PEMANFAATAN yang
+    belum berakhir (sewa, pinjam pakai, KSP, BGS/BSG, KSPI, KETUPI). Aset
+    yang masih dikuasai mitra berdasarkan perjanjian tidak dapat dihapus,
+    dipindahtangankan, dimusnahkan, atau dialihstatuskan sebelum perjanjian
+    berakhir/diakhiri — kalau tidak, register pemanfaatan menunjuk barang yang
+    sudah keluar dari pembukuan."""
+    from datetime import timedelta
+    ids = [str(x) for x in (asset_ids or []) if x]
+    if not ids:
+        return
+    hari_ini = (datetime.now(timezone.utc) + timedelta(hours=8)).date().isoformat()
+    p = await db.pemanfaatan.find_one(
+        {"asset_id": {"$in": ids}, "berakhir": {"$gte": hari_ini}},
+        {"_id": 0, "asset_code": 1, "NUP": 1, "bentuk": 1, "mitra": 1,
+         "berakhir": 1, "nomor_perjanjian": 1})
+    if p:
+        from pemanfaatan_utils import BENTUK_PEMANFAATAN
+        bentuk = BENTUK_PEMANFAATAN.get(p.get("bentuk"), (p.get("bentuk") or "",))[0]
+        raise HTTPException(status_code=409, detail=(
+            f"Aset {p.get('asset_code') or ''} NUP {p.get('NUP') or ''} masih dalam "
+            f"{bentuk} dengan {p.get('mitra') or 'mitra'} sampai {p.get('berakhir')}"
+            + (f" (perjanjian {p['nomor_perjanjian']})" if p.get("nomor_perjanjian") else "")
+            + f". Akhiri perjanjian dahulu sebelum {tindakan}."))
+
+
 async def proyeksikan_penghentian(asset_id, aktif: bool, tanggal: str,
                                   sumber: str, ref_id: str = "") -> None:
     """Proyeksi master `penghentian` (Prinsip 3: jurnal 401/402 = transaksi,

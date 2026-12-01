@@ -18,6 +18,26 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1179] Review alur pemanfaatan aset — 2026-12-01
+
+- **Permintaan pemilik**: review alur pemanfaatan dari berbagai skenario.
+- **Kandidat idle**: aset yang perjanjian pemanfaatannya sudah berakhir kini
+  muncul lagi sebagai kandidat. Dulu filter membaca field `status` yang tidak
+  pernah disimpan, sehingga aset itu tersembunyi selamanya.
+- **Perjanjian tumpang tindih ditolak**: satu aset tidak boleh terikat dua
+  perjanjian/usulan yang periodenya beririsan, kecuali dicentang **"Sebagian
+  objek"** (mis. sewa satu ruang dari satu gedung). Dicek saat usulan dibuat,
+  saat usulan menjadi perjanjian, saat perjanjian dicatat, dan saat disunting.
+- **Aset yang sudah dihapus** tidak dapat dimanfaatkan.
+- **Aset yang masih dimanfaatkan** (perjanjian belum berakhir) tidak dapat
+  diusulkan penghapusan, pemindahtanganan, pemusnahan (usulan & BA), atau alih
+  status keluar.
+- **Perpanjangan lewat suntingan ditutup**: memajukan tanggal berakhir lewat
+  edit register ditolak untuk BGS/BSG (tidak dapat diperpanjang) dan untuk
+  perjanjian yang lahir dari usulan atau pernah diperpanjang — wajib lewat
+  Usulan Perpanjangan. Koreksi lain tetap boleh.
+- **Kontribusi tahunan** hanya untuk tahun di dalam masa perjanjian.
+
 ## [#1178] PSP: wadah permohonan + arsip SK bertanda tangan, BAST PSP dihapus — 2026-12-01
 
 - **Permintaan pemilik**: BAST PSP tidak diperlukan; register PSP cukup

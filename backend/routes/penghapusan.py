@@ -127,8 +127,9 @@ async def buat_usulan(payload: UsulanIn, user: dict = Depends(require_writer_sat
     if not asset:
         raise HTTPException(status_code=404, detail="Aset tidak ditemukan")
     await pastikan_akses_aset(user, asset)  # isolasi satker (REVIEW-9 R8)
-    from shared_utils import pastikan_tidak_dipinjam
+    from shared_utils import pastikan_tidak_dimanfaatkan, pastikan_tidak_dipinjam
     await pastikan_tidak_dipinjam([payload.asset_id], "diusulkan penghapusan")
+    await pastikan_tidak_dimanfaatkan([payload.asset_id], "diusulkan penghapusan")
     jalur = jalur_kandidat(asset)
     if not jalur:
         raise HTTPException(

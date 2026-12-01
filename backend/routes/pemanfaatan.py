@@ -21,6 +21,7 @@ from auth_utils import (
 from db import db
 from shared_utils import kode_satker_user, log_audit, scope_query_field_satker, pastikan_akses_dok_satker, delete_document_from_gridfs, get_document_from_gridfs
 from pemanfaatan_utils import (
+    cari_tumpang_tindih, perpanjangan_lewat_ubah, validate_tahun_kontribusi,
     BENTUK_PEMANFAATAN, DASAR_FASILITAS, DOK_USULAN_PEMANFAATAN,
     JENIS_USULAN_PEMANFAATAN, LABEL_STATUS_PERJANJIAN,
     STATUS_USULAN_PEMANFAATAN, STATUS_USULAN_TERMINAL,
@@ -51,6 +52,9 @@ class PemanfaatanIn(BaseModel):
     ntpn: str = ""                # bukti setor PNBP (wajib utk sewa aktif)
     kontribusi_tahunan: float = Field(default=0, ge=0)  # kewajiban PNBP/tahun
     # Fasilitas transaksi PMK 18/2024 / PMK 139/2022 (pendamping, opsional)
+    # True = hanya SEBAGIAN objek yang dimanfaatkan (mis. satu ruang dari satu
+    # gedung) — boleh berdampingan dengan perjanjian lain atas aset yang sama.
+    objek_sebagian: bool = False
     dasar_fasilitas: str = "tanpa_fasilitas"
     nomor_penetapan_fasilitas: str = ""
     pelaksana_fasilitas: str = ""  # BUMN penugasan (mis. PT PII utk IKN)
@@ -92,6 +96,7 @@ class UsulanPemanfaatanIn(BaseModel):
     berakhir: str = ""            # perpanjangan: tanggal berakhir BARU
     nilai: float = Field(default=0, ge=0)
     kontribusi_tahunan: float = Field(default=0, ge=0)
+    objek_sebagian: bool = False
     keterangan: str = ""
 
     @field_validator("nilai", "kontribusi_tahunan")
@@ -127,6 +132,45 @@ async def _tautan_mitra(data: dict, lama: dict | None = None) -> tuple:
     peringatan = kp.periksa_skema(skema, ins.get("jenis"))
     peringatan += ti.peringatan_nonaktif(ins, "Mitra")
     return fields, peringatan
+
+
+async def _gerbang_objek(data: dict, kecuali_id: str = "",
+                         kecuali_usulan: str = "") -> None:
+    """Gerbang objek BMN untuk perjanjian/usulan pemanfaatan baru.
+
+    - Aset yang sudah dihapus dari pembukuan tidak dapat dimanfaatkan.
+    - Satu aset tidak boleh terikat dua perjanjian yang periodenya beririsan,
+      kecuali salah satunya hanya atas SEBAGIAN objek (`objek_sebagian`).
+      Usulan baru yang masih berjalan atas aset & periode yang sama juga
+      dihitung — dua usulan sewa untuk satu ruangan pada waktu yang sama
+      akan berujung dua perjanjian yang bertabrakan.
+    """
+    aid = str(data.get("asset_id") or "").strip()
+    if not aid:
+        return
+    a = await db.assets.find_one({"id": aid}, {"_id": 0, "dihapus": 1,
+                                               "asset_code": 1, "NUP": 1})
+    if a and a.get("dihapus"):
+        raise HTTPException(status_code=400, detail=(
+            f"Aset {a.get('asset_code')} NUP {a.get('NUP')} sudah dihapus dari "
+            f"pembukuan — tidak dapat dimanfaatkan"))
+    proj = {"_id": 0, "id": 1, "asset_id": 1, "mulai": 1, "berakhir": 1,
+            "objek_sebagian": 1, "mitra": 1, "bentuk": 1, "nomor_perjanjian": 1}
+    pembanding = [p async for p in db.pemanfaatan.find({"asset_id": aid}, proj)]
+    pembanding += [{**u, "id": f"usulan:{u['id']}", "_usulan": True}
+                   async for u in db.pemanfaatan_usulan.find(
+                       {"asset_id": aid, "jenis": "baru",
+                        "status": {"$nin": sorted(STATUS_USULAN_TERMINAL)},
+                        "id": {"$ne": kecuali_usulan}}, proj)]
+    bentrok = cari_tumpang_tindih({**data, "id": kecuali_id}, pembanding)
+    if bentrok:
+        jenis = "usulan" if bentrok.get("_usulan") else "perjanjian"
+        bentuk = BENTUK_PEMANFAATAN.get(bentrok.get("bentuk"), (bentrok.get("bentuk") or "",))[0]
+        raise HTTPException(status_code=409, detail=(
+            f"Aset sudah terikat {jenis} {bentuk} dengan {bentrok.get('mitra') or 'mitra lain'} "
+            f"({bentrok.get('mulai')} s.d. {bentrok.get('berakhir')}) yang periodenya "
+            f"beririsan. Bila yang dimanfaatkan hanya sebagian objek (mis. satu "
+            f"ruang), centang 'Sebagian objek'."))
 
 
 @pemanfaatan_router.get("/pemanfaatan/usulan")
@@ -196,6 +240,7 @@ async def buat_usulan_pemanfaatan(payload: UsulanPemanfaatanIn,
                                     detail="Aset tidak ditemukan")
             from shared_utils import pastikan_akses_aset
             await pastikan_akses_aset(user, objek)
+        await _gerbang_objek(data)
     if induk:   # perpanjangan mewarisi tautan perjanjian induknya
         tautan_mitra = {k: str(induk.get(k) or "") for k in _FIELD_TAUTAN_MITRA}
         peringatan_kebijakan = []
@@ -233,6 +278,8 @@ async def buat_usulan_pemanfaatan(payload: UsulanPemanfaatanIn,
         "kontribusi_tahunan": (float(data.get("kontribusi_tahunan") or 0)
                                or (float(induk.get("kontribusi_tahunan") or 0)
                                    if induk else 0)),
+        "objek_sebagian": (bool(induk.get("objek_sebagian")) if induk
+                           else bool(data.get("objek_sebagian"))),
         "status": "draf",
         "nomor_usulan": "", "tanggal_usulan": "",
         "nomor_persetujuan": "", "tanggal_persetujuan": "",
@@ -272,6 +319,10 @@ async def transisi_usulan_pemanfaatan(usulan_id: str,
     # Efek perjanjian butuh induk hidup — pastikan SEBELUM status diklaim
     # supaya usulan tidak terjebak berstatus perjanjian tanpa efek.
     induk = None
+    if payload.status == "perjanjian" and u.get("jenis") != "perpanjangan":
+        # Objek bisa berubah sejak usulan dibuat (dihapus, atau perjanjian
+        # lain telanjur dicatat) — periksa ulang SEBELUM status diklaim.
+        await _gerbang_objek(u, kecuali_usulan=usulan_id)
     if payload.status == "perjanjian" and u.get("jenis") == "perpanjangan":
         induk = await db.pemanfaatan.find_one(
             {"id": u.get("pemanfaatan_id")}, _PROJ)
@@ -334,6 +385,7 @@ async def transisi_usulan_pemanfaatan(usulan_id: str,
                 "nomor_perjanjian": res.get("nomor_perjanjian") or "",
                 "ntpn": "",
                 "kontribusi_tahunan": float(res.get("kontribusi_tahunan") or 0),
+                "objek_sebagian": bool(res.get("objek_sebagian")),
                 "dasar_fasilitas": "tanpa_fasilitas",
                 "nomor_penetapan_fasilitas": "",
                 "pelaksana_fasilitas": "",
@@ -432,12 +484,17 @@ async def kandidat_idle_pemanfaatan(_user: dict = Depends(require_user)):
 
     # asset_id yang sudah terikat perjanjian pemanfaatan MASIH BERLAKU
     # (bukan berakhir/ditolak) — tak perlu ditawarkan lagi.
+    # Status perjanjian TIDAK disimpan (diturunkan saat dibaca), jadi dulu
+    # filter `status` selalu kosong dan aset yang perjanjiannya sudah berakhir
+    # ikut tersembunyi selamanya. Kini diturunkan dari tanggal.
+    today_iso = datetime.now(timezone.utc).date().isoformat()
     sudah = set()
     async for p in db.pemanfaatan.find(
             scope_query_field_satker(_user),
-            {"_id": 0, "asset_id": 1, "status": 1}):
+            {"_id": 0, "asset_id": 1, "berakhir": 1, "mulai": 1, "bentuk": 1,
+             "nomor_persetujuan": 1, "nomor_perjanjian": 1, "ntpn": 1}):
         aid = str(p.get("asset_id") or "").strip()
-        if aid and p.get("status") not in ("berakhir", "ditolak", "batal"):
+        if aid and status_perjanjian(p, today_iso) != "berakhir":
             sudah.add(aid)
 
     proj = {"_id": 0, "id": 1, "asset_code": 1, "NUP": 1, "asset_name": 1,
@@ -551,6 +608,7 @@ async def buat_pemanfaatan(payload: PemanfaatanIn, user: dict = Depends(require_
             raise HTTPException(status_code=404, detail="Aset tidak ditemukan")
         from shared_utils import pastikan_akses_aset
         await pastikan_akses_aset(user, objek)  # isolasi satker (REVIEW-9 R10)
+        await _gerbang_objek(data)
     tautan_mitra, peringatan_kebijakan = await _tautan_mitra(data)
     now = datetime.now(timezone.utc).isoformat()
     record = {
@@ -571,6 +629,7 @@ async def buat_pemanfaatan(payload: PemanfaatanIn, user: dict = Depends(require_
         "nomor_perjanjian": str(data.get("nomor_perjanjian") or "").strip(),
         "ntpn": str(data.get("ntpn") or "").strip(),
         "kontribusi_tahunan": float(data.get("kontribusi_tahunan") or 0),
+        "objek_sebagian": bool(data.get("objek_sebagian")),
         "dasar_fasilitas": str(data.get("dasar_fasilitas") or "tanpa_fasilitas").strip(),
         "nomor_penetapan_fasilitas": str(data.get("nomor_penetapan_fasilitas") or "").strip(),
         "pelaksana_fasilitas": str(data.get("pelaksana_fasilitas") or "").strip(),
@@ -594,9 +653,7 @@ async def buat_pemanfaatan(payload: PemanfaatanIn, user: dict = Depends(require_
 async def ubah_pemanfaatan(register_id: str, payload: PemanfaatanIn,
                            user: dict = Depends(require_writer)):
     """Perbarui perjanjian (melengkapi dokumen/nilai)."""
-    existing = await db.pemanfaatan.find_one(
-        {"id": register_id}, {"_id": 0, "kode_satker": 1,
-                              **{k: 1 for k in _FIELD_TAUTAN_MITRA}})
+    existing = await db.pemanfaatan.find_one({"id": register_id}, _PROJ)
     if not existing:
         raise HTTPException(status_code=404, detail="Register tidak ditemukan")
     await pastikan_akses_dok_satker(user, existing)  # 403 bila milik satker lain
@@ -604,6 +661,13 @@ async def ubah_pemanfaatan(register_id: str, payload: PemanfaatanIn,
     errors = validate_pemanfaatan(data) + validate_fasilitas(data)
     if errors:
         raise HTTPException(status_code=400, detail="; ".join(errors))
+    galat_perpanjang = perpanjangan_lewat_ubah(existing, data)
+    if galat_perpanjang:
+        raise HTTPException(status_code=409, detail=galat_perpanjang)
+    # Objek tetap (asset_id tidak diubah lewat suntingan); periode/sebagian
+    # yang baru diperiksa terhadap perjanjian lain atas aset yang sama.
+    await _gerbang_objek({**data, "asset_id": existing.get("asset_id")},
+                         kecuali_id=register_id)
     tautan_mitra, peringatan_kebijakan = await _tautan_mitra(data, lama=existing)
     update = {k: (str(v).strip() if isinstance(v, str) else v)
               for k, v in data.items() if k != "asset_id"}
@@ -634,7 +698,8 @@ async def catat_kontribusi(register_id: str, payload: KontribusiIn,
     await pastikan_akses_dok_satker(user, p)  # 403 bila milik satker lain
     today_iso = datetime.now(timezone.utc).date().isoformat()
     data = payload.model_dump()
-    errors = validate_kontribusi(data, p, today_iso)
+    errors = validate_kontribusi(data, p, today_iso) + validate_tahun_kontribusi(
+        data.get("tahun"), p)
     if errors:
         raise HTTPException(status_code=400, detail="; ".join(errors))
     entri = {
