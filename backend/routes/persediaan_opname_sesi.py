@@ -32,7 +32,8 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from auth_utils import require_admin, require_user, require_writer
+from auth_utils import (require_admin, require_user, require_writer,
+                        require_writer_satker)
 from db import db
 from persediaan_utils import (penyesuaian_opname, stok_buku_per_tanggal,
                               tanggal_wib, timestamp_akhir_hari_wib, today_wib)
@@ -100,7 +101,7 @@ async def daftar_sesi(_user: dict = Depends(require_user)):
 
 
 @persediaan_opname_sesi_router.post("/persediaan/opname/sesi")
-async def buka_sesi(data: SesiIn, user: dict = Depends(require_writer)):
+async def buka_sesi(data: SesiIn, user: dict = Depends(require_writer_satker)):
     t = data.tanggal_cutoff
     try:
         date.fromisoformat(t)
