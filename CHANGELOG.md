@@ -18,6 +18,25 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1180] Treatment foto berkelanjutan untuk foto orang luar & foto bukti lampiran — 2026-12-01
+
+- **Permintaan pemilik**: pola treatment foto (WebP → Tinify sebagai langkah
+  terakhir → kompres ulang sampai hemat < 1%) berjalan otomatis berkelanjutan
+  untuk foto baru di mana pun ia masuk.
+- Konverter latar (`webp_converter`) memang sudah berputar terus (bekerja saat
+  aplikasi sepi, memeriksa ulang tiap 10 menit), tetapi hanya mengenal foto
+  aset, foto pegawai, dan foto inline. Kini ditambah sumber:
+  - foto **orang luar** (tampil & asli);
+  - lampiran **foto bukti** berformat gambar di Wasdal insidentil, pemusnahan,
+    penghapusan, pemindahtanganan, dan BA peninjauan pemanfaatan — rujukan
+    lampiran (file_id, content_type, nama berkas) diperbarui atomik.
+- Sengaja TIDAK disentuh: arsip dokumen resmi (SK PSP, naskah perjanjian,
+  BAST bertanda tangan beserta foto serah terimanya, persetujuan, dokumen
+  kepemilikan, persediaan, berkas perolehan).
+- Sumber baru ditambahkan di akhir registry: prioritas foto aset/pegawai
+  tidak bergeser; foto yang belum pernah ditangani Tinify tetap didahulukan
+  daripada kompres ulang.
+
 ## [#1179] Review alur pemanfaatan aset — 2026-12-01
 
 - **Permintaan pemilik**: review alur pemanfaatan dari berbagai skenario.

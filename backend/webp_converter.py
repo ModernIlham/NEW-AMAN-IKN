@@ -346,7 +346,9 @@ async def _simpan_webp(webp_bytes: bytes, meta_tambahan=None) -> str:
     if meta_tambahan:
         meta.update({k: v for k, v in meta_tambahan.items() if v is not None})
     meta.update({"content_type": "image/webp", "size": len(webp_bytes), "webp": True})
-    prefix = (meta_tambahan or {}).get("jenis") or "photo"
+    # Awalan mengikuti jenis/kind asal: blob lampiran yang diberi awalan
+    # "photo_" akan tampak seperti foto aset bagi pembaca nama berkas.
+    prefix = (meta_tambahan or {}).get("jenis") or (meta_tambahan or {}).get("kind") or "photo"
     grid_in = fs_bucket.open_upload_stream_with_id(
         fid, filename=f"{prefix}_{uuid.uuid4()}.webp", metadata=meta)
     try:
@@ -402,6 +404,72 @@ def _pegawai_swap(field):
                                           {"$set": {field: new_id_str}})
         return res.matched_count > 0
     return _s
+
+
+def _pegawai_luar_pemilik(field):
+    async def _p(old_id_str, meta):
+        pid = meta.get("pegawai_luar_id")
+        if not pid:
+            return None
+        return await db.pegawai_luar.find_one({"id": pid, field: old_id_str}, {"id": 1})
+    return _p
+
+
+def _pegawai_luar_swap(field):
+    async def _s(owner, old_id_str, new_id_str) -> bool:
+        res = await db.pegawai_luar.update_one({"id": owner["id"], field: old_id_str},
+                                               {"$set": {field: new_id_str}})
+        return res.matched_count > 0
+    return _s
+
+
+# ── Lampiran FOTO BUKTI di modul siklus (permintaan pemilik 1 Des 2026:
+# "treatment foto berlangsung otomatis berkelanjutan dimanapun foto masuk") ──
+# Lampiran ini dulu hanya melewati gerbang unggah sekali (JPEG terkompres)
+# lalu tak pernah masuk pola WebP → Tinify → kompres ulang. Yang didaftar
+# HANYA register yang lampiran gambarnya adalah FOTO BUKTI lapangan. Arsip
+# dokumen resmi (SK PSP, naskah perjanjian, BAST bertanda tangan — sidik isinya
+# membekukan rujukan foto —, persetujuan, dokumen kepemilikan, persediaan,
+# berkas perolehan) SENGAJA tidak disentuh: bitanya adalah arsip.
+# kind → (koleksi pemilik, kunci id pemilik di metadata, field id pemilik, array lampiran)
+LAMPIRAN_FOTO = {
+    "insidentil": ("pemantauan_insidentil", "tiket_id", "id", ("lampiran",)),
+    "pemusnahan": ("pemusnahan", "ba_id", "id", ("lampiran",)),
+    "penghapusan": ("usulan_penghapusan", "usulan_id", "id", ("lampiran",)),
+    "pemindahtanganan": ("pemindahtanganan", "usulan_id", "id", ("lampiran",)),
+    "pemanfaatan_wasdal": ("pemanfaatan", "register_id", "id", ("lampiran_wasdal",)),
+}
+
+
+async def _lampiran_pemilik(old_id_str, meta):
+    spek = LAMPIRAN_FOTO.get(meta.get("kind"))
+    if not spek:
+        return None
+    koleksi, kunci, field_id, arrays = spek
+    oid = meta.get(kunci)
+    if not oid:
+        return None
+    for arr in arrays:
+        doc = await db[koleksi].find_one({field_id: oid, f"{arr}.file_id": old_id_str},
+                                         {"_id": 0, field_id: 1})
+        if doc:
+            return {"id": doc[field_id], "_koleksi": koleksi, "_field_id": field_id,
+                    "_array": arr}
+    return None
+
+
+async def _lampiran_swap(owner, old_id_str, new_id_str) -> bool:
+    arr = owner["_array"]
+    res = await db[owner["_koleksi"]].update_one(
+        {owner["_field_id"]: owner["id"], f"{arr}.file_id": old_id_str},
+        {"$set": {f"{arr}.$.file_id": new_id_str,
+                  f"{arr}.$.content_type": "image/webp",
+                  f"{arr}.$.filename": f"foto_{new_id_str}.webp",
+                  "updated_at": datetime.now(timezone.utc).isoformat()}})
+    return res.matched_count > 0
+
+
+_GAMBAR_LAMA = {"$in": ["image/jpeg", "image/png"]}
 
 
 def _meta_foto(meta):
@@ -460,6 +528,40 @@ SUMBER = [
         "pemilik": _pegawai_pemilik("foto_asli_file_id"), "swap": _pegawai_swap("foto_asli_file_id"),
         "meta": _meta_foto,
         "ambang_hemat": AMBANG_HEMAT_ULANG, "tanda_selesai": "webp_ulang_selesai"},
+    # ── Fase 4 — foto orang luar & lampiran foto bukti modul siklus ──
+    {
+        "nama": "pegawai_luar",
+        "query": {"metadata.jenis": "foto_pegawai_luar", "metadata.content_type": _GAMBAR_LAMA},
+        "pemilik": _pegawai_luar_pemilik("foto_file_id"),
+        "swap": _pegawai_luar_swap("foto_file_id"), "meta": _meta_foto},
+    {
+        "nama": "pegawai_luar_asli",
+        "query": {"metadata.jenis": "foto_pegawai_luar_asli", "metadata.content_type": _GAMBAR_LAMA},
+        "pemilik": _pegawai_luar_pemilik("foto_asli_file_id"),
+        "swap": _pegawai_luar_swap("foto_asli_file_id"), "meta": _meta_foto},
+    {
+        "nama": "lampiran_foto",
+        "query": {"metadata.kind": {"$in": sorted(LAMPIRAN_FOTO)},
+                  "metadata.content_type": _GAMBAR_LAMA},
+        "pemilik": _lampiran_pemilik, "swap": _lampiran_swap, "meta": _meta_foto},
+    {
+        "nama": "pegawai_luar_ulang",
+        "query": {"metadata.jenis": "foto_pegawai_luar", "metadata.content_type": "image/webp"},
+        "pemilik": _pegawai_luar_pemilik("foto_file_id"),
+        "swap": _pegawai_luar_swap("foto_file_id"), "meta": _meta_foto,
+        "ambang_hemat": AMBANG_HEMAT_ULANG, "tanda_selesai": "webp_ulang_selesai"},
+    {
+        "nama": "pegawai_luar_asli_ulang",
+        "query": {"metadata.jenis": "foto_pegawai_luar_asli", "metadata.content_type": "image/webp"},
+        "pemilik": _pegawai_luar_pemilik("foto_asli_file_id"),
+        "swap": _pegawai_luar_swap("foto_asli_file_id"), "meta": _meta_foto,
+        "ambang_hemat": AMBANG_HEMAT_ULANG, "tanda_selesai": "webp_ulang_selesai"},
+    {
+        "nama": "lampiran_foto_ulang",
+        "query": {"metadata.kind": {"$in": sorted(LAMPIRAN_FOTO)},
+                  "metadata.content_type": "image/webp"},
+        "pemilik": _lampiran_pemilik, "swap": _lampiran_swap, "meta": _meta_foto,
+        "ambang_hemat": AMBANG_HEMAT_ULANG, "tanda_selesai": "webp_ulang_selesai"},
 ]
 
 
@@ -476,8 +578,16 @@ async def _masih_dirujuk(fid):
     """Backup/impor lama bisa berbagi blob. Jangan putus referensi lainnya."""
     if await db.assets.find_one({"photo_gridfs_ids": fid}, {"_id": 1}):
         return True
-    return bool(await db.pegawai.find_one(
-        {"$or": [{"foto_file_id": fid}, {"foto_asli_file_id": fid}]}, {"_id": 1}))
+    q_orang = {"$or": [{"foto_file_id": fid}, {"foto_asli_file_id": fid}]}
+    if await db.pegawai.find_one(q_orang, {"_id": 1}):
+        return True
+    if await db.pegawai_luar.find_one(q_orang, {"_id": 1}):
+        return True
+    for koleksi, _k, _f, arrays in LAMPIRAN_FOTO.values():
+        if await db[koleksi].find_one({"$or": [{f"{a}.file_id": fid} for a in arrays]},
+                                      {"_id": 1}):
+            return True
+    return False
 
 
 async def _proses_satu(sumber, cadangan=0, lokal_saja=False, hanya_perlu_tinify=False) -> str:
