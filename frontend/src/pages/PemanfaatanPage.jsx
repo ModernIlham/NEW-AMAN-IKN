@@ -37,6 +37,7 @@ const FORM_KOSONG = {
   nilai: "", nomor_persetujuan: "", nomor_perjanjian: "", ntpn: "",
   kontribusi_tahunan: "", dasar_fasilitas: "tanpa_fasilitas",
   nomor_penetapan_fasilitas: "", pelaksana_fasilitas: "", keterangan: "",
+  objek_sebagian: false,
 };
 
 // Fasilitas transaksi (PMK 18/2024 / PMK 139/2022) hanya untuk KSP/BGS-BSG
@@ -60,7 +61,7 @@ const DOK_USULAN = {
 
 const FORM_USULAN_KOSONG = {
   bentuk: "sewa", mitra: "", jenis_mitra: "", mitra_instansi_id: "", mulai: "", berakhir: "",
-  nilai: "", kontribusi_tahunan: "", keterangan: "",
+  nilai: "", kontribusi_tahunan: "", keterangan: "", objek_sebagian: false,
 };
 
 // Ikon mitra hanya bila tertaut ke direktori instansi luar (PGW-11).
@@ -152,6 +153,7 @@ export default function PemanfaatanPage({ user, onBack }) {
         nomor_penetapan_fasilitas: p.nomor_penetapan_fasilitas || "",
         pelaksana_fasilitas: p.pelaksana_fasilitas || "",
         keterangan: p.keterangan || "",
+        objek_sebagian: !!p.objek_sebagian,
       },
     } : { id: null, aset: null, saving: false, data: { ...FORM_KOSONG } });
   };
@@ -725,6 +727,13 @@ export default function PemanfaatanPage({ user, onBack }) {
                     onChange={(e) => setField("ntpn", e.target.value)} data-testid="pemanfaatan-ntpn" />
                 </div>
               )}
+              <label className="sm:col-span-2 flex items-start gap-2 text-xs text-foreground cursor-pointer">
+                <input type="checkbox" className="mt-0.5" checked={!!form.data.objek_sebagian}
+                  onChange={(e) => setField("objek_sebagian", e.target.checked)}
+                  data-testid="pemanfaatan-objek-sebagian" />
+                <span>Hanya <b>sebagian objek</b> yang dimanfaatkan (mis. satu ruang dari satu gedung) — boleh
+                  berdampingan dengan perjanjian lain atas aset yang sama.</span>
+              </label>
               <div>
                 <label className="text-xs font-medium text-foreground block mb-1" htmlFor="pmf-kontrib">Kontribusi tahunan (Rp, 0 = tidak ada)</label>
                 <Input id="pmf-kontrib" type="number" min="0" placeholder="0"
@@ -857,6 +866,13 @@ export default function PemanfaatanPage({ user, onBack }) {
                 <Input id="pmf-u-kontrib" type="number" min="0" placeholder="0" value={formU.data.kontribusi_tahunan}
                   onChange={(e) => setFormU((f) => ({ ...f, data: { ...f.data, kontribusi_tahunan: e.target.value } }))} />
               </div>
+              <label className="sm:col-span-2 flex items-start gap-2 text-xs text-foreground cursor-pointer">
+                <input type="checkbox" className="mt-0.5" checked={!!formU.data.objek_sebagian}
+                  onChange={(e) => setFormU((f) => ({ ...f, data: { ...f.data, objek_sebagian: e.target.checked } }))}
+                  data-testid="pemanfaatan-usulan-objek-sebagian" />
+                <span>Hanya <b>sebagian objek</b> yang dimanfaatkan (mis. satu ruang dari satu gedung) — boleh
+                  berdampingan dengan perjanjian lain atas aset yang sama.</span>
+              </label>
               <div className="sm:col-span-2">
                 <label className="text-xs font-medium text-foreground block mb-1" htmlFor="pmf-u-ket">Keterangan</label>
                 <Input id="pmf-u-ket" value={formU.data.keterangan}

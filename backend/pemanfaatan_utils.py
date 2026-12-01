@@ -304,3 +304,69 @@ def rekap_pemanfaatan(items, today_iso: str):
             pass
     return {"per_status": per_status, "per_bentuk": per_bentuk,
             "jumlah": len(items or []), "total_nilai": total_nilai}
+
+
+# ---------------------------------------------------------------------------
+# Gerbang objek (review pemilik 1 Des 2026)
+# ---------------------------------------------------------------------------
+
+def periode_tumpang_tindih(a: dict, b: dict) -> bool:
+    """True bila periode [mulai, berakhir] dua perjanjian/usulan beririsan
+    (inklusif). Tanggal tak terbaca dianggap tidak beririsan. MURNI."""
+    am, aa = _tgl(a.get("mulai")), _tgl(a.get("berakhir"))
+    bm, ba = _tgl(b.get("mulai")), _tgl(b.get("berakhir"))
+    if not (am and aa and bm and ba):
+        return False
+    return am <= ba and bm <= aa
+
+
+def cari_tumpang_tindih(baru: dict, daftar) -> dict:
+    """Perjanjian pertama di `daftar` yang memakai objek SAMA pada periode
+    beririsan dengan `baru`, kecuali salah satunya hanya memanfaatkan
+    SEBAGIAN objek (mis. sewa satu ruang dari satu gedung — PMK 115/2020
+    membolehkan pemanfaatan atas sebagian BMN). {} bila tidak ada. MURNI."""
+    if not str(baru.get("asset_id") or "").strip() or baru.get("objek_sebagian"):
+        return {}
+    for p in daftar or []:
+        if p.get("id") and p.get("id") == baru.get("id"):
+            continue
+        if str(p.get("asset_id") or "") != str(baru.get("asset_id")):
+            continue
+        if p.get("objek_sebagian"):
+            continue
+        if periode_tumpang_tindih(baru, p):
+            return p
+    return {}
+
+
+def perpanjangan_lewat_ubah(lama: dict, baru: dict) -> str:
+    """Pesan galat bila suntingan register memajukan tanggal berakhir yang
+    seharusnya lewat USULAN PERPANJANGAN (persetujuan Pengelola Barang):
+    BGS/BSG tidak dapat diperpanjang sama sekali, dan perjanjian yang lahir
+    dari usulan atau sudah pernah diperpanjang wajib lewat jalur usulan.
+    "" bila suntingan sah. MURNI."""
+    l_akhir, b_akhir = _tgl(lama.get("berakhir")), _tgl(baru.get("berakhir"))
+    if not (l_akhir and b_akhir) or b_akhir <= l_akhir:
+        return ""
+    bentuk = baru.get("bentuk") or lama.get("bentuk")
+    info = BENTUK_PEMANFAATAN.get(bentuk)
+    if info and not info[2]:
+        return (f"{info[0]} tidak dapat diperpanjang (PMK 115/2020) — tanggal "
+                f"berakhir tidak boleh dimajukan")
+    if lama.get("usulan_id") or lama.get("perpanjangan"):
+        return ("Memajukan tanggal berakhir adalah perpanjangan — ajukan lewat "
+                "Usulan Perpanjangan (persetujuan Pengelola Barang)")
+    return ""
+
+
+def validate_tahun_kontribusi(tahun: str, p: dict) -> list:
+    """Tahun kontribusi harus berada dalam masa perjanjian. MURNI."""
+    mulai, berakhir = _tgl(p.get("mulai")), _tgl(p.get("berakhir"))
+    try:
+        t = int(str(tahun or "").strip())
+    except ValueError:
+        return []
+    if mulai and berakhir and not (mulai.year <= t <= berakhir.year):
+        return [f"Tahun {t} di luar masa perjanjian "
+                f"({mulai.year}–{berakhir.year})"]
+    return []

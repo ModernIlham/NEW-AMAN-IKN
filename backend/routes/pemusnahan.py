@@ -135,8 +135,9 @@ async def buat_usulan_pemusnahan(payload: UsulanPemusnahanIn,
     if errors:
         raise HTTPException(status_code=400, detail="; ".join(errors))
     asset_ids = list(dict.fromkeys(data["asset_ids"]))  # dedup, jaga urutan
-    from shared_utils import pastikan_tidak_dipinjam
+    from shared_utils import pastikan_tidak_dimanfaatkan, pastikan_tidak_dipinjam
     await pastikan_tidak_dipinjam(asset_ids, "diusulkan pemusnahan")
+    await pastikan_tidak_dimanfaatkan(asset_ids, "diusulkan pemusnahan")
     # Anti-duplikat: aset yang sudah dalam usulan pemusnahan berjalan.
     ganda = await db.pemusnahan_usulan.find_one(
         {"aset.asset_id": {"$in": asset_ids},
@@ -301,8 +302,9 @@ async def buat_pemusnahan(payload: PemusnahanIn, user: dict = Depends(require_wr
     errors = validate_pemusnahan(data, today_iso)
     if errors:
         raise HTTPException(status_code=400, detail="; ".join(errors))
-    from shared_utils import pastikan_tidak_dipinjam
+    from shared_utils import pastikan_tidak_dimanfaatkan, pastikan_tidak_dipinjam
     await pastikan_tidak_dipinjam(data["asset_ids"], "dimusnahkan")
+    await pastikan_tidak_dimanfaatkan(data["asset_ids"], "dimusnahkan")
     aset_rows = []
     for aid in dict.fromkeys(data["asset_ids"]):  # dedup, jaga urutan
         a = await db.assets.find_one({"id": aid}, _PROJ_ASET)

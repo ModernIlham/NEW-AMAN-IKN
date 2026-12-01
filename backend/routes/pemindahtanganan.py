@@ -158,8 +158,9 @@ async def buat_usulan_pt(payload: UsulanPtIn, user: dict = Depends(require_write
     errors = validate_usulan_pt(data)
     if errors:
         raise HTTPException(status_code=400, detail="; ".join(errors))
-    from shared_utils import pastikan_tidak_dipinjam
+    from shared_utils import pastikan_tidak_dimanfaatkan, pastikan_tidak_dipinjam
     await pastikan_tidak_dipinjam(data["asset_ids"], "diusulkan pemindahtanganan")
+    await pastikan_tidak_dimanfaatkan(data["asset_ids"], "diusulkan pemindahtanganan")
     aset_rows = []
     for aid in dict.fromkeys(data["asset_ids"]):
         a = await db.assets.find_one({"id": aid}, _PROJ_ASET)

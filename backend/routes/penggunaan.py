@@ -1581,8 +1581,9 @@ async def buat_proses(payload: ProsesIn, user: dict = Depends(require_writer)):
                 "nilai": float(b.get("nilai") or 0)})
     else:
         if data["jenis_proses"] == "alih_status" and data["arah"] == "keluar":
-            from shared_utils import pastikan_tidak_dipinjam
+            from shared_utils import pastikan_tidak_dimanfaatkan, pastikan_tidak_dipinjam
             await pastikan_tidak_dipinjam(data["asset_ids"], "dialihstatuskan")
+            await pastikan_tidak_dimanfaatkan(data["asset_ids"], "dialihstatuskan")
         for aid in dict.fromkeys(data["asset_ids"]):
             a = await db.assets.find_one(
                 {"id": aid},
