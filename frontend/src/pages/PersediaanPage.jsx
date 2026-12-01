@@ -26,6 +26,7 @@ import { downloadFileWithProgress } from "@/lib/downloadFile";
 import BookingNomorButton from "@/components/persuratan/BookingNomorButton";
 import PermohonanPanel from "@/components/persediaan/PermohonanPanel";
 import NotaDinasDialog from "@/components/persediaan/NotaDinasDialog";
+import SesiOpnameDialog from "@/components/persediaan/SesiOpnameDialog";
 import RiwayatNotaDinas from "@/components/persediaan/RiwayatNotaDinas";
 import RiwayatSppb from "@/components/persediaan/RiwayatSppb";
 import PerkiraanNomor from "@/components/persuratan/PerkiraanNomor";
@@ -143,6 +144,7 @@ export default function PersediaanPage({ user, onBack }) {
   // Dialog pindah gudang: {item, lokasi_baru, no_bukti, keterangan, saving}
   const [pindah, setPindah] = useState(null);
   const [baof, setBaof] = useState(null);
+  const [sesiOpname, setSesiOpname] = useState(false);
   // Impor master
   const [importing, setImporting] = useState(false);
   const fileImporRef = useRef(null);
@@ -1023,6 +1025,12 @@ export default function PersediaanPage({ user, onBack }) {
                   onClick={() => downloadFileWithProgress(`${API}/persediaan/opname/kertas-kerja-pdf${gudang ? `?gudang=${encodeURIComponent(gudang)}` : ""}`, "Kertas_Kerja_Opname.pdf", { label: gudang ? `Kertas Kerja Opname (${gudang})` : "Kertas Kerja Opname" }).catch(() => {})}>
                   <ClipboardCheck className="w-4 h-4 mr-2" />Kertas Kerja Opname
                 </DropdownMenuItem>
+                {isWriter && (
+                  <DropdownMenuItem className="min-h-[42px]" data-testid="persediaan-sesi-opname"
+                    onClick={() => setSesiOpname(true)}>
+                    <CalendarClock className="w-4 h-4 mr-2" />Sesi Opname per Tanggal Cut-off
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem className="min-h-[42px]" data-testid="persediaan-baof"
                   onClick={() => setBaof({ tanggal: new Date().toISOString().slice(0, 10) })}>
                   <ClipboardCheck className="w-4 h-4 mr-2" />BAOF (pilih tanggal)
@@ -1674,6 +1682,10 @@ export default function PersediaanPage({ user, onBack }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <SesiOpnameDialog open={sesiOpname} onClose={() => setSesiOpname(false)}
+        gudang={gudang} isAdmin={isAdmin}
+        onSelesai={() => { load(page, search, status); refreshRingkasan(); }} />
 
       {/* ── Dialog opname per barang ── */}
       <Dialog open={!!opname} onOpenChange={(o) => { if (!o) setOpname(null); }}>

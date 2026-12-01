@@ -18,6 +18,27 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1177] Sesi opname persediaan ber-tanggal cut-off — 2026-12-01
+
+- **Permintaan pemilik**: tanggal opname mengikuti tanggal penghitungan
+  (cut-off), bukan tanggal pencatatan.
+- **Sesi opname** (menu Persediaan → "Sesi Opname per Tanggal Cut-off"): buka
+  sesi dengan tanggal cut-off (≤ hari ini, periode pelaporan belum dikunci;
+  satu sesi berjalan per satker+gudang), cetak kertas kerja per cut-off, isi
+  hasil hitung tiap barang (draf, boleh diulang), lalu admin memfinalisasi.
+- **Saldo buku per cut-off** = stok kini − barang masuk sesudah cut-off +
+  barang keluar sesudah cut-off. Selisih = fisik − buku per cut-off, dibukukan
+  sebagai jurnal P01 pukul 23:59:59 WIB hari cut-off; stok kini disesuaikan
+  sebesar selisih yang sama (FIFO/layer penyesuaian).
+- Finalisasi menuntut seluruh barang sesi sudah dihitung, menolak bila saldo
+  buku per cut-off berubah sejak dihitung, dan — bila transaksi persediaan wajib
+  disetujui — harus oleh admin selain pembuka sesi. Hasil draf tidak dihitung
+  dalam cakupan semester maupun BAOF; BAOF per tanggal cut-off terunduh setelah
+  finalisasi. Kertas kerja menerima parameter `tanggal` (saldo per cut-off).
+- Keterbatasan: kolom "Sisa" kartu barang adalah saldo tersimpan per jurnal;
+  jurnal sesudah cut-off yang tercatat sebelum finalisasi tetap menampilkan
+  saldo lamanya. Saldo kini dan laporan mutasi per periode sudah benar.
+
 ## [#1176] Peminjaman BMN (BAST penggunaan sementara) & opname persediaan — 2026-12-01
 
 - **Review pemilik**: alur barang dipinjamkan setelah BAST ditandatangani, dan

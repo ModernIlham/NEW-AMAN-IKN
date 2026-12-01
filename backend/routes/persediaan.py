@@ -1146,7 +1146,7 @@ async def import_persediaan(request: Request, file: UploadFile = File(...),
 
 
 @persediaan_router.get("/persediaan/opname/kertas-kerja-pdf")
-async def opname_kertas_kerja_pdf(gudang: str = "",
+async def opname_kertas_kerja_pdf(gudang: str = "", tanggal: str = "",
                                   _user: dict = Depends(require_user)):
     """Kertas kerja opname (pustaka §3.3): saldo buku + kolom fisik KOSONG
     untuk diisi saat penghitungan — pola "Cetak Bahan Opname Fisik" SAKTI.
@@ -1172,6 +1172,20 @@ async def opname_kertas_kerja_pdf(gudang: str = "",
     items.sort(key=lambda x: (x.get("nama_barang") or "", x.get("kode_barang") or ""))
 
     today_iso = today_wib()   # tanggal lokal WIB (#25/#44)
+    # Sesi opname ber-cut-off: saldo buku PER TANGGAL itu (stok kini dikurangi
+    # mutasi sesudahnya), bukan saldo hari cetak.
+    per = str(tanggal or "").strip()[:10]
+    if per and (len(per) != 10 or per > today_iso):
+        raise HTTPException(status_code=400, detail="Tanggal cut-off tidak valid")
+    if per:
+        from persediaan_utils import stok_buku_per_tanggal
+        items = [it for it in items if not tanggal_wib(it.get("created_at"))
+                 or tanggal_wib(it.get("created_at")) <= per]
+        for it in items:
+            rows = [r async for r in db.transaksi_persediaan.find(
+                {"persediaan_id": it.get("id"), "arah": {"$in": ["masuk", "keluar"]}},
+                {"_id": 0, "arah": 1, "jumlah": 1, "timestamp": 1})]
+            it["stok"] = stok_buku_per_tanggal(it.get("stok", 0), rows, per)
     buffer = BytesIO()
     doc = _std_doc(buffer)
     st = _get_report_styles()
@@ -1181,7 +1195,7 @@ async def opname_kertas_kerja_pdf(gudang: str = "",
         "KERTAS KERJA OPNAME FISIK PERSEDIAAN",
         subjudul=f"Lokasi/Gudang: {filter_gudang}" if filter_gudang else None))
     elements.append(Paragraph(
-        f"Saldo buku per {_fmt_tanggal_id(today_iso)} — kolom Stok Fisik & Keterangan diisi saat penghitungan.",
+        f"Saldo buku per {_fmt_tanggal_id(per or today_iso)} — kolom Stok Fisik & Keterangan diisi saat penghitungan.",
         st['Meta']))
     elements.append(Spacer(1, 4 * rl_mm))
 
@@ -1252,7 +1266,8 @@ async def opname_baof_pdf(
              "keterangan": h.get("alasan") or ("Sesuai buku" if not h.get("selisih") else ""),
              "jurnal_id": h.get("jurnal_id"), "timestamp": h.get("created_at")}
             async for h in db.opname_persediaan_hasil.find(
-                {"persediaan_id": {"$in": ids}, "tanggal": tanggal}, {"_id": 0})]
+                {"persediaan_id": {"$in": ids}, "tanggal": tanggal,
+                 "status": {"$ne": "draf"}}, {"_id": 0})]
     sudah_ada = {r["jurnal_id"] for r in rows if r.get("jurnal_id")}
     rows += [r async for r in db.transaksi_persediaan.find(
         await _scope_jurnal(_user, {"jenis": "opname"}), {"_id": 0})
@@ -1330,7 +1345,8 @@ async def opname_status(_user: dict = Depends(require_user)):
     ids = [p["id"] async for p in db.persediaan.find(
         scope_query_field_satker(_user), {"_id": 0, "id": 1}) if p.get("id")]
     terhitung = set(await db.opname_persediaan_hasil.distinct(
-        "persediaan_id", {"persediaan_id": {"$in": ids}, "tanggal": {"$gte": awal}}))
+        "persediaan_id", {"persediaan_id": {"$in": ids}, "tanggal": {"$gte": awal},
+                          "status": {"$ne": "draf"}}))
     # Kompatibilitas: opname ber-selisih sebelum register hasil ada.
     tanggal_terakhir = ""
     async for j in db.transaksi_persediaan.find(
@@ -1341,7 +1357,8 @@ async def opname_status(_user: dict = Depends(require_user)):
         if tgl and tgl >= awal:
             terhitung.add(j.get("persediaan_id"))
     akhir_hasil = await db.opname_persediaan_hasil.find_one(
-        {"persediaan_id": {"$in": ids}}, {"_id": 0, "tanggal": 1}, sort=[("tanggal", -1)])
+        {"persediaan_id": {"$in": ids}, "status": {"$ne": "draf"}},
+        {"_id": 0, "tanggal": 1}, sort=[("tanggal", -1)])
     tanggal_terakhir = max(tanggal_terakhir, (akhir_hasil or {}).get("tanggal") or "")
     return status_cakupan_opname(tanggal_terakhir or None, today_iso,
                                  len(terhitung & set(ids)), len(ids))

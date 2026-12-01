@@ -518,6 +518,7 @@ from routes.kodefikasi import kodefikasi_router
 from routes.persediaan import persediaan_router
 from routes.persediaan_laporan import persediaan_laporan_router
 from routes.persediaan_permohonan import persediaan_permohonan_router
+from routes.persediaan_opname_sesi import persediaan_opname_sesi_router
 from routes.aset_permohonan import aset_permohonan_router
 from routes.tgr import tgr_router
 from routes.penggunaan import penggunaan_router
@@ -600,6 +601,7 @@ api_router.include_router(kodefikasi_router)
 # hanya punya GET/PUT/DELETE — itulah kenapa permohonan bisa DIBUAT tetapi
 # tak bisa DITAMPILKAN.)
 api_router.include_router(persediaan_permohonan_router)
+api_router.include_router(persediaan_opname_sesi_router)
 api_router.include_router(persediaan_router)
 api_router.include_router(persediaan_laporan_router)
 api_router.include_router(aset_permohonan_router)

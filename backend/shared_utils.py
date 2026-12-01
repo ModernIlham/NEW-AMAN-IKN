@@ -67,7 +67,7 @@ async def ensure_activity_not_sealed(activity_id):
 # terjadinya (basis akrual). Gerbang yang tepat untuknya adalah periode
 # pelaporan yang sudah dikunci (LBKP final), bukan segel kegiatan.
 
-async def ensure_periode_terbuka(tanggal, activity_id="") -> None:
+async def ensure_periode_terbuka(tanggal, activity_id="", kode_satker=None) -> None:
     """423 bila `tanggal` transaksi jatuh pada periode pelaporan TERKUNCI
     milik satker aset (Semester I/II atau Tahunan). Tanggal tak terbaca →
     lolos (validasi tanggal milik modul pemanggil)."""
@@ -78,8 +78,8 @@ async def ensure_periode_terbuka(tanggal, activity_id="") -> None:
         return
     if not 1 <= bulan <= 12:
         return
-    ks = ""
-    if activity_id:
+    ks = str(kode_satker or "").strip()
+    if kode_satker is None and activity_id:
         act = await db.inventory_activities.find_one(
             {"id": activity_id}, {"_id": 0, "kode_satker": 1})
         ks = str((act or {}).get("kode_satker") or "").strip()

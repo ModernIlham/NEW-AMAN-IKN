@@ -150,7 +150,8 @@ async def _data_pemantauan(ambang_hari: int, user=None):
     tanggal_opname = tanggal_wib((opname_doc or {}).get("timestamp"))
     # Register hasil hitung juga mencatat opname yang SESUAI buku (tanpa
     # jurnal P01) — tanggal terbaru dari keduanya.
-    q_hasil = {k: v for k, v in opname_q.items() if k != "jenis"}
+    q_hasil = {**{k: v for k, v in opname_q.items() if k != "jenis"},
+               "status": {"$ne": "draf"}}
     hasil_doc = await db.opname_persediaan_hasil.find_one(
         q_hasil, {"_id": 0, "tanggal": 1}, sort=[("tanggal", -1)])
     tanggal_opname = max(tanggal_opname or "", (hasil_doc or {}).get("tanggal") or "") or tanggal_opname
