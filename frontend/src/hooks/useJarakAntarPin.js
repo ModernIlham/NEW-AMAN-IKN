@@ -10,10 +10,11 @@ const GAYA_GESER = { color: "#7c3aed", weight: 3, dashArray: "8 5", interactive:
 
 export function useJarakAntarPin(mapRef, markersRef, aktif) {
   const ukurRef = useRef(null);
+  const jumlahTetangga = useRef(JUMLAH_TETANGGA);
   useEffect(() => {
     const map = mapRef.current;
     if (!aktif || !map) return undefined;
-    const ukur = pasangJarakAntarPin(map, markersRef);
+    const ukur = pasangJarakAntarPin(map, markersRef, jumlahTetangga);
     ukurRef.current = ukur;
     return () => {
       ukurRef.current = null;
@@ -23,7 +24,7 @@ export function useJarakAntarPin(mapRef, markersRef, aktif) {
   return ukurRef;
 }
 
-function pasangJarakAntarPin(map, markersRef) {
+function pasangJarakAntarPin(map, markersRef, jumlahTetangga) {
   const lapis = L.layerGroup().addTo(map);
   const renderer = L.canvas();
   const garisJarak = L.polyline([], { ...GAYA_JARAK, renderer });
@@ -36,11 +37,41 @@ function pasangJarakAntarPin(map, markersRef) {
       iconSize: [24, 24], iconAnchor: [12, 23],
     }),
   });
+  const kontrol = document.createElement("div");
+  kontrol.className = "peta-jarak-kontrol";
+  kontrol.setAttribute("role", "group");
+  kontrol.setAttribute("aria-label", "Jumlah pin pembanding");
+  L.DomEvent.disableClickPropagation(kontrol);
+  L.DomEvent.on(kontrol, "keydown", L.DomEvent.stopPropagation);
+  const angka = document.createElement("output");
+  angka.setAttribute("aria-label", "Pin pembanding yang ditampilkan");
+  const kurang = buatTombol("−", "Kurangi pin pembanding", -1);
+  const tambah = buatTombol("+", "Tambah pin pembanding", 1);
+  kontrol.append(kurang, angka, tambah);
+  const markerKontrol = L.marker([0, 0], {
+    interactive: false, keyboard: false, zIndexOffset: 10000,
+    icon: L.divIcon({ className: "peta-jarak-jangkar", html: kontrol, iconSize: [0, 0], iconAnchor: [0, 0] }),
+  });
   const label = new Map();
   let idAktif = null;
+  let markerAktif = null;
   let asal = null;
   let menggeser = false;
   let frame = null;
+  let jumlahTampil = 0;
+
+  function buatTombol(teks, judul, langkah) {
+    const tombol = document.createElement("button");
+    tombol.type = "button";
+    tombol.textContent = teks;
+    tombol.title = judul;
+    tombol.setAttribute("aria-label", judul);
+    tombol.addEventListener("click", () => {
+      jumlahTetangga.current = jumlahTampil + langkah;
+      gambar();
+    });
+    return tombol;
+  }
 
   function gambar() {
     const sumber = markersRef.current.get(idAktif);
@@ -55,7 +86,8 @@ function pasangJarakAntarPin(map, markersRef) {
       if (id === idAktif || entry.deleted) continue;
       tetangga.push({ id, posisi: entry.marker.getLatLng(), meter: jarakMeter(titik, entry) });
     }
-    const hasil = menggeser ? tetangga : tetangga.sort((a, b) => a.meter - b.meter).slice(0, JUMLAH_TETANGGA);
+    jumlahTampil = Math.min(jumlahTetangga.current, tetangga.length);
+    const hasil = tetangga.sort((a, b) => a.meter - b.meter).slice(0, jumlahTampil);
 
     garisJarak.setLatLngs(hasil.map((ruas) => [posisi, ruas.posisi]));
     if (!lapis.hasLayer(garisJarak)) lapis.addLayer(garisJarak);
@@ -78,6 +110,22 @@ function pasangJarakAntarPin(map, markersRef) {
     const kotakLabel = [];
     const ukuran = map.getSize();
     const awal = map.latLngToContainerPoint(posisi);
+    if (sumber.marker.getElement() && awal.x >= 0 && awal.x <= ukuran.x && awal.y >= 0 && awal.y <= ukuran.y) {
+      const ikon = sumber.marker.options.icon?.options;
+      const atasIkon = (ikon?.iconAnchor ? L.point(ikon.iconAnchor).y : 22) + 12;
+      const tepi = Math.min(44, ukuran.x / 2);
+      const tengah = Math.max(tepi, Math.min(ukuran.x - tepi, awal.x));
+      kontrol.style.setProperty("--peta-jarak-geser-x", `${tengah - awal.x}px`);
+      kontrol.style.setProperty("--peta-jarak-atas-ikon", `${atasIkon}px`);
+      kontrol.classList.toggle("peta-jarak-kontrol-bawah", awal.y < atasIkon + 32);
+      if (angka.value !== String(jumlahTampil)) angka.value = String(jumlahTampil);
+      kurang.disabled = jumlahTampil <= 1;
+      tambah.disabled = jumlahTampil >= tetangga.length;
+      markerKontrol.setLatLng(posisi);
+      if (!lapis.hasLayer(markerKontrol)) lapis.addLayer(markerKontrol);
+    } else {
+      lapis.removeLayer(markerKontrol);
+    }
 
     function tampilkanLabel({ id, posisi: ujung, meter }, geser = false) {
       const akhir = map.latLngToContainerPoint(ujung);
@@ -161,11 +209,20 @@ function pasangJarakAntarPin(map, markersRef) {
   function bersihkan() {
     if (frame !== null) cancelAnimationFrame(frame);
     frame = null;
+    markerAktif?.off("move add remove", perbarui);
+    markerAktif = null;
     idAktif = null;
     asal = null;
     menggeser = false;
     lapis.clearLayers();
     label.clear();
+  }
+
+  function aktifkan(id, marker) {
+    bersihkan();
+    idAktif = id;
+    markerAktif = marker;
+    marker.on("move add remove", perbarui);
   }
 
   map.on("click", bersihkan);
@@ -174,16 +231,14 @@ function pasangJarakAntarPin(map, markersRef) {
     pilih(id) {
       const sumber = markersRef.current.get(id);
       if (!sumber || sumber.deleted) return false;
-      bersihkan();
-      idAktif = id;
+      aktifkan(id, sumber.marker);
       gambar();
       return true;
     },
     mulaiGeser(id) {
       const sumber = markersRef.current.get(id);
       if (!sumber || sumber.deleted) return;
-      bersihkan();
-      idAktif = id;
+      aktifkan(id, sumber.marker);
       asal = { lat: sumber.lat, lng: sumber.lng };
       menggeser = true;
       perbarui();
