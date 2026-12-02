@@ -455,17 +455,22 @@ aside .overflow-x-auto::-webkit-scrollbar-thumb:hover, .category-dropdown-scroll
 .peta-ukur-aktif .leaflet-popup-pane { pointer-events: none; }
 
 .leaflet-tooltip.peta-jarak-label {
-  background: #eff6ff;
-  border: 1px solid #60a5fa;
-  border-radius: 9999px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
   color: #1e3a8a;
-  font: 700 11px/1.2 system-ui, sans-serif;
-  padding: 2px 6px;
+  font: 800 12px/16px system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  padding: 0;
   pointer-events: none;
 }
+.peta-jarak-label span {
+  display: block;
+  white-space: nowrap;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3px #fff;
+}
 .leaflet-tooltip.peta-jarak-label-geser {
-  background: #f5f3ff;
-  border-color: #a78bfa;
   color: #5b21b6;
 }
 .peta-jarak-siluet span {

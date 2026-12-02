@@ -114,7 +114,7 @@ const AssetGalleryView = memo(({
     overscan: 3,
     getItemKey: (index) => rows[index]?.[0]?.id ?? `row-${index}`,
   });
-  useJangkarDaftarAset({ daftarkan: daftarkanGulir, nama: "galeri", assets, virtualizer, columns, onVisibleAssets });
+  useJangkarDaftarAset({ daftarkan: daftarkanGulir, nama: "galeri", assets, virtualizer, columns, onVisibleAssets, siap: containerWidth > 0 });
 
   // Re-measure virtual rows when the computed ROW_HEIGHT changes (container
   // resize / column breakpoint change) so cards don't overlap or stack

@@ -11,7 +11,8 @@ test("toolbar tidak mendapat callback arrow baru pada tiap render halaman", () =
   expect(TOOLBAR).toContain("onCetakStiker={handleCetakStiker}");
   // Toolbar hanya mengubah state filter/urutan; pemiliknya yang memuat ulang.
   expect(TOOLBAR).not.toContain("refreshData=");
-  expect(HALAMAN).toMatch(/const handleMapToggle = useCallback\(\(\) => setMapOpen\(p => !p\), \[\]\)/);
+  expect(HALAMAN).toMatch(/const handleMapToggle = useCallback\(\(\) => \{\s*simpanTampilan\(\);\s*setMapOpen\(p => !p\);\s*\}, \[simpanTampilan\]\)/);
+  expect(TOOLBAR).toContain("setViewMode={gantiViewMode}");
   expect(HALAMAN).toMatch(/const handleCetakStiker = useCallback\(\(\) => setStikerOpen\(true\), \[\]\)/);
 });
 

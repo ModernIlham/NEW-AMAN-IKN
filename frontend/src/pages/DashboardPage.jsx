@@ -297,11 +297,26 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   const [groupsCount, setGroupsCount] = useState(null);
   const [mapOpen, setMapOpen] = useState(false);
   const [asetTujuanPeta, setAsetTujuanPeta] = useState(null);
-  const handleMapToggle = useCallback(() => setMapOpen(p => !p), []);
+  const [viewMode, setViewMode] = useState('list');
+  const mainContentRef = useRef(null);
+  const daftarContentRef = useRef(null);
+  const { daftarkan: daftarkanGulir, rekamPosisi, simpanTampilan } = usePosisiDaftarAset(
+    mainContentRef, daftarContentRef, mapOpen ? null : viewMode,
+  );
+  const handleMapToggle = useCallback(() => {
+    simpanTampilan();
+    setMapOpen(p => !p);
+  }, [simpanTampilan]);
   const bukaLokasiAset = useCallback((asset) => {
+    simpanTampilan();
     setAsetTujuanPeta(asset);
     setMapOpen(true);
-  }, []);
+  }, [simpanTampilan]);
+  const gantiViewMode = useCallback((mode) => {
+    if (mode !== viewMode) simpanTampilan();
+    setViewMode(mode);
+    setMapOpen(false);
+  }, [simpanTampilan, viewMode]);
   const [shareMapOpen, setShareMapOpen] = useState(false); // dialog Bagikan Peta Kolaboratif
   // Lingkup yang dibagikan, DIBEKUKAN saat tombol Bagikan ditekan. Kalau
   // dialog membacanya langsung dari peta, mengubah filter selagi dialog
@@ -317,10 +332,6 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     if (mapOpen) setMapEverOpened(true);
     else setAsetTujuanPeta(null);
   }, [mapOpen]);
-  const [viewMode, setViewMode] = useState('list');
-  const mainContentRef = useRef(null);
-  const daftarContentRef = useRef(null);
-  const { daftarkan: daftarkanGulir, rekamPosisi } = usePosisiDaftarAset(mainContentRef, daftarContentRef);
   const viewModeRef = useRef(viewMode);
   viewModeRef.current = viewMode;
   const [auditOpen, setAuditOpen] = useState(false);
@@ -1752,7 +1763,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
               onCetakStiker={handleCetakStiker} selectedCount={selectedAssets.size}
               assetsCount={assets.length} filters={filters} filterOptions={filterOptions} opsiEselon={opsiEselon} handleAdvancedFilterChange={handleAdvancedFilterChange}
               resetAdvancedFilters={resetAdvancedFilters} handleCategoryReset={handleCategoryReset}
-              viewMode={viewMode} setViewMode={setViewMode}
+              viewMode={viewMode} setViewMode={gantiViewMode}
               inventoryMode={inventoryMode} setInventoryMode={setInventoryMode}
               onRefreshData={onRefreshData} refreshing={refreshing}
             />
