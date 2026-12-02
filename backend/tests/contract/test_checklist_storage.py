@@ -72,6 +72,28 @@ async def test_flag_on_all_readers_full_get_old_put_and_sentinel_patch(contract,
     assert saved["document_checklist"][0]["documents"][0]["id"] == first["documents"][0]["id"]
 
 
+async def test_put_retry_after_lost_response_does_not_repeat_asset_or_media_write(contract, monkeypatch):
+    monkeypatch.setenv("AMAN_CHECKLIST_GRIDFS_WRITE", "1")
+    aid = await create(contract)
+    path = "/api/assets/" + aid
+    current = (await contract.http.get(path, headers=contract.headers["a"])).json()
+    body = {key: current[key] for key in payload()}
+    body["asset_name"] = "Perubahan offline dengan dokumen"
+    body["document_checklist"][0]["documents"][0]["data"] = inline(SIGNED + b"\nnew", "application/pdf")
+    headers = {**contract.headers["a"], "If-Match": "1", "Idempotency-Key": uuid.uuid4().hex}
+
+    assert (await contract.http.put(path, json=body, headers=headers)).status_code == 200
+    committed = await contract.db.assets.find_one({"id": aid})
+    # Same key, version, and bytes after losing the first HTTP response.
+    replay = await contract.http.put(path, json=body, headers=headers)
+    assert replay.status_code == 200 and replay.json()["id"] == aid and replay.json()["version"] == 2
+    assert await contract.db.assets.find_one({"id": aid}) == committed
+
+    other = {**headers, "Idempotency-Key": uuid.uuid4().hex}
+    stale = await contract.http.put(path, json=body, headers=other)
+    assert stale.status_code == 409 and stale.json()["detail"]["current_version"] == 2
+
+
 async def test_flag_on_export_photo_links_and_metadata_legacy_shape(contract, monkeypatch):
     monkeypatch.setenv("AMAN_CHECKLIST_GRIDFS_WRITE", "1")
     aid = await create(contract)

@@ -2227,15 +2227,21 @@ async def get_asset_bast(asset_id: str, request: Request,
 @assets_router.put("/assets/{asset_id}", response_model=AssetResponse)
 async def update_asset(asset_id: str, asset: AssetCreate, request: Request,
                        _user: dict = Depends(require_writer)):
-    """Update an existing asset. Supports OCC via If-Match header (expected version).
-    Returns 409 Conflict if another user modified the asset in the meantime."""
+    """Update an asset with optional If-Match and Idempotency-Key headers."""
     existing = await db.assets.find_one({"id": asset_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Aset tidak ditemukan")
+    await pastikan_akses_aset(_user, existing)
+
+    raw_key = request.headers.get("Idempotency-Key", "").strip()
+    idem_key = kunci_idem(f"asset-put:{asset_id}:{raw_key}", _user) if raw_key else ""
+    if idem_key:
+        cached = await get_idempotent_response(idem_key)
+        if cached and cached.get("response"):
+            return await _respons_aset_terverifikasi(cached["response"], _user, replay=True)
 
     # Kegiatan yang sudah disahkan terkunci — cek activity asal DAN tujuan
     # (bila aset dipindah antar kegiatan lewat PUT).
-    await pastikan_akses_aset(_user, existing)
     # Klien lama belum mengenal field desain: PUT-nya tidak menghapus desain.
     _pin = {"marker_pin": asset.marker_pin if "marker_pin" in asset.model_fields_set
             else existing.get("marker_pin", "")}
@@ -2248,6 +2254,15 @@ async def update_asset(asset_id: str, asset: AssetCreate, request: Request,
         await ensure_activity_not_sealed(asset.activity_id)
     await _enforce_pegawai_terdaftar(asset.pengguna_nip,
                                      existing.get("pengguna_nip"))
+
+    if idem_key:
+        claim = await reserve_idempotency_key(idem_key)
+        if claim == "done":
+            cached = await get_idempotent_response(idem_key)
+            if cached and cached.get("response"):
+                return await _respons_aset_terverifikasi(cached["response"], _user, replay=True)
+        if claim != "new":
+            raise HTTPException(409, "Permintaan dengan kunci idempotensi ini sedang diproses, coba lagi sebentar")
 
     # --- Optimistic Concurrency Control (OCC) ---
     # Client sends If-Match header with the version they loaded. If server has a
@@ -2508,7 +2523,10 @@ async def update_asset(asset_id: str, asset: AssetCreate, request: Request,
     jadwalkan_sync("assets", updated_asset)
     # Real-time notification
     await notify_asset_change(asset.activity_id, "asset_updated", {"id": asset_id, "asset_code": asset.asset_code, "asset_name": asset.asset_name}, audit_user, user_id=audit_user_id)
-    return await _respons_aset_terverifikasi(updated_asset, _user)
+    response = await _respons_aset_terverifikasi(updated_asset, _user)
+    if idem_key:
+        await store_idempotent_response(idem_key, response.model_dump(mode="json"), 200)
+    return response
 
 
 # Fields that can be patched individually

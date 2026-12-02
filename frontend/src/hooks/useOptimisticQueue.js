@@ -173,7 +173,10 @@ export function useOptimisticQueue(options) {
       const result = ticket.isEdit
         ? await axiosLargeUpload[ticket.usePatch ? "patch" : "put"](`${API}/assets/${ticket.editId}`, ticket.payload, config)
         : await axiosLargeUpload.post(`${API}/assets`, ticket.payload, config);
-      if (!result?.data?.id) throw new Error("Respons simpan tidak lengkap. Antrean tetap tersimpan untuk dicoba kembali.");
+      if (typeof result?.data?.id !== "string" || !result.data.id ||
+          (ticket.isEdit && result.data.id !== ticket.editId)) {
+        throw new Error("Respons simpan tidak sesuai. Antrean tetap tersimpan untuk dicoba kembali.");
+      }
       // Ack and dependent scalar version advance are ONE local transaction.
       if (await acknowledgeOperation(ticket, result?.data)) await refresh();
     } catch (error) {
@@ -218,10 +221,12 @@ export function useOptimisticQueue(options) {
   }, [refresh]);
 
   const pump = useCallback(async () => {
-    if (pumping.current || !mounted.current || !owner || owner !== idPenggunaAktif() || !navigator.onLine) return;
+    const canSend = () => mounted.current && owner && owner === idPenggunaAktif() && navigator.onLine;
+    if (pumping.current || !canSend() || !pendingRef.current.length) return;
     pumping.current = true;
     try {
-      while (mounted.current && active.current.size < MAX_CONCURRENT) {
+      if (!await checkReachable()) return;
+      while (canSend() && active.current.size < MAX_CONCURRENT) {
         const ticket = await claimOperation(owner, worker.current);
         if (!ticket) break;
         // processTicket registers itself synchronously before its first await.
@@ -326,7 +331,7 @@ export function useOptimisticQueue(options) {
       busy = true;
       try {
         await refresh();
-        if (!cancelled && pendingRef.current.length && await checkReachable()) await pump();
+        if (!cancelled) await pump();
       } catch (error) { storageError(error); }
       finally { busy = false; }
     };

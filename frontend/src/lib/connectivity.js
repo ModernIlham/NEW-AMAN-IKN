@@ -15,8 +15,8 @@ const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 export const REACHABILITY_RETRY_MS = 10000;
 
 /**
- * Returns true only if the backend answers /api/health within `timeoutMs`.
- * Never throws — any failure (timeout, DNS, non-2xx) resolves to false.
+ * Require the health endpoint's JSON response so a captive portal returning
+ * HTTP 200 does not trigger a replay. Errors and timeouts resolve to false.
  * @param {number} timeoutMs - Abort the probe after this many ms (default 3s).
  */
 export async function checkReachable(timeoutMs = 3000) {
@@ -29,7 +29,7 @@ export async function checkReachable(timeoutMs = 3000) {
       cache: "no-store",
       signal: controller.signal,
     });
-    return res.ok;
+    return res.ok && (await res.json())?.ok === true;
   } catch {
     return false;
   } finally {

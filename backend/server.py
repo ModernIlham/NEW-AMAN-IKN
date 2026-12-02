@@ -326,7 +326,7 @@ async def api_health_check():
     pembacaan status pemeliharaan ber-cache 3 detik di middleware (C30).
 
     SENGAJA TIDAK dikecualikan dari mode pemeliharaan: connectivity.js
-    hanya melihat `res.ok`, jadi 503 di sinilah satu-satunya cara memberi
+    memeriksa status HTTP dan `{ "ok": true }`; 503 di sini memberi
     tahu PWA untuk menahan antrean simpan luringnya selama restore —
     "memperbaikinya" agar selalu 200 membuat flushPending menembakkan
     seluruh antrean ke server yang 503."""
