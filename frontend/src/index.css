@@ -473,6 +473,38 @@ aside .overflow-x-auto::-webkit-scrollbar-thumb:hover, .category-dropdown-scroll
 .leaflet-tooltip.peta-jarak-label-geser {
   color: #5b21b6;
 }
+.peta-jarak-jangkar { pointer-events: none; }
+.peta-jarak-kontrol {
+  position: absolute;
+  top: calc(-1 * var(--peta-jarak-atas-ikon, 34px));
+  left: var(--peta-jarak-geser-x, 0px);
+  transform: translate(-50%, -100%);
+  display: grid;
+  grid-template-columns: 28px 24px 28px;
+  align-items: center;
+  width: max-content;
+  border: 1px solid #93c5fd;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 4px #0f172a40;
+  color: #1e3a8a;
+  font: 700 12px/1 system-ui, sans-serif;
+  text-align: center;
+  pointer-events: auto;
+}
+.peta-jarak-kontrol.peta-jarak-kontrol-bawah { top: 12px; transform: translateX(-50%); }
+.peta-jarak-kontrol button {
+  width: 28px;
+  height: 28px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 6px;
+  font: 700 17px/1 system-ui, sans-serif;
+}
+.peta-jarak-kontrol button:hover:not(:disabled) { background: #dbeafe; }
+.peta-jarak-kontrol button:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+.peta-jarak-kontrol button:disabled { color: #64748b; opacity: .65; }
 .peta-jarak-siluet span {
   display: block;
   width: 20px;
