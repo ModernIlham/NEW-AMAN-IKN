@@ -81,40 +81,65 @@ function pasangJarakAntarPin(map, markersRef) {
 
     function tampilkanLabel({ id, posisi: ujung, meter }, geser = false) {
       const akhir = map.latLngToContainerPoint(ujung);
-      const x = (awal.x + akhir.x) / 2;
-      let y = (awal.y + akhir.y) / 2 + 12;
-      if (menggeser && !geser && (x < 0 || y < 0 || x > ukuran.x || y > ukuran.y)) return;
+      const dx = akhir.x - awal.x;
+      const dy = akhir.y - awal.y;
+      const tengahX = awal.x + dx / 2;
+      const tengahY = awal.y + dy / 2;
+      if (menggeser && !geser && (tengahX < 0 || tengahY < 0 || tengahX > ukuran.x || tengahY > ukuran.y)) return;
 
+      let sudut = Math.atan2(dy, dx);
+      if (sudut > Math.PI / 2) sudut -= Math.PI;
+      if (sudut < -Math.PI / 2) sudut += Math.PI;
+      const cos = Math.cos(sudut);
+      const sin = Math.sin(sudut);
       const teks = `${geser ? "Geser " : ""}${formatJarakPin(meter)}`;
-      const separuhLebar = teks.length * 3.5 + 7;
-      const bertindih = () => kotakLabel.some((k) => (
-        Math.abs(k.x - x) < k.separuhLebar + separuhLebar && Math.abs(k.y - y) < 22
-      ));
-      if (menggeser && !geser && bertindih()) return;
-      while (bertindih()) y += 22;
-      kotakLabel.push({ x, y, separuhLebar });
+      const setengahPanjang = teks.length * 3.8 + 4;
+      const setengahTinggi = 10;
+      const lebar = Math.abs(cos) * setengahPanjang + Math.abs(sin) * setengahTinggi;
+      const tinggi = Math.abs(sin) * setengahPanjang + Math.abs(cos) * setengahTinggi;
+      const muat = ({ x, y }) => (
+        x >= lebar && x <= ukuran.x - lebar && y >= tinggi && y <= ukuran.y - tinggi
+        && !kotakLabel.some((k) => Math.abs(k.x - x) < k.lebar + lebar && Math.abs(k.y - y) < k.tinggi + tinggi)
+      );
+      // Cari tempat sepanjang ruas sebelum menggeser label ke samping.
+      const ruangGeser = Math.max(0, 0.5 - (setengahPanjang + 8) / Math.hypot(dx, dy));
+      const kandidat = (ruangGeser ? [0, -0.6, 0.6, -1, 1] : [0]).map((f) => ({
+        x: tengahX + dx * ruangGeser * f, y: tengahY + dy * ruangGeser * f,
+      }));
+      let letak = kandidat.find(muat);
+      if (!letak && (!menggeser || geser)) {
+        const langkah = 2 * (Math.abs(sin) * lebar + Math.abs(cos) * tinggi);
+        letak = [1, -1, 2, -2, 3, -3].map((n) => ({
+          x: tengahX - sin * langkah * n, y: tengahY + cos * langkah * n,
+        })).find(muat);
+      }
+      if (!letak) return;
+      const { x, y } = letak;
+      kotakLabel.push({ x, y, lebar, tinggi });
 
       const latLng = map.containerPointToLatLng([x, y]);
+      const rotasi = `rotate(${sudut}rad)`;
       let item = label.get(id);
       if (!item) {
+        const tulisan = document.createElement("span");
+        tulisan.textContent = teks;
+        tulisan.style.transform = rotasi;
         const tip = L.tooltip({
           className: geser ? "peta-jarak-label peta-jarak-label-geser" : "peta-jarak-label",
           direction: "center", interactive: false, opacity: 1,
-        }).setLatLng(latLng).setContent(teks).addTo(lapis);
-        item = { tip, teks };
+        }).setLatLng(latLng).setContent(tulisan).addTo(lapis);
+        item = { tip, tulisan };
         label.set(id, item);
       } else {
+        if (item.tulisan.textContent !== teks) item.tulisan.textContent = teks;
+        item.tulisan.style.transform = rotasi;
         item.tip.setLatLng(latLng);
-        if (item.teks !== teks) {
-          item.tip.setContent(teks);
-          item.teks = teks;
-        }
       }
       labelTampil.add(id);
     }
 
     if (jejak > 0) tampilkanLabel({ id: idAktif, posisi: asal, meter: jejak }, true);
-    for (const ruas of hasil) {
+    for (const ruas of menggeser ? hasil : [...hasil].reverse()) {
       if (labelTampil.size >= MAKS_LABEL) break;
       tampilkanLabel(ruas);
     }

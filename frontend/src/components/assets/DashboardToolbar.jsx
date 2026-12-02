@@ -251,17 +251,19 @@ const DashboardToolbar = memo(function DashboardToolbar({
             {viewMode !== undefined && setViewMode && (
               <div className="flex flex-shrink-0 bg-muted rounded-lg p-0.5 gap-0.5" data-testid="view-mode-toggle">
                 <button
-                  className={`flex items-center gap-1 py-1 rounded-md text-xs font-medium transition-all ${tampil("tampilan") ? "px-2.5" : "px-2"} ${viewMode === 'list' ? 'bg-card text-blue-600 shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+                  className={`flex items-center gap-1 py-1 rounded-md text-xs font-medium transition-all ${tampil("tampilan") ? "px-2.5" : "px-2"} ${!mapOpen && viewMode === 'list' ? 'bg-card text-blue-600 shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
                   onClick={() => setViewMode('list')}
                   title="Tampilan daftar"
+                  aria-pressed={!mapOpen && viewMode === 'list'}
                   data-testid="view-mode-list"
                 >
                   <List className="w-3.5 h-3.5" />{tampil("tampilan") && <span>List</span>}
                 </button>
                 <button
-                  className={`flex items-center gap-1 py-1 rounded-md text-xs font-medium transition-all ${tampil("tampilan") ? "px-2.5" : "px-2"} ${viewMode === 'gallery' ? 'bg-card text-blue-600 shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+                  className={`flex items-center gap-1 py-1 rounded-md text-xs font-medium transition-all ${tampil("tampilan") ? "px-2.5" : "px-2"} ${!mapOpen && viewMode === 'gallery' ? 'bg-card text-blue-600 shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
                   onClick={() => setViewMode('gallery')}
                   title="Tampilan galeri"
+                  aria-pressed={!mapOpen && viewMode === 'gallery'}
                   data-testid="view-mode-gallery"
                 >
                   <LayoutGrid className="w-3.5 h-3.5" />{tampil("tampilan") && <span>Galeri</span>}
@@ -353,18 +355,18 @@ const DashboardToolbar = memo(function DashboardToolbar({
           {viewMode !== undefined && setViewMode && (
             <div className="flex bg-muted rounded-lg p-0.5 gap-0.5 flex-shrink-0" data-testid="view-mode-toggle-mobile">
               <button
-                className={`min-h-0 min-w-0 h-8 w-8 flex items-center justify-center rounded-md transition-colors ${viewMode === 'list' ? 'bg-card text-blue-600 shadow-sm' : 'text-muted-foreground'}`}
+                className={`min-h-0 min-w-0 h-8 w-8 flex items-center justify-center rounded-md transition-colors ${!mapOpen && viewMode === 'list' ? 'bg-card text-blue-600 shadow-sm' : 'text-muted-foreground'}`}
                 onClick={() => setViewMode('list')}
                 aria-label="Tampilan daftar"
-                aria-pressed={viewMode === 'list'}
+                aria-pressed={!mapOpen && viewMode === 'list'}
               >
                 <List className="w-4 h-4" />
               </button>
               <button
-                className={`min-h-0 min-w-0 h-8 w-8 flex items-center justify-center rounded-md transition-colors ${viewMode === 'gallery' ? 'bg-card text-blue-600 shadow-sm' : 'text-muted-foreground'}`}
+                className={`min-h-0 min-w-0 h-8 w-8 flex items-center justify-center rounded-md transition-colors ${!mapOpen && viewMode === 'gallery' ? 'bg-card text-blue-600 shadow-sm' : 'text-muted-foreground'}`}
                 onClick={() => setViewMode('gallery')}
                 aria-label="Tampilan galeri"
-                aria-pressed={viewMode === 'gallery'}
+                aria-pressed={!mapOpen && viewMode === 'gallery'}
               >
                 <LayoutGrid className="w-4 h-4" />
               </button>

@@ -51,7 +51,7 @@ const VirtualizedMobileCards = memo(({
     // baris tak "tertukar" antar-aset saat daftar berubah (mis. setelah filter).
     getItemKey: (index) => assets[index]?.id ?? `row-${index}`,
   });
-  useJangkarDaftarAset({ daftarkan: daftarkanGulir, nama: "mobile", assets, virtualizer, onVisibleAssets });
+  useJangkarDaftarAset({ daftarkan: daftarkanGulir, nama: "mobile", assets, virtualizer, onVisibleAssets, tinggiDinamis: true });
 
   // Re-measure HANYA saat LEBAR container berubah (rotasi HP / resize), BUKAN
   // tiap `assets` berubah. Sebelumnya `virtualizer.measure()` dipanggil blanket
