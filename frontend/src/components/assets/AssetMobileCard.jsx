@@ -352,25 +352,20 @@ const AssetMobileCard = memo(({ asset, editId, onEdit, onDelete, onOpenKartu, on
                 )}
               </div>
             </div>
-            {/* Row 2: Category & Location — no fixed max-w caps: each item is a
-                min-w-0 flex child so the full text shows while there is room,
-                wraps to the next line where natural (flex-wrap), and only
-                truncates when a single value exceeds the whole row width. */}
-            <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground flex-wrap">
-              <span className="flex items-center gap-1 min-w-0" data-testid={`card-nama-${asset.id}`}>
+            <div className="flex flex-col items-start gap-1 mt-1 text-xs text-muted-foreground">
+              <span className="flex items-center gap-1 min-w-0 max-w-full" data-testid={`card-nama-${asset.id}`}>
                 <BadgeDraf assetId={asset.id} className="shrink-0" />
                 <span className="truncate min-w-0">{asset.asset_name}</span>
               </span>
-              <LokasiAset asset={asset} onOpenMap={onOpenMap} />
-            </div>
-            {/* Row 3: Eselon, Price, Stiker — same flexible layout as row 2 */}
-            <div className="flex items-center gap-2 mt-1 text-xs flex-wrap">
               {asset.eselon1 && (
-                <span className="flex items-center gap-0.5 text-muted-foreground min-w-0">
+                <span className="flex items-center gap-0.5 min-w-0 max-w-full">
                   <Briefcase className="w-3 h-3 text-muted-foreground flex-shrink-0" />
                   <span className="truncate min-w-0">{asset.eselon1}</span>
                 </span>
               )}
+              <LokasiAset asset={asset} onOpenMap={onOpenMap} />
+            </div>
+            <div className="flex items-center gap-2 mt-1 text-xs flex-wrap">
               {priceFormatted && (
                 <span className="text-blue-600 font-medium whitespace-nowrap flex-shrink-0">
                   Rp {priceFormatted}
