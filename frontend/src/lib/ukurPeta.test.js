@@ -1,6 +1,6 @@
 import {
   JARI_BUMI_M, jarakMeter, panjangJalurMeter, luasMeterPersegi,
-  formatJarak, formatLuas, ringkasUkur,
+  formatJarak, formatJarakPin, formatLuas, ringkasUkur,
 } from "./ukurPeta";
 
 // Toleransi relatif: model bola vs elipsoid WGS84 berbeda ~0,3%; yang diuji di
@@ -108,6 +108,17 @@ describe("formatJarak", () => {
     expect(formatJarak(-5)).toBe("0 m");
     expect(formatJarak(undefined)).toBe("0 m");
   });
+});
+
+test.each([
+  [0, "0 cm"],
+  [0.123, "12,3 cm"],
+  [0.999, "99,9 cm"],
+  [1, "1,00 m"],
+  [999, "999,0 m"],
+  [1000, "1,00 km"],
+])("formatJarakPin mengubah %s meter menjadi %s", (meter, teks) => {
+  expect(formatJarakPin(meter)).toBe(teks);
 });
 
 describe("formatLuas", () => {

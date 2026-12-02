@@ -454,6 +454,31 @@ aside .overflow-x-auto::-webkit-scrollbar-thumb:hover, .category-dropdown-scroll
 .peta-ukur-aktif .leaflet-marker-pane,
 .peta-ukur-aktif .leaflet-popup-pane { pointer-events: none; }
 
+.leaflet-tooltip.peta-jarak-label {
+  background: #eff6ff;
+  border: 1px solid #60a5fa;
+  border-radius: 9999px;
+  color: #1e3a8a;
+  font: 700 11px/1.2 system-ui, sans-serif;
+  padding: 2px 6px;
+  pointer-events: none;
+}
+.leaflet-tooltip.peta-jarak-label-geser {
+  background: #f5f3ff;
+  border-color: #a78bfa;
+  color: #5b21b6;
+}
+.peta-jarak-siluet span {
+  display: block;
+  width: 20px;
+  height: 20px;
+  margin: 0 auto;
+  background: rgb(124 58 237 / 30%);
+  border: 2px dashed #7c3aed;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+}
+
 /* LABEL NAMA ASET DI PETA — tulisan telanjang, bukan balon tooltip.
 
    SELEKTORNYA WAJIB DUA KELAS. `leaflet.css` diimpor DI DALAM komponen peta
