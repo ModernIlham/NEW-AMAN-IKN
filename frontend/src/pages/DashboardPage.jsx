@@ -297,10 +297,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   const [groupsCount, setGroupsCount] = useState(null);
   const [mapOpen, setMapOpen] = useState(false);
   const [asetTujuanPeta, setAsetTujuanPeta] = useState(null);
-  const handleMapToggle = useCallback(() => {
-    setAsetTujuanPeta(null);
-    setMapOpen(p => !p);
-  }, []);
+  const handleMapToggle = useCallback(() => setMapOpen(p => !p), []);
   const bukaLokasiAset = useCallback((asset) => {
     setAsetTujuanPeta(asset);
     setMapOpen(true);
@@ -316,7 +313,10 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   // dipertahankan tanpa refetch dari awal saat bolak-balik mode/seleksi. Data
   // terbaru diambil hanya lewat tombol "Muat Ulang" di peta.
   const [mapEverOpened, setMapEverOpened] = useState(false);
-  useEffect(() => { if (mapOpen) setMapEverOpened(true); }, [mapOpen]);
+  useEffect(() => {
+    if (mapOpen) setMapEverOpened(true);
+    else setAsetTujuanPeta(null);
+  }, [mapOpen]);
   const [viewMode, setViewMode] = useState('list');
   const mainContentRef = useRef(null);
   const daftarContentRef = useRef(null);
