@@ -87,6 +87,13 @@ export function formatJarak(meter) {
   return `${(m / 1000).toLocaleString("id-ID", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km`;
 }
 
+const formatSentimeter = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 });
+
+export function formatJarakPin(meter) {
+  if (meter >= 0 && meter < 1) return `${formatSentimeter.format(meter * 100)} cm`;
+  return formatJarak(meter);
+}
+
 /**
  * Format luas, dengan HEKTAR sebagai satuan tambahan.
  *

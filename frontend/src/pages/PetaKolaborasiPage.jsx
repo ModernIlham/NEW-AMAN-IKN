@@ -34,6 +34,7 @@ import {
   Popover, PopoverContent, PopoverTrigger,
 } from "../components/ui/popover";
 import { useUkurPeta } from "../hooks/useUkurPeta";
+import { useJarakAntarPin } from "../hooks/useJarakAntarPin";
 import SaringanPetaDicari, { PilihanFilter } from "../components/assets/SaringanPetaDicari";
 import {
   SEMUA, daftarGrup, daftarNilai as nilaiUnik, hitungFilterAktif, saringAset, togglePilihanSaringan,
@@ -400,6 +401,7 @@ export default function PetaKolaborasiPage() {
 
   const bolehGeserAsli = !!data?.boleh_tambah_titik;
   const geserAktif = gembokBuka && bolehGeserAsli && modeGeser === MODE_GESER.ASLI;
+  const jarakPinRef = useJarakAntarPin(mapRef, markersRef, gembokBuka && bolehGeserAsli && !ukurOn);
   const geserAktifRef = useRef(false);
   useEffect(() => { geserAktifRef.current = geserAktif; }, [geserAktif]);
 
@@ -637,11 +639,11 @@ export default function PetaKolaborasiPage() {
       const existing = markersRef.current.get(key);
       if (existing) {
         existing.point = point;
-        if (existing.lat !== latlng[0] || existing.lng !== latlng[1]) {
+        if (!jarakPinRef.current?.sedangDigeser(key) && (existing.lat !== latlng[0] || existing.lng !== latlng[1])) {
           existing.marker.setLatLng(latlng);
-          existing.lat = latlng[0]; existing.lng = latlng[1];
           layer.refreshClusters?.(existing.marker);
         }
+        existing.lat = latlng[0]; existing.lng = latlng[1];
         if (existing.iconKey !== iconKey) {
           existing.color = color; existing.badge = badge; existing.iconKey = iconKey;
           existing.marker.setIcon(buildIcon(existing));
@@ -664,8 +666,18 @@ export default function PetaKolaborasiPage() {
       const m = L.marker(latlng, { icon: buildIcon(entry), draggable: bisaGeser });
       entry.marker = m;
       entry.draggable = bisaGeser;
-      m.on("click", () => klik(entry));
+      m.on("click", () => {
+        const adaPengukuran = jarakPinRef.current?.pilih(key);
+        if (!adaPengukuran || (jenis === "titik" && moderasiRef.current && bolehModerasiRef.current)) klik(entry);
+        else setDipilih(null);
+      });
       if (jenis === "aset") {
+        m.on("dragstart", () => {
+          if (!jarakPinRef.current) return;
+          setDipilih(null);
+          jarakPinRef.current.mulaiGeser(key);
+        });
+        m.on("drag", () => jarakPinRef.current?.saatGeser(key));
         m.on("dragend", () => {
           const ll = m.getLatLng();
           // Marker asli SELALU kembali ke tempatnya: yang tersimpan cuma
@@ -677,6 +689,7 @@ export default function PetaKolaborasiPage() {
             kirimGeserRef.current?.(aset, ll.lat, ll.lng, olehNama);
           });
           kembalikan();
+          jarakPinRef.current?.selesaiGeser(key);
         });
       }
       layer.addLayer(m);
@@ -697,11 +710,12 @@ export default function PetaKolaborasiPage() {
     for (const [key, entry] of Array.from(markersRef.current.entries())) {
       if (!seen.has(key)) { layer.removeLayer(entry.marker); markersRef.current.delete(key); }
     }
+    jarakPinRef.current?.perbarui();
     if (!fitOnceRef.current && bounds.length) {
       try { map.fitBounds(L.latLngBounds(bounds), { padding: [40, 40], maxZoom: 18 }); } catch { /* noop */ }
       fitOnceRef.current = true;
     }
-  }, [data, asetTampil, komentarCount, bukaDetailAset, bukaDetailTitik, toggleTerpilih, buildIcon, markerStyle, geserAktif]);
+  }, [data, asetTampil, komentarCount, bukaDetailAset, bukaDetailTitik, toggleTerpilih, buildIcon, markerStyle, geserAktif, jarakPinRef]);
 
   // ── Bayangan usulan geser: garis PUTUS-PUTUS + marker TRANSPARAN ──────
   // Mandat pemilik: "berikan garis putus putus tempat marker asli peta dengan
@@ -862,7 +876,8 @@ export default function PetaKolaborasiPage() {
     if (old) map.removeLayer(old);
     next.addTo(map);
     layerRef.current = next;
-  }, []);
+    jarakPinRef.current?.perbarui();
+  }, [jarakPinRef]);
 
   // Ganti filter → pusatkan ulang peta ke subset (reset flag fit).
   const changeStatus = useCallback((v) => { setStatusFilter(prev => togglePilihanSaringan(prev, v)); fitOnceRef.current = false; }, []);
@@ -1183,7 +1198,7 @@ export default function PetaKolaborasiPage() {
             aria-pressed={gembokBuka}
             aria-label={gembokBuka ? "Kunci geser marker" : "Buka kunci geser marker"}
             title={gembokBuka
-              ? "Geser AKTIF — ketuk untuk mengunci lagi"
+              ? "Klik pin untuk mengukur jarak, atau seret titik aset untuk mengusulkan perpindahan"
               : "Marker terkunci — ketuk untuk mulai menggeser titik"}
             className={`h-8 w-8 rounded-lg border flex items-center justify-center flex-shrink-0 transition-colors ${gembokBuka
               ? "border-teal-500 bg-teal-500/10 text-teal-600 dark:text-teal-400"

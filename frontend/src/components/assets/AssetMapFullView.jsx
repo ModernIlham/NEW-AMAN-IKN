@@ -34,6 +34,7 @@ import { jarakMeter as jarakMeterTitik, formatJarak } from "../../lib/ukurPeta";
 import PanelLapanganPeta, { buatTokoPosisi } from "./PanelLapanganPeta";
 import { useBackGuard } from "../../hooks/useBackGuard";
 import { useUkurPeta } from "../../hooks/useUkurPeta";
+import { useJarakAntarPin } from "../../hooks/useJarakAntarPin";
 import { useDenahSpasial } from "../../hooks/useDenahSpasial";
 import { useLapisanCitra } from "../../hooks/useLapisanCitra";
 import { pasangPetaDasar } from "../../lib/petaDasar";
@@ -378,6 +379,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
   // masih terbuka"). Hanya relevan bila pengguna memang boleh mengedit (canEdit).
   const [dragUnlocked, setDragUnlocked] = useState(false);
   const canDrag = canEdit && dragUnlocked;
+  const jarakPinRef = useJarakAntarPin(mapRef, markersRef, canDrag && visible && !ukurOn);
   // Mode Seleksi: klik/ketuk pin = pilih/lepas (bukan buka popup); Shift+seret
   // (PC) atau tombol "Pilih Area" (HP) = kotak seleksi. Hanya bila pemanggil
   // memberi onSelectionChange (butuh izin ubah). Terhubung ke selectedIds daftar.
@@ -754,7 +756,8 @@ const AssetMapFullView = memo(function AssetMapFullView({
     if (old) map.removeLayer(old);
     next.addTo(map);
     layerRef.current = next;
-  }, []);
+    jarakPinRef.current?.perbarui();
+  }, [jarakPinRef]);
 
   // KEEP-ALIVE: saat peta ditampilkan kembali (visible true) setelah sempat
   // disembunyikan (display:none), ukuran container Leaflet bisa 0 → hitung ulang
@@ -1280,6 +1283,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
             entry.marker.dragging?.disable?.();
             entry.draggable = false;
             entry.marker.closePopup();
+            jarakPinRef.current?.perbarui();
           } finally { del.disabled = false; }
         });
         aksi.appendChild(del);
@@ -1330,7 +1334,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
       el.appendChild(kotak);
     }
     return el;
-  }, []);
+  }, [jarakPinRef]);
 
   // Sinkronkan pin secara INKREMENTAL — tidak clearLayers() setiap perubahan,
   // supaya drag pin lain yang sedang berlangsung & popup terbuka tidak mati.
@@ -1370,8 +1374,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
 
       if (existing) {
         existing.row = row; // handler membaca entry.row → selalu data terbaru
-        const dragging = existing.marker.dragging && existing.marker.dragging.moving && existing.marker.dragging.moving();
-        if (!dragging && (existing.lat !== lat || existing.lng !== lng)) {
+        if (!jarakPinRef.current?.sedangDigeser(row.id) && (existing.lat !== lat || existing.lng !== lng)) {
           existing.marker.setLatLng([lat, lng]);
           layer.refreshClusters?.(existing.marker); // beri tahu cluster posisi berubah
         }
@@ -1404,10 +1407,14 @@ const AssetMapFullView = memo(function AssetMapFullView({
       });
       if (marker._openPopup) marker.off("click", marker._openPopup, marker);
       marker.on("click", () => {
+        const adaPengukuran = jarakPinRef.current?.pilih(row.id);
         if (selectModeRef.current && toggleOneRef.current) toggleOneRef.current(entry.row.id);
+        else if (adaPengukuran) marker.closePopup();
         else marker.openPopup();
       });
 
+      marker.on("dragstart", () => jarakPinRef.current?.mulaiGeser(row.id));
+      marker.on("drag", () => jarakPinRef.current?.saatGeser(row.id));
       marker.on("dragend", () => {
         const ll = marker.getLatLng();
         const newLat = ll.lat.toFixed(6);
@@ -1417,9 +1424,11 @@ const AssetMapFullView = memo(function AssetMapFullView({
         } catch {
           // Ditolak (baris terkunci / sedang dibuka di form) → kembalikan pin
           marker.setLatLng([entry.lat, entry.lng]);
+          jarakPinRef.current?.selesaiGeser(row.id);
           return;
         }
         entry.lat = parseFloat(newLat); entry.lng = parseFloat(newLng);
+        jarakPinRef.current?.selesaiGeser(row.id, true);
         layerRef.current?.refreshClusters?.(marker); // posisi baru → cluster diperbarui
         setRows((prev) => prev.map((r) => (r.id === entry.row.id
           ? { ...r, koordinat_latitude: newLat, koordinat_longitude: newLng }
@@ -1445,13 +1454,14 @@ const AssetMapFullView = memo(function AssetMapFullView({
       }
     }
 
+    jarakPinRef.current?.perbarui();
     if (bounds.length > 0 && !didFitRef.current) {
       didFitRef.current = true;
       // Batasi auto-fit di z19 (native OSM) agar tidak langsung buram;
       // pengguna dapat memperbesar manual hingga z22 untuk memisahkan pin.
       map.fitBounds(bounds, { padding: [30, 30], maxZoom: 19 });
     }
-  }, [displayRows, canEdit, canDrag, buildPopupEl, refreshRowVersion, selectedIds, markerStyle, komentarVersi]);
+  }, [displayRows, canEdit, canDrag, buildPopupEl, refreshRowVersion, selectedIds, markerStyle, komentarVersi, jarakPinRef]);
 
   // ── Label nama aset di samping marker ────────────────────────────────
   //
@@ -1820,7 +1830,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
             aria-label={dragUnlocked ? "Kunci geser marker" : "Buka kunci geser marker"}
             aria-pressed={dragUnlocked}
             title={dragUnlocked
-              ? "Geser marker AKTIF — ketuk untuk MENGUNCI (cegah geser tak sengaja)"
+              ? "Klik pin untuk mengukur jarak, atau seret untuk mengubah koordinat"
               : "Marker terkunci (aman dilihat) — ketuk untuk membuka & geser koordinat"}
             className={`h-9 rounded-lg border flex items-center gap-1 flex-shrink-0 ${
               petaTampil("kunci") ? "w-auto px-2.5 justify-start" : "w-9 justify-center"} ${
@@ -2372,7 +2382,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
         </div>
         {canEdit && (dragUnlocked ? (
           <span className="flex items-center gap-1 text-[10px] text-amber-700 dark:text-amber-300">
-            <Move className="w-3 h-3" />Geser AKTIF — seret pin untuk membetulkan koordinat (tersimpan otomatis). Ketuk 🔓 untuk mengunci.
+            <Move className="w-3 h-3" />Klik pin untuk mengukur jarak. Seret pin untuk mengubah koordinat dan menyimpannya otomatis.
           </span>
         ) : (
           <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
