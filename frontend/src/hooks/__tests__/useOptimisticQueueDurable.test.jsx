@@ -4,14 +4,19 @@ import { appendOperation } from "../../lib/saveOutbox";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import axios from "axios";
 import { useOptimisticQueue } from "../useOptimisticQueue";
+import { checkReachable } from "../../lib/connectivity";
 jest.mock("axios", () => {
   const upload = { post: jest.fn(), interceptors: { request: { use: () => {} } } };
   return { create: () => upload, upload };
 });
 jest.mock("../../lib/saveOutbox", () => ({ ...jest.requireActual("../../lib/saveOutbox"), appendOperation: jest.fn() }));
 jest.mock("sonner", () => ({ toast: { error: jest.fn() } }));
-jest.mock("../../lib/connectivity", () => ({ checkReachable: async () => false, REACHABILITY_RETRY_MS: 10000 }));
-beforeEach(async () => { await deleteDB("aman_save_queue"); localStorage.setItem("user", JSON.stringify({ id: "alice" })); });
+jest.mock("../../lib/connectivity", () => ({ checkReachable: jest.fn(), REACHABILITY_RETRY_MS: 10000 }));
+beforeEach(async () => {
+  await deleteDB("aman_save_queue");
+  localStorage.setItem("user", JSON.stringify({ id: "alice" }));
+  checkReachable.mockResolvedValue(true);
+});
 const item = { tempId: "test-create", payload: { asset_name: "Kursi", photos: ["foto"] }, isEdit: false };
 test("request server menunggu commit IDB; receipt lokal berbeda dari penyelesaian server", async () => {
   let commit;
@@ -64,4 +69,25 @@ test("kuota penuh memberi peringatan menetap dan callback, tanpa mengirim foto k
   expect(onKuotaPenuh).toHaveBeenCalledTimes(1);
   expect(toast.error).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ duration: Infinity }));
   expect(axios.upload.post).not.toHaveBeenCalled();
+});
+
+test("Wi-Fi aktif tanpa backend menahan unggahan; pulih setelah antrean dimuat ulang", async () => {
+  checkReachable.mockResolvedValue(false);
+  appendOperation.mockImplementation(jest.requireActual("../../lib/saveOutbox").appendOperation);
+  axios.upload.post.mockResolvedValue({ data: { id: "asset-confirmed", version: 1 } });
+  const first = renderHook(() => useOptimisticQueue({}));
+  await act(async () => { await first.result.current.enqueue(item).persisted; });
+  await waitFor(() => expect(first.result.current.syncStatuses[item.tempId]?.status).toBe("queued"));
+  await waitFor(() => expect(checkReachable).toHaveBeenCalled());
+  expect(axios.upload.post).not.toHaveBeenCalled();
+  first.unmount();
+
+  const onRowSynced = jest.fn();
+  const second = renderHook(() => useOptimisticQueue({ onRowSynced }));
+  await waitFor(() => expect(second.result.current.getPendingItems()[0]?.payload.photos).toEqual(["foto"]));
+  checkReachable.mockResolvedValue(true);
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  await waitFor(() => expect(onRowSynced).toHaveBeenCalledTimes(1));
+  expect(axios.upload.post).toHaveBeenCalledTimes(1);
+  expect(second.result.current.getPendingItems()).toEqual([]);
 });

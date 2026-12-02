@@ -9,7 +9,7 @@ jest.mock("axios", () => {
   return { create: () => upload, upload };
 });
 jest.mock("sonner", () => ({ toast: { error: jest.fn() } }));
-jest.mock("../../lib/connectivity", () => ({ checkReachable: async () => false, REACHABILITY_RETRY_MS: 10000 }));
+jest.mock("../../lib/connectivity", () => ({ checkReachable: async () => true, REACHABILITY_RETRY_MS: 10000 }));
 
 
 function tertunda() { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; }
@@ -65,6 +65,47 @@ test("409 idempotensi sedang diproses mengulang kunci identik tanpa konflik/reba
   expect(next[2].headers["Idempotency-Key"]).toBe(first[2].headers["Idempotency-Key"]);
   expect(next[2].headers["If-Match"]).toBe("5");
   await waitFor(() => expect(p.result.current.getPendingItems()).toHaveLength(0));
+});
+
+test.each([
+  ["koneksi putus sebelum respons", () => Promise.reject(new Error("Network Error"))],
+  ["API sementara menolak mutasi", () => Promise.reject({ response: { status: 503 } })],
+  ["respons menunjuk aset yang keliru", () => Promise.resolve({ data: { id: "other", version: 6 } })],
+])("%s mempertahankan foto dan kunci sampai konfirmasi sah", async (_label, firstResponse) => {
+  axios.upload.patch.mockImplementationOnce(firstResponse).mockResolvedValue({ data: { id: "a", version: 6 } });
+  const p = renderHook(() => useOptimisticQueue({}));
+  const edit = { ...item("Foto"), payload: { photo_ops: { add: ["foto"] } } };
+  let saving;
+  await act(async () => {
+    saving = p.result.current.enqueue(edit);
+    await saving.persisted;
+    await saving.catch(() => {});
+  });
+  expect(p.result.current.getPendingItems()[0].payload).toEqual(edit.payload);
+  act(() => p.result.current.flushPending());
+  await waitFor(() => expect(p.result.current.getPendingItems()).toHaveLength(0));
+  const [first, second] = axios.upload.patch.mock.calls;
+  expect(second.slice(0, 2)).toEqual(first.slice(0, 2));
+  expect(second[2].headers).toEqual(first[2].headers);
+});
+
+test.each([401, 403, 422, 423])("HTTP %s menyimpan muatan untuk tindakan pengguna", async status => {
+  axios.upload.patch.mockRejectedValueOnce({ response: { status } });
+  const p = renderHook(() => useOptimisticQueue({}));
+  const edit = { ...item("Perubahan tertunda"), payload: { photo_ops: { add: ["foto"] } } };
+  let saving;
+  await act(async () => {
+    saving = p.result.current.enqueue(edit);
+    await saving.persisted;
+    await saving.catch(() => {});
+  });
+  await waitFor(() => expect(p.result.current.syncStatuses.a).toMatchObject({ status: "failed", locked: true }));
+  expect(p.result.current.actionCount).toBe(1);
+  expect(p.result.current.getPendingItems()[0].payload).toEqual(edit.payload);
+
+  await act(async () => { p.result.current.flushPending(); });
+  expect(axios.upload.patch).toHaveBeenCalledTimes(1);
+  expect(p.result.current.getPendingItems()).toHaveLength(1);
 });
 
 test("batal menghapus mempertahankan foto; konfirmasi menghapus seluruh operasi satu aset sekali", async () => {

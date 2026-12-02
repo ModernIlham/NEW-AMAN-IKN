@@ -503,10 +503,25 @@ def run(args):
         assert unchanged["brand"] == baseline["brand"] and unchanged["version"] == baseline["version"], "Simpanan offline sudah mengubah backend"
         report["checks"].append("offline_scalar_pending_backend_unchanged")
         browser.screenshot(output / "offline-pending.png")
+        report["stage"] = "offline_pending_reload"
+        browser.call("Page.reload", {"ignoreCache": False})
+        browser.wait("document.querySelector('[data-testid=offline-banner]')?.lastElementChild?.textContent.trim()==='1'", 45)
+        browser.input(testid("search-input"), fixture_name)
+        browser.wait("document.querySelector(" + json.dumps('[data-scroll-asset-id="' + ids[0] + '"]')
+            + ")?.textContent.includes(" + json.dumps(offline_brand) + ")")
+        report["checks"].append("offline_pending_save_survives_reload")
         report["stage"] = "offline_reconnect_flush"
+        # Keep writes reachable while blocking the health probe. This proves
+        # the client waits for the API even when the browser reports online.
+        browser.call("Network.setBlockedURLs", {"urls": [backend + "/api/health*"]})
         browser.call("Network.emulateNetworkConditions", {"offline": False,
             "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
         browser.wait("navigator.onLine===true")
+        browser.wait("document.querySelector('[data-testid=offline-banner]')?.lastElementChild?.textContent.trim()==='1'")
+        time.sleep(1)
+        assert asset(ids[0])["version"] == baseline["version"], "Antrean dikirim sebelum probe API pulih"
+        report["checks"].append("online_interface_without_health_does_not_send")
+        browser.call("Network.setBlockedURLs", {"urls": []})
         deadline = time.monotonic() + 45
         while asset(ids[0]).get("brand") != offline_brand:
             assert time.monotonic() < deadline, "Antrean offline tidak tersinkron setelah koneksi kembali"
@@ -591,6 +606,28 @@ def run(args):
         browser.wait("!document.querySelector('[data-testid=lightbox-delete]')")
         browser.click(testid("lightbox-close"))
         report["checks"].append("lightbox_delete_last_photo_real_api_readback")
+
+        report["stage"] = "offline_conflict_keeps_both_changes"
+        browser.call("Network.emulateNetworkConditions", {"offline": True,
+            "latency": 0, "downloadThroughput": 0, "uploadThroughput": 0})
+        browser.wait("Boolean(document.querySelector('[data-testid=offline-banner]'))")
+        browser.click('[data-scroll-asset-id="' + ids[0] + '"]')
+        browser.wait("Boolean(document.querySelector('[data-testid=offline-form-notice]'))")
+        browser.wait("document.querySelector('input[name=brand]')?.value===" + json.dumps(offline_brand))
+        browser.input('input[name="brand"]', offline_brand + " konflik")
+        browser.click(testid("asset-form-submit"))
+        browser.wait("document.querySelector('[data-testid=offline-banner]')?.lastElementChild?.textContent.trim()==='1'")
+        remote_brand = "Edit dari sesi lain"
+        remote = HTTP.patch(backend + "/api/assets/" + ids[0], json={"brand": remote_brand},
+            headers={**headers, "If-Match": str(synced["version"])}, timeout=15)
+        assert remote.status_code == 200, "Perubahan pembanding gagal"
+        browser.call("Network.emulateNetworkConditions", {"offline": False,
+            "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
+        browser.wait("Boolean(document.querySelector('[data-testid=sync-action-badge]'))", 45)
+        current_conflict = asset(ids[0])
+        assert current_conflict["brand"] == remote_brand and current_conflict["version"] == synced["version"] + 1
+        assert current_conflict["photo_gridfs_ids"] == synced["photo_gridfs_ids"]
+        report["checks"].append("offline_conflict_exposed_without_overwriting_server")
         report["seconds"] = round(time.monotonic() - started, 2)
         report["ok"] = True
         report["stage"] = "completed"
