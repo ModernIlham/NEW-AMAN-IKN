@@ -109,8 +109,8 @@ describe("baris HP memakai badge itu", () => {
     expect(screen.getByTestId("badge-stiker")).toHaveClass("md:hidden");
   });
 
-  it("kartu HP & tablet: kategori di bawah kode, nama barang di baris lokasi", () => {
-    render(<AssetMobileCard asset={{ ...sudah("Sedang"), location: "Gudang" }} />);
+  it("kartu HP & tablet: unit organisasi tampil sebelum lokasi aset", () => {
+    render(<AssetMobileCard asset={{ ...sudah("Sedang"), eselon1: "Biro Umum", location: "Gudang" }} />);
     const kategori = screen.getByTestId("card-kategori-a1");
     expect(kategori).toHaveTextContent("Alat");
     expect(kategori).not.toHaveClass("hidden");
@@ -120,8 +120,11 @@ describe("baris HP memakai badge itu", () => {
     // Satu-satunya tampilan nama/kategori — tak ada salinan tersembunyi.
     expect(screen.getAllByText("Laptop")).toHaveLength(1);
     expect(screen.getAllByText("Alat")).toHaveLength(1);
-    // Nama barang sebaris dengan pin lokasi.
-    expect(nama.parentElement).toContainElement(screen.getByTestId("lokasi-penanda-a1"));
+    const unit = screen.getByText("Biro Umum");
+    const lokasi = screen.getByTestId("lokasi-penanda-a1");
+    expect(nama.parentElement).toContainElement(unit);
+    expect(nama.parentElement).toContainElement(lokasi);
+    expect(unit.compareDocumentPosition(lokasi) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 
