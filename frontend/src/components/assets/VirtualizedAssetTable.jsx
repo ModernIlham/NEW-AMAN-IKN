@@ -4,7 +4,7 @@ import { unitTerdalam, jalurEselon } from "@/lib/pohonUnit";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useJangkarDaftarAset } from "@/hooks/usePosisiDaftarAset";
 import { Camera, Briefcase, Tag, CreditCard, Trash2, History, ClipboardCheck, Lock, Cloud, CloudOff, Check, RotateCcw, Clock, Loader2, AlertTriangle, BookOpen, User, RefreshCcw, ShieldCheck } from "lucide-react";
-import IkonLokasiAset from "./IkonLokasiAset";
+import LokasiAset from "./LokasiAset";
 import { BadgeStikerRingkas } from "./BadgeStiker";
 import BadgeDraf from "./BadgeDraf";
 import IkonStikerBelum from "./IkonStikerBelum";
@@ -84,16 +84,11 @@ const TitikPsp = memo(({ asset }) => {
 });
 TitikPsp.displayName = "TitikPsp";
 
-// Helper: truncated cell with optional icon
-// `iconNode` = elemen ikon yang SUDAH dirender pemanggil. Dipakai sel yang
-// ikonnya bergantung pada isi barisnya (mis. pin lokasi yang bercentang bila
-// aset sudah berkoordinat); `icon` biasa tetap untuk ikon statis.
-const TruncatedCell = memo(({ text, icon: Icon, iconNode }) => {
+const TruncatedCell = memo(({ text, icon: Icon }) => {
   if (!text) return <span className="text-[10px] text-muted-foreground">-</span>;
   const isi = (
     <div className="flex items-center gap-0.5 min-w-0">
-      {iconNode}
-      {!iconNode && Icon && <Icon className="w-3 h-3 text-muted-foreground flex-shrink-0" />}
+      {Icon && <Icon className="w-3 h-3 text-muted-foreground flex-shrink-0" />}
       <span className="text-[11px] text-muted-foreground truncate">{text}</span>
     </div>
   );
@@ -125,7 +120,7 @@ const formatPrice = (price) => {
 // md-lg: Foto, Identitas, Nama, Kondisi, Status, INV, Actions
 // xl+: + Eselon, Lokasi, Harga, Dok, Stiker
 // ============================================================================
-const VirtualizedAssetTable = memo(({ daftarkanGulir, assets, editId, onEdit, onDelete, onPrintCard, onOpenKartu, onViewAudit, onOpenPhoto, pageSize, rowLocks = {}, currentSessionId, syncStatuses = {}, onRetrySync, onDismissSync, selectedAssets, onToggleSelect, onToggleSelectAll }) => {
+const VirtualizedAssetTable = memo(({ daftarkanGulir, assets, editId, onEdit, onDelete, onPrintCard, onOpenKartu, onViewAudit, onOpenPhoto, onOpenMap, pageSize, rowLocks = {}, currentSessionId, syncStatuses = {}, onRetrySync, onDismissSync, selectedAssets, onToggleSelect, onToggleSelectAll }) => {
   const parentRef = useRef(null);
   const ROW_HEIGHT = 52;
   const HEADER_HEIGHT = 32;
@@ -357,7 +352,7 @@ const VirtualizedAssetTable = memo(({ daftarkanGulir, assets, editId, onEdit, on
                         TIDAK tampil berdampingan dengan pin di kolom Lokasi,
                         yang akan menjadi dua penanda untuk satu keterangan. */}
                     {(punyaKoordinat(a) || diDenah(a)) && (
-                      <IkonLokasiAset asset={a} className="w-3 h-3 xl:hidden" />
+                      <LokasiAset asset={a} onOpenMap={onOpenMap} ringkas className="shrink-0 xl:hidden" />
                     )}
                   </div>
                   <div className="text-[10px] text-muted-foreground truncate leading-tight">{a.category || '-'}</div>
@@ -401,13 +396,9 @@ const VirtualizedAssetTable = memo(({ daftarkanGulir, assets, editId, onEdit, on
                 </div>
                 {/* Lokasi - xl. Nama pengguna ditambah di baris kedua (font kecil). */}
                 <div className="hidden xl:block flex-1 min-w-0 px-1">
-                  {/* `TruncatedCell` mengembalikan "-" dan MEMBUANG ikonnya
-                      saat teksnya kosong; `labelBarisLokasi` memastikan aset
-                      yang sudah di denah tetap punya teks, sehingga
-                      penandanya tak ikut hilang. */}
-                  <TruncatedCell
-                    text={labelBarisLokasi(a)}
-                    iconNode={<IkonLokasiAset asset={a} />} />
+                  {labelBarisLokasi(a)
+                    ? <LokasiAset asset={a} onOpenMap={onOpenMap} className="text-[11px]" />
+                    : <span className="text-[10px] text-muted-foreground">-</span>}
                   {a.user && (
                     <div className="flex items-center gap-0.5 min-w-0 leading-tight" title={`Pengguna: ${a.user}`}>
                       <User className="w-2.5 h-2.5 text-muted-foreground/70 flex-shrink-0" />

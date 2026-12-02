@@ -1,9 +1,8 @@
 import React, { memo, useState, useRef } from "react";
 import { Camera, Briefcase, Trash2, Lock, Cloud, Check, RotateCcw, RefreshCcw, MoreVertical, BookOpen, History, CreditCard, AlertTriangle, ShieldCheck, CheckCircle2, XCircle, PlusCircle, Scale, CircleDashed } from "lucide-react";
-import IkonLokasiAset from "./IkonLokasiAset";
+import LokasiAset from "./LokasiAset";
 import BadgeDraf from "./BadgeDraf";
 import BadgeStiker, { BadgeStikerRingkas } from "./BadgeStiker";
-import { labelBarisLokasi } from "@/lib/koordinatAset";
 import { sisaGaransi } from "../../lib/garansi";
 import { kelasStatusInventarisasi } from "../../lib/warnaAset";
 import { useSinkronSiman } from "../../lib/simanSync";
@@ -17,7 +16,7 @@ import {
 // MOBILE CARD WITH SWIPE GESTURES
 // OPTIMIZED: Only uses thumbnail from API (photos are lazy-loaded when editing)
 // ============================================================================
-const AssetMobileCard = memo(({ asset, editId, onEdit, onDelete, onOpenKartu, onViewAudit, onPrintCard, onOpenPhoto, lockedBy, syncStatus, onRetrySync, onDismissSync, selected, onToggleSelect }) => {
+const AssetMobileCard = memo(({ asset, editId, onEdit, onDelete, onOpenKartu, onViewAudit, onPrintCard, onOpenPhoto, onOpenMap, lockedBy, syncStatus, onRetrySync, onDismissSync, selected, onToggleSelect }) => {
   const [swipeX, setSwipeX] = useState(0);
   const [startX, setStartX] = useState(0);
   const [isSwiping, setIsSwiping] = useState(false);
@@ -40,7 +39,6 @@ const AssetMobileCard = memo(({ asset, editId, onEdit, onDelete, onOpenKartu, on
   };
   
   const priceFormatted = formatPrice(asset.purchase_price);
-  const lokasi = labelBarisLokasi(asset);
   // Garansi pindah menyatu dengan NUP (HP): dihitung sekali di sini.
   const garansi = sisaGaransi(asset.garansi_hingga);
   
@@ -149,6 +147,7 @@ const AssetMobileCard = memo(({ asset, editId, onEdit, onDelete, onOpenKartu, on
           tabIndex: 0,
           "aria-label": `Edit aset ${asset.asset_code || ''}${asset.asset_name ? ' - ' + asset.asset_name : ''}`.trim(),
           onKeyDown: (e) => {
+            if (e.target !== e.currentTarget) return;
             if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onEdit(asset); }
           },
         } : {})}
@@ -362,18 +361,7 @@ const AssetMobileCard = memo(({ asset, editId, onEdit, onDelete, onOpenKartu, on
                 <BadgeDraf assetId={asset.id} className="shrink-0" />
                 <span className="truncate min-w-0">{asset.asset_name}</span>
               </span>
-              {/* Tampil pula saat nama lokasinya kosong tetapi koordinat ATAU
-                  penempatan denahnya sudah ada — penandanya menempel pada ikon
-                  pin ini, jadi tanpa barisnya ia takkan pernah terlihat justru
-                  pada aset yang paling sering belum diisi lokasinya. */}
-              {lokasi && (
-                <span className="flex items-center gap-0.5 min-w-0">
-                  <IkonLokasiAset asset={asset} className="w-3 h-3" />
-                  <span className="truncate min-w-0">
-                    {lokasi}
-                  </span>
-                </span>
-              )}
+              <LokasiAset asset={asset} onOpenMap={onOpenMap} />
             </div>
             {/* Row 3: Eselon, Price, Stiker — same flexible layout as row 2 */}
             <div className="flex items-center gap-2 mt-1 text-xs flex-wrap">

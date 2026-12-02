@@ -24,6 +24,7 @@ const VirtualizedMobileCards = memo(({
   onViewAudit,
   onPrintCard,
   onOpenPhoto,
+  onOpenMap,
   onLoadMore,
   isLoadingMore = false,
   hasMore = true,
@@ -162,6 +163,7 @@ const VirtualizedMobileCards = memo(({
                 onViewAudit={onViewAudit}
                 onPrintCard={onPrintCard}
                 onOpenPhoto={onOpenPhoto}
+                onOpenMap={onOpenMap}
                 lockedBy={isLockedByOther ? lock.user_name : null}
                 syncStatus={syncStatuses[asset.id]}
                 onRetrySync={onRetrySync}

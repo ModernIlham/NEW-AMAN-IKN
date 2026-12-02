@@ -13,7 +13,8 @@
  * pada aset yang paling sering belum diisi lokasinya.
  */
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import AssetGalleryCard from "../AssetGalleryCard";
 import AssetMobileCard from "../AssetMobileCard";
 
@@ -40,8 +41,8 @@ const DENAH_SAJA = {
 };
 
 const TAMPILAN = [
-  ["galeri", (asset) => <AssetGalleryCard asset={asset} />],
-  ["list mobile", (asset) => <AssetMobileCard asset={asset} />],
+  ["galeri", (asset, props) => <AssetGalleryCard asset={asset} {...props} />],
+  ["list mobile", (asset, props) => <AssetMobileCard asset={asset} {...props} />],
 ];
 
 describe.each(TAMPILAN)("tampilan %s", (_nama, buat) => {
@@ -49,6 +50,16 @@ describe.each(TAMPILAN)("tampilan %s", (_nama, buat) => {
     render(buat(BERKOORDINAT));
     expect(screen.getByTestId("lokasi-ikon-a1"))
       .toHaveAttribute("data-berkoordinat", "ya");
+  });
+
+  test("lokasi bisa dibuka dengan keyboard tanpa memicu edit aset", async () => {
+    const onOpenMap = jest.fn();
+    const onEdit = jest.fn();
+    render(buat(BERKOORDINAT, { onOpenMap, onEdit }));
+    screen.getByRole("button", { name: "Lihat lokasi Laptop di peta" }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(onOpenMap).toHaveBeenCalledWith(BERKOORDINAT);
+    expect(onEdit).not.toHaveBeenCalled();
   });
 
   test("aset tanpa koordinat memakai pin biasa", () => {
@@ -79,11 +90,12 @@ describe.each(TAMPILAN)("tampilan %s", (_nama, buat) => {
   });
 
   test("di denah SAJA tetap menampilkan penandanya", () => {
-    render(buat(DENAH_SAJA));
+    render(buat(DENAH_SAJA, { onOpenMap: jest.fn() }));
     expect(screen.getByTestId("lokasi-penanda-a4"))
       .toHaveAttribute("data-di-denah", "ya");
     expect(screen.getByTestId("lokasi-ikon-a4"))
       .toHaveAttribute("data-berkoordinat", "tidak");
+    expect(screen.queryByRole("button", { name: /lihat lokasi/i })).not.toBeInTheDocument();
   });
 
   test("baris denah-saja menyebut letaknya, bukan kosong", () => {
@@ -124,9 +136,9 @@ describe("tampilan list desktop (tabel)", () => {
   const { TooltipProvider } = require("@/components/ui/tooltip");
   const VirtualizedAssetTable = require("../VirtualizedAssetTable").default;
 
-  const pasang = (assets) => render(
+  const pasang = (assets, props) => render(
     <TooltipProvider>
-      <VirtualizedAssetTable assets={assets} pageSize={10} />
+      <VirtualizedAssetTable assets={assets} pageSize={10} {...props} />
     </TooltipProvider>);
 
   test("aset berkoordinat memakai pin bercentang", () => {
@@ -134,6 +146,17 @@ describe("tampilan list desktop (tabel)", () => {
     const ikon = screen.getAllByTestId("lokasi-ikon-a1");
     expect(ikon.length).toBeGreaterThan(0);
     ikon.forEach((el) => expect(el).toHaveAttribute("data-berkoordinat", "ya"));
+  });
+
+  test("kedua tombol lokasi tabel membuka titik tanpa memicu edit baris", () => {
+    const onOpenMap = jest.fn();
+    const onEdit = jest.fn();
+    pasang([BERKOORDINAT], { onOpenMap, onEdit });
+    const tombol = screen.getAllByRole("button", { name: "Lihat lokasi Laptop di peta" });
+    expect(tombol).toHaveLength(2);
+    tombol.forEach((el) => fireEvent.click(el));
+    expect(onOpenMap.mock.calls).toEqual([[BERKOORDINAT], [BERKOORDINAT]]);
+    expect(onEdit).not.toHaveBeenCalled();
   });
 
   test("di denah SAJA tetap menampilkan penandanya", () => {
@@ -154,7 +177,7 @@ describe("tampilan list desktop (tabel)", () => {
     pasang([BERKOORDINAT]);
     const ikon = screen.getAllByTestId("lokasi-ikon-a1");
     expect(ikon).toHaveLength(2);
-    const ringkas = ikon.filter((el) => el.getAttribute("class").includes("xl:hidden"));
+    const ringkas = ikon.filter((el) => el.closest('[class~="xl:hidden"]'));
     expect(ringkas).toHaveLength(1);
   });
 
@@ -163,7 +186,7 @@ describe("tampilan list desktop (tabel)", () => {
     // sejalan dengan penanda PSP di sebelahnya.
     pasang([TANPA_APAPUN]);
     const ikon = screen.queryAllByTestId("lokasi-ikon-a3");
-    expect(ikon.filter((el) => el.getAttribute("class").includes("xl:hidden")))
+    expect(ikon.filter((el) => el.closest('[class~="xl:hidden"]')))
       .toHaveLength(0);
   });
 });

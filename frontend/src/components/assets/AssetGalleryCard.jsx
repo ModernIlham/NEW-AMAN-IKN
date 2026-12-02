@@ -1,9 +1,8 @@
 import React, { memo, useState, useCallback } from "react";
 import { unitTerdalam, jalurEselon } from "@/lib/pohonUnit";
 import { Camera, Tag, Images, User, QrCode, CreditCard, Trash2, FileCheck, FileX, Calendar, Lock, ClipboardCheck, Building2, ImageIcon, FileText, ShieldCheck, RefreshCcw as RefreshCcwIcon, Check as CheckIcon } from "lucide-react";
-import IkonLokasiAset from "./IkonLokasiAset";
+import LokasiAset from "./LokasiAset";
 import BadgeDraf from "./BadgeDraf";
-import { labelBarisLokasi } from "@/lib/koordinatAset";
 import { keteranganStiker } from "@/lib/stikerAset";
 import TooltipKetuk from "../ui/TooltipKetuk";
 import { authMediaUrl } from "../../lib/mediaUrl";
@@ -37,7 +36,7 @@ const extractYear = (dateStr) => {
   return match ? match[1] : null;
 };
 
-const AssetGalleryCard = memo(({ asset, isEditing, onEdit, onDelete, onPrintCard, onOpenLightbox, isSelected, onToggleSelect, isLockedByOther, lockedByName }) => {
+const AssetGalleryCard = memo(({ asset, isEditing, onEdit, onDelete, onPrintCard, onOpenLightbox, onOpenMap, isSelected, onToggleSelect, isLockedByOther, lockedByName }) => {
   const invInfo = INV_STATUS[asset.inventory_status] || INV_STATUS["Belum Diinventarisasi"];
   const stiker = keteranganStiker(asset);
   const stikerOk = stiker.terpasang;
@@ -301,19 +300,7 @@ const AssetGalleryCard = memo(({ asset, isEditing, onEdit, onDelete, onPrintCard
           </div>
         )}
 
-        {/* Lokasi - full width, long range to edge.
-            Baris ini kini juga tampil untuk aset TANPA nama lokasi tetapi
-            SUDAH berkoordinat: penandanya menempel pada ikon pin, jadi tanpa
-            barisnya penanda itu takkan pernah terlihat justru pada aset yang
-            paling sering belum diisi nama lokasinya. */}
-        {labelBarisLokasi(asset) && (
-          <div className="flex items-center gap-1 mb-0.5 w-full">
-            <IkonLokasiAset asset={asset} className="w-2.5 h-2.5" />
-            <span className="text-[9px] sm:text-[10px] text-muted-foreground truncate">
-              {labelBarisLokasi(asset)}
-            </span>
-          </div>
-        )}
+        <LokasiAset asset={asset} onOpenMap={onOpenMap} iconClassName="w-2.5 h-2.5" className="mb-0.5 w-full text-[9px] sm:text-[10px]" />
 
         {/* Harga (pinned to bottom by mt-auto; pt-1 + parent pb give breathing room above the divider) */}
         {price && (

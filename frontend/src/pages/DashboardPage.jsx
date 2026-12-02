@@ -296,7 +296,15 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   const [rekapTotal, setRekapTotal] = useState(null);
   const [groupsCount, setGroupsCount] = useState(null);
   const [mapOpen, setMapOpen] = useState(false);
-  const handleMapToggle = useCallback(() => setMapOpen(p => !p), []);
+  const [asetTujuanPeta, setAsetTujuanPeta] = useState(null);
+  const handleMapToggle = useCallback(() => {
+    setAsetTujuanPeta(null);
+    setMapOpen(p => !p);
+  }, []);
+  const bukaLokasiAset = useCallback((asset) => {
+    setAsetTujuanPeta(asset);
+    setMapOpen(true);
+  }, []);
   const [shareMapOpen, setShareMapOpen] = useState(false); // dialog Bagikan Peta Kolaboratif
   // Lingkup yang dibagikan, DIBEKUKAN saat tombol Bagikan ditekan. Kalau
   // dialog membacanya langsung dari peta, mengubah filter selagi dialog
@@ -1798,6 +1806,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
                 <Suspense fallback={<div className="py-16 text-center"><Loader2 className="w-6 h-6 animate-spin mx-auto text-teal-600" /></div>}>
                   <AssetMapFullView
                     visible={mapOpen}
+                    asetTujuan={asetTujuanPeta}
                     activityId={activity?.id}
                     activityName={activity?.nama_kegiatan}
                     onClose={() => setMapOpen(false)}
@@ -1913,15 +1922,15 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
                   lintas kotak select (mouse). */}
               <div ref={daftarContentRef} {...(perms.canEdit ? dragSelectProps : {})}>
               {viewMode === 'gallery' ? (
-                <AssetGalleryView daftarkanGulir={daftarkanGulir} onAssetUpdated={updated => onWsAssetChange("asset_updated", updated)} onVisibleAssets={mobilePageCache.setVisible} assets={mobileAssets} editId={editAssetForForm?.id} onEdit={perms.canEdit ? handleEdit : undefined} onDelete={perms.canDelete ? handleDelete : undefined} onPrintCard={handlePrintCard} onLoadMore={loadMoreMobile} onLoadPrev={loadPrevMobile} hasPrev={mobileFirstPage > 1} isLoadingMore={mobileLoading} hasMore={mobileCurrentPage < totalPages} totalItems={totalItems} rowLocks={rowLocks} currentSessionId={sessionId} selectedAssets={selectedAssets} onToggleSelect={perms.canEdit ? toggleSelectAsset : undefined} />
+                <AssetGalleryView daftarkanGulir={daftarkanGulir} onAssetUpdated={updated => onWsAssetChange("asset_updated", updated)} onVisibleAssets={mobilePageCache.setVisible} assets={mobileAssets} editId={editAssetForForm?.id} onOpenMap={bukaLokasiAset} onEdit={perms.canEdit ? handleEdit : undefined} onDelete={perms.canDelete ? handleDelete : undefined} onPrintCard={handlePrintCard} onLoadMore={loadMoreMobile} onLoadPrev={loadPrevMobile} hasPrev={mobileFirstPage > 1} isLoadingMore={mobileLoading} hasMore={mobileCurrentPage < totalPages} totalItems={totalItems} rowLocks={rowLocks} currentSessionId={sessionId} selectedAssets={selectedAssets} onToggleSelect={perms.canEdit ? toggleSelectAsset : undefined} />
               ) : (<>
                 <div className="relative hidden lg:block">
                   <TooltipProvider>
-                    <VirtualizedAssetTable daftarkanGulir={daftarkanGulir} assets={assets} editId={editAssetForForm?.id} onEdit={perms.canEdit ? handleEdit : undefined} onDelete={perms.canDelete ? handleDelete : undefined} onPrintCard={handlePrintCard} onOpenKartu={handleOpenKartu} onViewAudit={handleViewAssetAudit} onOpenPhoto={setPhotoLightboxAsset} pageSize={pageSize} rowLocks={rowLocks} currentSessionId={sessionId} syncStatuses={syncStatuses} onRetrySync={retrySync} onDismissSync={dismissSync} selectedAssets={selectedAssets} onToggleSelect={perms.canEdit ? toggleSelectAsset : undefined} onToggleSelectAll={perms.canEdit ? toggleSelectAll : undefined} />
+                    <VirtualizedAssetTable daftarkanGulir={daftarkanGulir} assets={assets} editId={editAssetForForm?.id} onOpenMap={bukaLokasiAset} onEdit={perms.canEdit ? handleEdit : undefined} onDelete={perms.canDelete ? handleDelete : undefined} onPrintCard={handlePrintCard} onOpenKartu={handleOpenKartu} onViewAudit={handleViewAssetAudit} onOpenPhoto={setPhotoLightboxAsset} pageSize={pageSize} rowLocks={rowLocks} currentSessionId={sessionId} syncStatuses={syncStatuses} onRetrySync={retrySync} onDismissSync={dismissSync} selectedAssets={selectedAssets} onToggleSelect={perms.canEdit ? toggleSelectAsset : undefined} onToggleSelectAll={perms.canEdit ? toggleSelectAll : undefined} />
                   </TooltipProvider>
                 </div>
                 <div className="lg:hidden">
-                  <VirtualizedMobileCards daftarkanGulir={daftarkanGulir} onVisibleAssets={mobilePageCache.setVisible} onLoadPrev={loadPrevMobile} hasPrev={mobileFirstPage > 1} assets={mobileAssets} editId={editAssetForForm?.id} onEdit={perms.canEdit ? handleEdit : undefined} onDelete={perms.canDelete ? handleDelete : undefined} onOpenKartu={handleOpenKartu} onViewAudit={handleViewAssetAudit} onPrintCard={handlePrintCard} onOpenPhoto={setPhotoLightboxAsset} onLoadMore={loadMoreMobile} isLoadingMore={mobileLoading} hasMore={mobileCurrentPage < totalPages} totalItems={totalItems} rowLocks={rowLocks} currentSessionId={sessionId} syncStatuses={syncStatuses} onRetrySync={retrySync} onDismissSync={dismissSync} selectedAssets={selectedAssets} onToggleSelect={perms.canEdit ? toggleSelectAsset : undefined} />
+                  <VirtualizedMobileCards daftarkanGulir={daftarkanGulir} onVisibleAssets={mobilePageCache.setVisible} onLoadPrev={loadPrevMobile} hasPrev={mobileFirstPage > 1} assets={mobileAssets} editId={editAssetForForm?.id} onOpenMap={bukaLokasiAset} onEdit={perms.canEdit ? handleEdit : undefined} onDelete={perms.canDelete ? handleDelete : undefined} onOpenKartu={handleOpenKartu} onViewAudit={handleViewAssetAudit} onPrintCard={handlePrintCard} onOpenPhoto={setPhotoLightboxAsset} onLoadMore={loadMoreMobile} isLoadingMore={mobileLoading} hasMore={mobileCurrentPage < totalPages} totalItems={totalItems} rowLocks={rowLocks} currentSessionId={sessionId} syncStatuses={syncStatuses} onRetrySync={retrySync} onDismissSync={dismissSync} selectedAssets={selectedAssets} onToggleSelect={perms.canEdit ? toggleSelectAsset : undefined} />
                 </div>
                 <div className="hidden lg:block">
                   <AssetPagination currentPage={currentPage} totalPages={totalPages} totalItems={totalItems} pageSize={pageSize} setPageSize={setPageSize} goToPage={goToPage} />
