@@ -26,6 +26,7 @@ const AssetGalleryView = memo(({
   assets,
   editId,
   onEdit,
+  onOpenMap,
   onAssetUpdated,
   onDelete,
   onPrintCard,
@@ -255,6 +256,7 @@ const AssetGalleryView = memo(({
                         asset={asset}
                         isEditing={editId === asset.id}
                         onEdit={isLockedByOther ? undefined : onEdit}
+                        onOpenMap={onOpenMap}
                         onDelete={isLockedByOther ? undefined : onDelete}
                         onPrintCard={onPrintCard}
                         onOpenLightbox={openLightbox}

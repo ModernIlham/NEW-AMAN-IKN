@@ -182,8 +182,8 @@ describe("kolom stiker di tabel desktop", () => {
       pasang([{ ...belum(ukuran), ...lokasi }, { ...sudah(ukuran), ...lokasi, id: "a2" }]);
       const badge = screen.getByTestId("stiker-ringkas-a1");
       const terpasang = screen.getByTestId("stiker-ringkas-a2");
-      expect(badge.nextElementSibling).toHaveAttribute("data-testid", "lokasi-penanda-a1");
-      expect(terpasang.nextElementSibling).toHaveAttribute("data-testid", "lokasi-penanda-a2");
+      expect(within(badge.nextElementSibling).getByTestId("lokasi-penanda-a1")).toBeInTheDocument();
+      expect(within(terpasang.nextElementSibling).getByTestId("lokasi-penanda-a2")).toBeInTheDocument();
       expect(badge.textContent).toBe(huruf);
       expect(terpasang.textContent).toBe(huruf);
       expect(badge.querySelector("svg")).toBeNull();

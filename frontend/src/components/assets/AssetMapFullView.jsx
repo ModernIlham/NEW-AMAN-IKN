@@ -26,7 +26,7 @@ import { downloadFileWithProgress } from "../../lib/downloadFile";
 import { authMediaUrl } from "../../lib/mediaUrl";
 import { CONDITION_COLORS, STATUS_COLORS } from "../../lib/warnaAset";
 import { JARAK_DARI_MARKER, kotakLabel, pasangLebarLabel, pilihLabelTampil } from "../../lib/petaLabel";
-import { parseKoordinat } from "../../lib/koordinatAset";
+import { parseKoordinat, punyaKoordinat } from "../../lib/koordinatAset";
 import { opsiPinDesain } from "../../lib/markerPin";
 import { pasangLokasiSaya } from "../../lib/lokasiSayaPeta";
 import { siapkanTitikAset, arahDerajat, mataAngin, cukupPresisi, AKURASI_TITIK_M, urlGoogleMaps } from "../../lib/asetTerdekat";
@@ -48,6 +48,12 @@ import { svgIkonKelompok } from "../../lib/kelompokOrang";
 import useKelompokOrang, { bacaKelompok } from "../../hooks/useKelompokOrang";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+
+function ubahKoordinatBaris(rows, asset, lat, lng) {
+  const koordinat = { koordinat_latitude: lat, koordinat_longitude: lng };
+  if (!rows.some((row) => row.id === asset.id)) return [...rows, { ...asset, ...koordinat }];
+  return rows.map((row) => row.id === asset.id ? { ...row, ...koordinat } : row);
+}
 
 // Batas aman jumlah id terpilih yang boleh dikirim di URL ekspor terseleksi
 // (UUID ~37 char/id → di bawah 8KB request-line agar tak kena 414 di proxy).
@@ -276,6 +282,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
   onSelectionChange,  // (updater|Set) => void — ubah himpunan aset terpilih (map→daftar)
   onBatchEditSelected,// () => void — tutup peta & buka Edit Massal utk aset terpilih
   onShare,            // (lingkup) => void — buka dialog Bagikan Peta Kolaboratif
+  asetTujuan,         // aset yang diklik dari daftar atau galeri
   visible = true,     // KEEP-ALIVE: komponen tetap ter-mount saat pindah mode; saat
                       // disembunyikan (display:none) ukuran Leaflet jadi 0 → panggil
                       // invalidateSize saat tampil lagi agar tak abu-abu/terpotong.
@@ -289,6 +296,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
   if (!tokoPosisiRef.current) tokoPosisiRef.current = buatTokoPosisi();
   const layerRef = useRef(null);         // L.LayerGroup pin
   const markersRef = useRef(new Map());  // id -> { marker, row, lat, lng, iconKey, draggable }
+  const fokusTerakhirRef = useRef(null);
   const didFitRef = useRef(false);       // fitBounds hanya saat muat pertama / ganti kelompok
   const mintaFitRef = useRef(false);     // pencarian berubah → bawa tampilan ke hasilnya
   const fitKeyRef = useRef(fitKey);      // nilai fitKey yang sudah ditindaklanjuti
@@ -655,21 +663,41 @@ const AssetMapFullView = memo(function AssetMapFullView({
     return base.filter((r) => `${r.asset_code || ""}||${r.asset_name || ""}` === groupKey);
   }, [rows, groupKey, selectedIds, selectMode]);
 
+  // Titik yang diklik bisa ditampilkan segera dari data daftar, termasuk saat
+  // peta masih memuat atau pin tersaring oleh seleksi dan Barang Serupa.
+  const barisMarker = useMemo(() => {
+    if (!visible || !asetTujuan || !punyaKoordinat(asetTujuan)) return displayRows;
+    const dariPeta = rows.find((row) => row.id === asetTujuan.id);
+    const tujuan = dariPeta && (dariPeta.version ?? 0) >= (asetTujuan.version ?? 0) ? dariPeta : asetTujuan;
+    const tampil = displayRows.find((row) => row.id === tujuan.id);
+    if (tampil === tujuan) return displayRows;
+    return tampil
+      ? displayRows.map((row) => row.id === tujuan.id ? tujuan : row)
+      : [...displayRows, tujuan];
+  }, [visible, rows, displayRows, asetTujuan]);
+
   // Titik siap-hitung untuk panel Aset Terdekat (sekali per perubahan data).
   const titikTerdekat = useMemo(() => siapkanTitikAset(displayRows), [displayRows]);
   // Bawa peta ke pin aset lalu buka popup-nya (cluster dibuka bila perlu).
-  const fokusAset = useCallback((row) => {
+  const fokusAset = useCallback((row, { pusatkan = false, masihAktif } = {}) => {
     const map = mapRef.current;
     const entry = markersRef.current.get(row.id);
-    if (!map || !entry) return;
+    if (!map || !entry || entry.deleted) return;
     lokasiSayaRef.current?.berhentiMengikuti();
     const layer = layerRef.current;
-    if (layer && typeof layer.zoomToShowLayer === "function" && layer.hasLayer?.(entry.marker)) {
-      layer.zoomToShowLayer(entry.marker, () => entry.marker.openPopup());
-    } else {
+    const dikelompokkan = typeof layer?.zoomToShowLayer === "function" && layer.hasLayer(entry.marker);
+    if (pusatkan) {
+      map.closePopup();
+      map.setView([entry.lat, entry.lng], 18, { animate: false, reset: true });
+    } else if (!dikelompokkan) {
       map.setView([entry.lat, entry.lng], Math.max(map.getZoom(), 18));
-      entry.marker.openPopup();
     }
+    const bukaPopup = () => {
+      if (masihAktif && !masihAktif()) return;
+      if (markersRef.current.get(row.id) === entry && !entry.deleted) entry.marker.openPopup();
+    };
+    if (dikelompokkan) layer.zoomToShowLayer(entry.marker, bukaPopup);
+    else bukaPopup();
   }, []);
 
 
@@ -1031,7 +1059,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
       entry.marker.setLatLng([entry.lat, entry.lng]);
       layerRef.current?.refreshClusters?.(entry.marker);
     }
-    setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, koordinat_latitude: newLat, koordinat_longitude: newLng } : r)));
+    setRows((prev) => ubahKoordinatBaris(prev, row, newLat, newLng));
     setTujuanPandu((t) => (t?.id === row.id ? { ...t, koordinat_latitude: newLat, koordinat_longitude: newLng } : t));
     toast.success(`Titik "${row.asset_name || row.asset_code}" ${geser !== null ? `dipindah ${formatJarak(geser)} ` : ""}ke lokasi Anda (GPS ±${Math.round(saya.accuracy)} m)`
       + (navigator.onLine ? "" : " — masuk antrean, tersinkron saat online"));
@@ -1345,7 +1373,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
     const seen = new Set();
     const bounds = [];
 
-    for (const row of displayRows) {
+    for (const row of barisMarker) {
       const lat = parseCoord(row.koordinat_latitude);
       const lng = parseCoord(row.koordinat_longitude);
       if (lat === null || lng === null) continue;
@@ -1430,9 +1458,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
         entry.lat = parseFloat(newLat); entry.lng = parseFloat(newLng);
         jarakPinRef.current?.selesaiGeser(row.id, true);
         layerRef.current?.refreshClusters?.(marker); // posisi baru → cluster diperbarui
-        setRows((prev) => prev.map((r) => (r.id === entry.row.id
-          ? { ...r, koordinat_latitude: newLat, koordinat_longitude: newLng }
-          : r)));
+        setRows((prev) => ubahKoordinatBaris(prev, entry.row, newLat, newLng));
         toast.success(navigator.onLine
           ? `Koordinat "${entry.row.asset_name || entry.row.asset_code}" tersimpan`
           : `Koordinat "${entry.row.asset_name || entry.row.asset_code}" masuk antrean — tersinkron saat online`);
@@ -1461,7 +1487,34 @@ const AssetMapFullView = memo(function AssetMapFullView({
       // pengguna dapat memperbesar manual hingga z22 untuk memisahkan pin.
       map.fitBounds(bounds, { padding: [30, 30], maxZoom: 19 });
     }
-  }, [displayRows, canEdit, canDrag, buildPopupEl, refreshRowVersion, selectedIds, markerStyle, komentarVersi, jarakPinRef]);
+  }, [barisMarker, canEdit, canDrag, buildPopupEl, refreshRowVersion, selectedIds, markerStyle, komentarVersi, jarakPinRef]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!visible || !asetTujuan || !map) {
+      fokusTerakhirRef.current = null;
+      return undefined;
+    }
+    const sebelumnya = fokusTerakhirRef.current;
+    const tujuanSama = sebelumnya?.asset === asetTujuan;
+    if (tujuanSama && (!sebelumnya.loading || loading)) return undefined;
+    // Navigasi langsung lebih baru daripada permintaan fit hasil pencarian.
+    didFitRef.current = true;
+    mintaFitRef.current = false;
+    let aktif = true;
+    const frame = requestAnimationFrame(() => {
+      fokusTerakhirRef.current = { asset: asetTujuan, loading };
+      // Marker tambahan bisa masuk cluster setelah data peta tiba.
+      if (tujuanSama && markersRef.current.get(asetTujuan.id)?.marker.isPopupOpen()) return;
+      map.invalidateSize({ animate: false, pan: false });
+      fokusAset(asetTujuan, { pusatkan: true, masihAktif: () => aktif });
+      if (!tujuanSama) mapWrapRef.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    });
+    return () => {
+      aktif = false;
+      cancelAnimationFrame(frame);
+    };
+  }, [visible, asetTujuan, fokusAset, loading]);
 
   // ── Label nama aset di samping marker ────────────────────────────────
   //
@@ -2111,12 +2164,12 @@ const AssetMapFullView = memo(function AssetMapFullView({
       {/* ── Peta ── */}
       <div ref={mapWrapRef} className="relative bg-card rounded-xl border border-border shadow-sm overflow-hidden">
         <div ref={containerRef} className="h-[58vh] sm:h-[62vh] lg:h-[calc(100vh-330px)] min-h-[360px] w-full z-0" data-testid="asset-map-canvas" />
-        {loading && (
+        {loading && !asetTujuan && (
           <div className="absolute inset-0 z-[500] bg-background/50 flex items-center justify-center pointer-events-none">
             <Loader2 className="w-7 h-7 animate-spin text-teal-600" />
           </div>
         )}
-        {loadedOnce && !loading && displayRows.length === 0 && (
+        {loadedOnce && !loading && barisMarker.length === 0 && (
           <div className="absolute inset-x-0 top-3 z-[500] flex justify-center pointer-events-none px-4">
             <span className="px-3 py-1.5 rounded-full bg-background/90 border border-border text-xs text-muted-foreground shadow text-center">
               {activeFilterCount > 0 || groupKey !== "__semua__"
