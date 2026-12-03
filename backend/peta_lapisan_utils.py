@@ -335,7 +335,13 @@ def normalisasi_fitur(f: Any, urut: int) -> tuple[dict | None, int, str | None]:
         "halo": halo.lower() if _WARNA.match(halo) else "",
         "posisi": posisi,
     }
-    return {"id": fid, "tipe": tipe, "geometri": geom, "gaya": gaya, "label": label}, n, None
+    hasil = {"id": fid, "tipe": tipe, "geometri": geom, "gaya": gaya, "label": label}
+    if tipe == "garis":
+        arah = f.get("arah")
+        zoom = _bulat(f.get("arah_zoom_min"))
+        hasil["arah"] = arah if arah in ("maju", "mundur", "dua") else "mati"
+        hasil["arah_zoom_min"] = zoom if zoom is not None and ZOOM_MIN <= zoom <= ZOOM_MAKS else 14
+    return hasil, n, None
 
 
 def normalisasi_gambar(data: dict) -> tuple[dict, list[str]]:

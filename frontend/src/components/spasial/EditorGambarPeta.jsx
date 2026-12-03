@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { pasangPetaDasar } from "@/lib/petaDasar";
+import { ARAH_GARIS } from "@/lib/arahGarisPeta";
 import { ambilDaftarCitra, buatPengelolaCitra, lupakanDaftarCitra } from "@/lib/lapisanCitra";
 import {
   GAYA_BAWAAN, LABEL_BAWAAN, POSISI_LABEL, batasFitur, buatLabelPeta, buatLayerFitur,
@@ -105,6 +106,23 @@ function PanelObjek({ fitur, onUbah, onHapus }) {
             <input type="checkbox" checked={g.putus} onChange={(e) => gaya("putus", e.target.checked)}
               className="min-w-0 min-h-0 w-4 h-4" data-testid="editor-putus" />
           </Baris>
+        )}
+        {fitur.tipe === "garis" && (
+          <>
+            <Baris label="Arah arus">
+              <select value={fitur.arah} onChange={(e) => onUbah({ ...fitur, arah: e.target.value })}
+                className="h-8 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs"
+                data-testid="editor-arah-garis">
+                {Object.entries(ARAH_GARIS).map(([mode, nama]) => <option key={mode} value={mode}>{nama}</option>)}
+              </select>
+            </Baris>
+            {fitur.arah !== "mati" && (
+              <Baris label="Zoom min. panah">
+                <Geser nilai={fitur.arah_zoom_min} min={0} max={22}
+                  onUbah={(zoom) => onUbah({ ...fitur, arah_zoom_min: zoom })} testid="editor-zoom-arah" />
+              </Baris>
+            )}
+          </>
         )}
         {fitur.tipe === "area" && (
           <>
@@ -230,15 +248,16 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
       pasangKlik(ly);
       grup.addLayer(ly);
     }
+    const bb = batasFitur(awal.fitur);
+    if (bb) map.fitBounds(bb, { padding: [30, 30], maxZoom: 19 });
+    else map.setView(PUSAT_IKN, 15);
+
     const pane = map.createPane("labelEditor");
     pane.style.zIndex = "650"; pane.style.pointerEvents = "none";
     const rendererLabel = L.svg({ pane: "labelEditor", padding: 0.3 });
     labelRef.current = buatLabelPeta(map, { renderer: rendererLabel, paneLabel: "labelEditor", zoomMin: 0 });
     labelRef.current.atur(awal.fitur || []);
 
-    const bb = batasFitur(awal.fitur);
-    if (bb) map.fitBounds(bb, { padding: [30, 30], maxZoom: 19 });
-    else map.setView(PUSAT_IKN, 15);
     map.on("click", () => pilihRef.current(null));
 
     try {

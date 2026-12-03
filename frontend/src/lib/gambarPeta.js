@@ -10,6 +10,7 @@
 //   • titik         → di atas/kanan/bawah/kiri penanda.
 // Teks SELALU dirender sebagai teks (textContent), tak pernah sebagai HTML.
 import L from "leaflet";
+import { ARAH_GARIS, ZOOM_MIN_ARAH_BAWAAN, buatArahPeta } from "./arahGarisPeta";
 
 export const GAYA_BAWAAN = {
   warna: "#2563eb", tebal: 3, opasitas: 1, isi_warna: "#2563eb", isi_opasitas: 0.25,
@@ -35,7 +36,12 @@ export function lengkapiFitur(f) {
   if (!POSISI_LABEL[tipe]?.includes(label.posisi)) label.posisi = POSISI_LABEL[tipe]?.[0];
   const gaya = { ...GAYA_BAWAAN, ...(f.gaya || {}) };
   if (!f.gaya?.isi_warna) gaya.isi_warna = gaya.warna;
-  return { ...f, tipe, gaya, label };
+  const fitur = { ...f, tipe, gaya, label };
+  if (tipe === "garis") {
+    fitur.arah = Object.hasOwn(ARAH_GARIS, f.arah) ? f.arah : "mati";
+    fitur.arah_zoom_min = f.arah_zoom_min ?? ZOOM_MIN_ARAH_BAWAAN;
+  }
+  return fitur;
 }
 
 /** Opsi path Leaflet dari gaya fitur. */
@@ -216,6 +222,7 @@ export function buatLabelPeta(map, { renderer, paneLabel, zoomMin = 0 }) {
   let datar = [];      // L.marker divIcon
   let ikut = [];       // {fitur, path, text}
   let fiturKini = [];
+  const arah = buatArahPeta(map, renderer);
 
   const tampil = () => map.getZoom() >= zoomMin;
 
@@ -243,8 +250,9 @@ export function buatLabelPeta(map, { renderer, paneLabel, zoomMin = 0 }) {
     // ada di peta walau belum ada path yang memakainya.
     if (renderer && !renderer._map) map.addLayer(renderer);
     fiturKini = fitur;
-    for (const mentah of fitur) {
-      const f = lengkapiFitur(mentah);
+    const lengkap = fitur.map(lengkapiFitur);
+    arah.atur(lengkap);
+    for (const f of lengkap) {
       if (!f.label.teks) continue;
       if (f.tipe === "garis" && f.label.posisi === "ikut") {
         const akar = renderer?._rootGroup;
@@ -291,7 +299,7 @@ export function buatLabelPeta(map, { renderer, paneLabel, zoomMin = 0 }) {
     atur,
     setZoomMin(z) { zoomMin = z; susunJalur(); },
     segarkan: susunJalur,
-    lepas() { lepas(); map.off("zoomend viewreset", susunJalur); },
+    lepas() { lepas(); arah.lepas(); map.off("zoomend viewreset", susunJalur); },
     get fitur() { return fiturKini; },
   };
 }

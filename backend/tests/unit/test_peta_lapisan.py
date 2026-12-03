@@ -104,6 +104,7 @@ def test_gambar_dibersihkan_dan_dibatasi():
     garis, titik, area = dok["fitur"]
     assert garis["gaya"]["warna"] == "#ff0000" and garis["gaya"]["tebal"] == 5
     assert garis["label"]["posisi"] == "ikut"
+    assert garis["arah"] == "mati" and garis["arah_zoom_min"] == 14
     assert titik["tipe"] == "titik" and titik["label"]["posisi"] == "atas"   # 'ikut' tak sah utk titik
     assert titik["label"]["warna"] == "#111827"                              # warna non-hex ditolak
     assert titik["label"]["teks"] == "<b>Pos</b>"   # teks disimpan apa adanya; dirender sbg TEKS
@@ -140,6 +141,20 @@ def test_gambar_dibaca_bersama_ditulis_terjaga(database):
         with pytest.raises(HTTPException) as e:
             await rp.ubah_lapisan(dok["id"], _in(jenis="gambar", nama="Y", version=1), user=ADMIN_A)
         assert e.value.status_code == 409
+    asyncio.run(run())
+
+
+def test_arah_dan_zoom_garis_bertahan_saat_simpan_dan_nonaktifkan(database):
+    async def run():
+        tampil = {**GARIS, "arah": "dua", "arah_zoom_min": 10}
+        dok = await rp.buat_lapisan(_in(jenis="gambar", nama="Jalan", fitur=[tampil]), user=ADMIN_A)
+        fitur = (await rp.daftar_lapisan(user=USER_B))["items"][0]["fitur"][0]
+        assert fitur["arah"] == "dua" and fitur["arah_zoom_min"] == 10
+        for arah in ("mundur", "maju", "mati"):
+            dok = await rp.ubah_lapisan(dok["id"], _in(jenis="gambar", nama="Jalan",
+                fitur=[{**tampil, "arah": arah}], version=dok["version"]), user=ADMIN_A)
+            assert dok["fitur"][0]["arah"] == arah
+            assert dok["fitur"][0]["geometri"] == GARIS["geometri"]
     asyncio.run(run())
 
 
