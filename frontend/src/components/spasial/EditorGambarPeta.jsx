@@ -10,17 +10,20 @@ import "@geoman-io/leaflet-geoman-free";
 import "@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css";
 import axios from "axios";
 import { toast } from "sonner";
-import { Loader2, Save, Trash2, X } from "lucide-react";
+import { ArrowLeftToLine, ArrowRightToLine, Loader2, Save, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { useRiwayatPeta } from "@/hooks/useRiwayatPeta";
 import { pasangPetaDasar } from "@/lib/petaDasar";
+import { alatPetaAktif, hentikanAlatPeta, OPSI_PETA_EDITOR, pasangNavigasiEditor, sambungKoordinatGaris } from "@/lib/editorPeta";
 import { ARAH_GARIS } from "@/lib/arahGarisPeta";
 import { ambilDaftarCitra, buatPengelolaCitra, lupakanDaftarCitra } from "@/lib/lapisanCitra";
 import {
   GAYA_BAWAAN, LABEL_BAWAAN, POSISI_LABEL, batasFitur, buatLabelPeta, buatLayerFitur,
   geometriDariLayer, lengkapiFitur, opsiGaya, tipeDariGeometri,
 } from "@/lib/gambarPeta";
+import AlatEditorPeta from "./AlatEditorPeta";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const PUSAT_IKN = [-0.966, 116.705];
@@ -78,19 +81,27 @@ function Warna({ nilai, onUbah, testid }) {
 }
 
 /** Panel gaya & label objek terpilih. */
-function PanelObjek({ fitur, onUbah, onHapus }) {
+function PanelObjek({ fitur, onUbah, onHapus, onSambung, nonaktif }) {
   const g = fitur.gaya; const lb = fitur.label;
-  const gaya = (k, v) => onUbah({ ...fitur, gaya: { ...g, [k]: v } });
-  const label = (k, v) => onUbah({ ...fitur, label: { ...lb, [k]: v } });
+  const gaya = (k, v) => onUbah({ ...fitur, gaya: { ...g, [k]: v } }, `gaya:${k}`);
+  const label = (k, v) => onUbah({ ...fitur, label: { ...lb, [k]: v } }, `label:${k}`);
   return (
     <div className="space-y-3" data-testid="editor-panel-objek">
       <div className="flex items-center justify-between">
         <span className="text-sm font-semibold">{NAMA_TIPE[fitur.tipe]}</span>
-        <Button variant="ghost" size="sm" onClick={onHapus} className="text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950"
+        <Button variant="ghost" size="sm" disabled={nonaktif} onClick={onHapus} className="text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950"
           data-testid="editor-hapus-objek">
           <Trash2 className="w-4 h-4 mr-1" /> Hapus
         </Button>
       </div>
+      {fitur.tipe === "garis" && (
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Sambung garis">
+          <Button type="button" variant="outline" size="sm" disabled={nonaktif} onClick={() => onSambung(true)}
+            data-testid="editor-sambung-awal"><ArrowLeftToLine className="mr-1 w-4 h-4" />Sambung awal</Button>
+          <Button type="button" variant="outline" size="sm" disabled={nonaktif} onClick={() => onSambung(false)}
+            data-testid="editor-sambung-akhir"><ArrowRightToLine className="mr-1 w-4 h-4" />Sambung akhir</Button>
+        </div>
+      )}
       <div className="space-y-2">
         <Baris label={fitur.tipe === "area" ? "Garis tepi" : "Warna"}>
           <Warna nilai={g.warna} onUbah={(v) => gaya("warna", v)} testid="editor-warna" />
@@ -119,7 +130,7 @@ function PanelObjek({ fitur, onUbah, onHapus }) {
             {fitur.arah !== "mati" && (
               <Baris label="Zoom min. panah">
                 <Geser nilai={fitur.arah_zoom_min} min={0} max={22}
-                  onUbah={(zoom) => onUbah({ ...fitur, arah_zoom_min: zoom })} testid="editor-zoom-arah" />
+                  onUbah={(zoom) => onUbah({ ...fitur, arah_zoom_min: zoom }, "zoom-arah")} testid="editor-zoom-arah" />
               </Baris>
             )}
           </>
@@ -166,13 +177,17 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
   const mapRef = useRef(null);
   const grupRef = useRef(null);
   const labelRef = useRef(null);
+  const sambunganRef = useRef(null);
+  const pilihanRef = useRef(null);
+  const pasangObjekRef = useRef(null);
   const gayaTerakhirRef = useRef({ ...GAYA_BAWAAN });
   const [nama, setNama] = useState(lapisan.nama || "");
   const [zoomLabel, setZoomLabel] = useState(lapisan.label_zoom_min ?? 15);
   const [pilihId, setPilihId] = useState(null);
   const [pilihFitur, setPilihFitur] = useState(null);
   const [jumlah, setJumlah] = useState(lapisan.fitur?.length || 0);
-  const [kotor, setKotor] = useState(false);
+  const [peta, setPeta] = useState(null);
+  const [menggambar, setMenggambar] = useState(false);
   const [menyimpan, setMenyimpan] = useState(false);
   const [galat, setGalat] = useState("");
   const { confirm, confirmDialog } = useConfirm();
@@ -202,18 +217,30 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
   const pilih = useCallback((id) => {
     grupRef.current?.eachLayer((ly) => ly.getElement?.()?.classList.toggle("aman-terpilih", ly._fitur?.id === id));
     setPilihId(id);
+    pilihanRef.current = id;
     const ly = id ? layerById(id) : null;
     setPilihFitur(ly ? { ...ly._fitur } : null);
   }, [layerById]);
   const pilihRef = useRef(pilih);
   pilihRef.current = pilih;
+  const riwayat = useRiwayatPeta(kumpulkan, (fitur) => {
+    const grup = grupRef.current;
+    if (!grup) return;
+    hentikanAlatPeta(mapRef.current);
+    grup.clearLayers();
+    fitur.forEach((f) => pasangObjekRef.current?.(buatLayerFitur(f, { interaktif: true })));
+    pilih(fitur.some((f) => f.id === pilihanRef.current) ? pilihanRef.current : null);
+    segarkanLabel();
+  });
+  const { mulai: mulaiRiwayat, catat } = riwayat;
+  const kotor = riwayat.berubah || nama !== (awalRef.current.nama || "") || zoomLabel !== (awalRef.current.label_zoom_min ?? 15);
 
   // ── Init peta + geoman ────────────────────────────────────────────────────
   useEffect(() => {
     if (!wadahEl || mapRef.current) return undefined;
     let map;
     try {
-      map = L.map(wadahEl, { zoomControl: true, attributionControl: true, maxZoom: 22 });
+      map = L.map(wadahEl, OPSI_PETA_EDITOR);
       map.attributionControl.setPrefix(false);
       pasangPetaDasar(map);
     } catch (e) {
@@ -223,6 +250,9 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
     // Citra eksisting selalu tampil sebagai alas jiplak.
     const latar = buatPengelolaCitra(map);
     let hidup = true;
+    let navigasiDimulai = false;
+    const navigasi = pasangNavigasiEditor(map, `gambar:${awalRef.current.id}`);
+    const adaPosisi = navigasi.pulihkan();
     const adaFitur = (awalRef.current.fitur || []).length > 0;
     ambilDaftarCitra({ paksa: true })
       .then((d) => {
@@ -230,7 +260,7 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
         const citra = d.filter((l) => l.jenis === "citra");
         latar.atur(citra);
         // Gambar baru: langsung bidik citra teratas agar bisa langsung menjiplak.
-        if (!adaFitur && citra.length) {
+        if (!adaPosisi && !adaFitur && citra.length && !navigasiDimulai && !alatPetaAktif(map)) {
           const b = citra.reduce((a, l) => ((l.urutan || 0) > (a.urutan || 0) ? l : a)).batas;
           map.fitBounds([[b.selatan, b.barat], [b.utara, b.timur]], { maxZoom: 19 });
         }
@@ -240,17 +270,26 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
     const grup = L.featureGroup().addTo(map);
     grupRef.current = grup;
     const pasangKlik = (ly) => {
-      ly.on("click", (e) => { L.DomEvent.stopPropagation(e); pilihRef.current(ly._fitur.id); });
+      ly.options.bubblingMouseEvents = true;
+      ly.on("click", (e) => {
+        if (alatPetaAktif(map)) return;
+        L.DomEvent.stopPropagation(e);
+        pilihRef.current(ly._fitur.id);
+      });
     };
+    const pasangObjek = (ly) => { pasangKlik(ly); grup.addLayer(ly); };
+    pasangObjekRef.current = pasangObjek;
     const awal = awalRef.current;
     for (const f of awal.fitur || []) {
       const ly = buatLayerFitur(f, { interaktif: true });
-      pasangKlik(ly);
-      grup.addLayer(ly);
+      pasangObjek(ly);
     }
     const bb = batasFitur(awal.fitur);
-    if (bb) map.fitBounds(bb, { padding: [30, 30], maxZoom: 19 });
-    else map.setView(PUSAT_IKN, 15);
+    if (!adaPosisi) {
+      if (bb) map.fitBounds(bb, { padding: [30, 30], maxZoom: 19 });
+      else map.setView(PUSAT_IKN, 15);
+    }
+    map.on("movestart", () => { navigasiDimulai = true; });
 
     const pane = map.createPane("labelEditor");
     pane.style.zIndex = "650"; pane.style.pointerEvents = "none";
@@ -258,11 +297,12 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
     labelRef.current = buatLabelPeta(map, { renderer: rendererLabel, paneLabel: "labelEditor", zoomMin: 0 });
     labelRef.current.atur(awal.fitur || []);
 
-    map.on("click", () => pilihRef.current(null));
+    map.on("click", () => { if (!alatPetaAktif(map)) pilihRef.current(null); });
+    mulaiRiwayat();
 
     try {
       map.pm.setLang("id_gambar", TERJEMAHAN, "en");
-      map.pm.setGlobalOptions({ layerGroup: grup, snappable: true });
+      map.pm.setGlobalOptions({ layerGroup: grup, snappable: true, snapDistance: 18, finishOnEnter: true, continueDrawing: false });
       map.pm.addControls({
         position: "topleft",
         drawCircleMarker: true, drawPolyline: true, drawPolygon: true,
@@ -270,33 +310,47 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
         drawMarker: false, drawRectangle: false, drawCircle: false, drawText: false,
         cutPolygon: false, rotateMode: false,
       });
+      map.on("pm:drawstart", () => setMenggambar(true));
+      map.on("pm:drawend", () => { sambunganRef.current = null; setMenggambar(false); });
       map.on("pm:create", (e) => {
         const ly = e.layer;
         const geometri = geometriDariLayer(ly);
         const tipe = tipeDariGeometri(geometri);
         if (!tipe) { grup.removeLayer(ly); return; }
+        const sambungan = sambunganRef.current;
+        if (sambungan && tipe === "garis") {
+          const asal = geometriDariLayer(sambungan.layer);
+          const koordinat = sambungKoordinatGaris(asal.coordinates, geometri.coordinates, sambungan.dariAwal);
+          grup.removeLayer(ly);
+          if (!koordinat) { toast.error("Sambungan harus dimulai dari ujung garis yang dipilih"); return; }
+          sambungan.layer.setLatLngs(koordinat.map(([lng, lat]) => [lat, lng]));
+          segarkanLabel();
+          catat();
+          return;
+        }
         const f = lengkapiFitur({ id: idBaru(), tipe, geometri, gaya: { ...gayaTerakhirRef.current }, label: { ...LABEL_BAWAAN } });
         ly._fitur = f;
         ly.setStyle?.(opsiGaya(f));
         if (tipe === "titik") ly.setRadius?.(f.gaya.ukuran);
         pasangKlik(ly);
-        setKotor(true);
         segarkanLabel();
         pilihRef.current(f.id);
+        catat();
       });
       map.on("pm:remove", (e) => {
         try { grup.removeLayer(e.layer); } catch { /* sudah lepas */ }
-        setKotor(true);
         segarkanLabel();
         pilihRef.current(null);
+        catat();
       });
-      grup.on("pm:edit pm:dragend", () => { setKotor(true); segarkanLabel(); });
+      grup.on("pm:edit pm:dragend", () => { segarkanLabel(); catat(); });
     } catch (e) {
       setGalat(`Alat gambar gagal dimuat: ${String(e?.message || e)}`);
     }
 
     mapRef.current = map;
-    const invalidasi = () => { try { map.invalidateSize(false); } catch { /* dibuang */ } };
+    setPeta(map);
+    const invalidasi = () => map.invalidateSize({ animate: false, debounceMoveend: true });
     const jam = [80, 300].map((ms) => setTimeout(invalidasi, ms));
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(invalidasi) : null;
     ro?.observe(wadahEl);
@@ -305,12 +359,15 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
       jam.forEach(clearTimeout);
       ro?.disconnect();
       try { labelRef.current?.lepas(); } catch { /* abaikan */ }
+      navigasi.lepas();
+      latar.lepas();
+      hentikanAlatPeta(map);
       map.remove();
-      mapRef.current = null; grupRef.current = null; labelRef.current = null;
+      mapRef.current = null; grupRef.current = null; labelRef.current = null; pasangObjekRef.current = null;
     };
-  }, [wadahEl, segarkanLabel]);
+  }, [wadahEl, segarkanLabel, mulaiRiwayat, catat]);
 
-  const ubahPilihan = useCallback((baru) => {
+  const ubahPilihan = useCallback((baru, kelompok) => {
     const ly = layerById(baru.id);
     if (!ly) return;
     const f = lengkapiFitur(baru);
@@ -319,38 +376,60 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
     if (f.tipe === "titik") ly.setRadius?.(f.gaya.ukuran);
     gayaTerakhirRef.current = { ...f.gaya };
     setPilihFitur({ ...f });
-    setKotor(true);
     segarkanLabel();
-  }, [layerById, segarkanLabel]);
+    catat(kelompok ? `${f.id}:${kelompok}` : null);
+  }, [layerById, segarkanLabel, catat]);
 
   const hapusPilihan = useCallback(() => {
     const ly = pilihId ? layerById(pilihId) : null;
     if (!ly) return;
     grupRef.current.removeLayer(ly);
-    setKotor(true);
     segarkanLabel();
     pilih(null);
-  }, [pilihId, layerById, segarkanLabel, pilih]);
+    catat();
+  }, [pilihId, layerById, segarkanLabel, pilih, catat]);
+
+  const sambung = (dariAwal) => {
+    const map = mapRef.current;
+    const layer = layerById(pilihId);
+    if (!map?.pm || layer?._fitur?.tipe !== "garis") return;
+    const titik = layer.getLatLngs();
+    const ujung = dariAwal ? titik[0] : titik[titik.length - 1];
+    hentikanAlatPeta(map);
+    if (!map.getBounds().pad(-0.1).contains(ujung)) map.panTo(ujung, { animate: false });
+    map.pm.enableDraw("Line", { continueDrawing: false });
+    sambunganRef.current = { layer, dariAwal };
+    map.fire("click", { latlng: ujung });
+  };
+
+  const bingkai = () => {
+    const batas = grupRef.current?.getBounds();
+    if (batas?.isValid()) mapRef.current.fitBounds(batas, { padding: [30, 30], maxZoom: 19, animate: false });
+    else mapRef.current?.setView(PUSAT_IKN, 15, { animate: false });
+  };
 
   const tutup = useCallback(async () => {
-    if (kotor) {
+    if (kotor || menggambar) {
       const ok = await confirm({ title: "Tutup tanpa menyimpan?", description: "Perubahan gambar akan hilang.", confirmText: "Tutup", danger: true });
       if (!ok) return;
     }
     onClose?.();
-  }, [kotor, confirm, onClose]);
+  }, [kotor, menggambar, confirm, onClose]);
 
   const simpan = async () => {
     if (!nama.trim()) { toast.error("Nama lapisan wajib diisi"); return; }
+    const fitur = kumpulkan();
     setMenyimpan(true);
     try {
       const r = await axios.put(`${API}/peta-lapisan/${lapisan.id}`, {
         jenis: "gambar", nama: nama.trim(), aktif: lapisan.aktif !== false,
-        label_zoom_min: zoomLabel, fitur: kumpulkan(), version: lapisan.version,
+        label_zoom_min: zoomLabel, fitur, version: awalRef.current.version,
       });
       lupakanDaftarCitra();
       toast.success("Gambar disimpan");
-      setKotor(false);
+      awalRef.current = { ...lapisan, ...r.data, nama: nama.trim(), label_zoom_min: zoomLabel };
+      setNama((kini) => kini === nama ? nama.trim() : kini);
+      riwayat.tandaiTersimpan(fitur);
       onSaved?.(r.data);
     } catch (e) {
       toast.error(e?.response?.data?.detail || "Gagal menyimpan gambar");
@@ -360,32 +439,33 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] bg-background flex flex-col" data-testid="editor-gambar">
+    <div className="fixed inset-0 z-[100] bg-background flex flex-col overflow-hidden" data-testid="editor-gambar" data-editor-peta>
       {confirmDialog}
       <style>{".aman-terpilih{filter:drop-shadow(0 0 2px #f59e0b) drop-shadow(0 0 4px #f59e0b)}"}</style>
       <div className="flex items-center gap-2 px-3 py-2 border-b border-border">
         <Button variant="ghost" size="icon" onClick={tutup} aria-label="Tutup editor" data-testid="editor-tutup">
           <X className="w-5 h-5" />
         </Button>
-        <Input value={nama} onChange={(e) => { setNama(e.target.value); setKotor(true); }}
-          className="h-9 max-w-xs font-semibold" aria-label="Nama lapisan" data-testid="editor-nama" />
+        <Input value={nama} onChange={(e) => setNama(e.target.value)}
+          className="h-9 min-w-0 max-w-xs font-semibold" aria-label="Nama lapisan" data-testid="editor-nama" />
         <span className="hidden sm:inline text-xs text-muted-foreground tabular-nums">{jumlah} objek</span>
         <label className="hidden md:flex items-center gap-1.5 text-xs text-muted-foreground ml-2">
           Label tampil mulai zoom
           <input type="number" min={0} max={22} value={zoomLabel}
-            onChange={(e) => { setZoomLabel(Math.max(0, Math.min(22, Number(e.target.value) || 0))); setKotor(true); }}
+            onChange={(e) => setZoomLabel(Math.max(0, Math.min(22, Number(e.target.value) || 0)))}
             className="w-14 h-8 rounded-md border border-input bg-background px-2 text-xs" data-testid="editor-zoom-label" />
         </label>
-        <Button onClick={simpan} disabled={menyimpan || !kotor} className="ml-auto" data-testid="editor-simpan">
+        <Button onClick={simpan} disabled={menyimpan || menggambar || !kotor} className="ml-auto shrink-0" data-testid="editor-simpan">
           {menyimpan ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Save className="w-4 h-4 mr-1" />} Simpan
         </Button>
       </div>
+      <AlatEditorPeta map={peta} riwayat={riwayat} onBingkai={bingkai} nonaktif={menyimpan} menggambar={menggambar} />
       {galat && <div className="px-3 py-1.5 text-xs text-red-600 border-b border-border">{galat}</div>}
       <div className="flex-1 min-h-0 flex flex-col md:flex-row">
-        <div ref={setWadahEl} className="flex-1 min-h-[45vh] md:min-h-0" data-testid="editor-peta" />
-        <aside className="md:w-72 border-t md:border-t-0 md:border-l border-border p-3 overflow-y-auto max-h-[45vh] md:max-h-none">
+        <div ref={setWadahEl} className="flex-1 min-h-0 min-w-0" data-testid="editor-peta" />
+        <aside className="h-[min(32dvh,19rem)] md:h-auto md:w-72 shrink-0 border-t md:border-t-0 md:border-l border-border p-3 overflow-y-auto overscroll-contain">
           {pilihFitur
-            ? <PanelObjek fitur={pilihFitur} onUbah={ubahPilihan} onHapus={hapusPilihan} />
+            ? <PanelObjek fitur={pilihFitur} onUbah={ubahPilihan} onHapus={hapusPilihan} onSambung={sambung} nonaktif={menggambar || menyimpan} />
             : <p className="text-xs text-muted-foreground leading-relaxed" data-testid="editor-petunjuk">
                 Pakai tombol di kiri peta untuk menggambar <b>titik</b>, <b>garis</b>, atau <b>area</b>.
                 Ketuk objek untuk mengatur warna, tebal, dan labelnya.

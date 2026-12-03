@@ -163,7 +163,8 @@ const keLatLng = ([lon, lat]) => [lat, lon];
 /** Layer Leaflet satu fitur. `layer._fitur` menyimpan datanya. */
 export function buatLayerFitur(fiturMentah, { renderer, pane, interaktif = false } = {}) {
   const f = lengkapiFitur(fiturMentah);
-  const o = { ...opsiGaya(f), renderer, pane, interactive: interaktif, bubblingMouseEvents: !interaktif };
+  const o = { ...opsiGaya(f), renderer, pane, interactive: interaktif, bubblingMouseEvents: !interaktif,
+    pmIgnore: !interaktif };
   let layer;
   if (f.tipe === "titik") layer = L.circleMarker(keLatLng(f.geometri.coordinates), o);
   else if (f.tipe === "garis") layer = L.polyline(f.geometri.coordinates.map(keLatLng), o);
@@ -286,7 +287,7 @@ export function buatLabelPeta(map, { renderer, paneLabel, zoomMin = 0 }) {
       else if (f.tipe === "garis") titik = keLatLng(titikTengahGaris(f.geometri.coordinates));
       else titik = keLatLng(titikLabelArea(f.geometri.coordinates[0]));
       const m = L.marker(titik, {
-        pane: paneLabel, interactive: false, keyboard: false,
+        pane: paneLabel, interactive: false, keyboard: false, pmIgnore: true,
         icon: L.divIcon({ className: "", html: elemenLabel(f), iconSize: [0, 0], iconAnchor: [0, 0] }),
       }).addTo(map);
       datar.push(m);

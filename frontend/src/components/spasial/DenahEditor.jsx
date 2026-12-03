@@ -27,10 +27,13 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { useRiwayatPeta } from "@/hooks/useRiwayatPeta";
+import { hentikanAlatPeta, OPSI_PETA_EDITOR, pasangNavigasiEditor } from "@/lib/editorPeta";
 import { fiturKeGeometri, payloadSimpan, pusatAwal } from "@/lib/denahEditor";
 import { gayaFitur } from "@/lib/spasialDenah";
 import { sudutKeLatLng, latLngKeSudut, URUTAN_SUDUT } from "@/lib/denahOverlay";
 import { authMediaUrl } from "@/lib/mediaUrl";
+import AlatEditorPeta from "./AlatEditorPeta";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const MAKS_GAMBAR_OVERLAY_MB = 10;
@@ -65,6 +68,7 @@ const TERJEMAHAN_ID = {
     cutButton: "Potong lubang",
     deleteButton: "Hapus bentuk",
   },
+  actions: { finish: "Selesai", cancel: "Batal", removeLastVertex: "Hapus titik terakhir" },
 };
 
 export default function DenahEditor({ node, onClose, onSaved }) {
@@ -81,6 +85,8 @@ export default function DenahEditor({ node, onClose, onSaved }) {
   // membuat pemuatan berat terbaca sebagai aplikasi macet.
   const [tahap, setTahap] = useState("");
   const mapRef = useRef(null);
+  const navigasiRef = useRef(null);
+  const pusatRef = useRef(null);
   const grupGambarRef = useRef(null);    // layer yang BOLEH diedit (bentuk node ini)
   // Renderer CANVAS khusus KONTEKS (batas induk + tetangga). Poligon kawasan
   // hasil impor bisa puluhan ribu verteks; merendernya sebagai SVG default
@@ -98,7 +104,7 @@ export default function DenahEditor({ node, onClose, onSaved }) {
   const [petaSiap, setPetaSiap] = useState(false);
   const [menyimpan, setMenyimpan] = useState(false);
   const [cek, setCek] = useState(null);  // hasil pratinjau validasi terakhir
-  const [kotor, setKotor] = useState(false);
+  const [menggambar, setMenggambar] = useState(false);
   // Dokumen node SEGAR dari server. PUT mengganti SELURUH field NodeIn, jadi
   // membangun payload dari prop `node` (snapshot baris pohon, bisa berumur
   // menit) akan MEMBALIKKAN suntingan orang lain — ganti nama / pindah induk
@@ -122,6 +128,25 @@ export default function DenahEditor({ node, onClose, onSaved }) {
 
   const nodeId = node?.id;
 
+  const kumpulkanGeometri = useCallback(() => {
+    const fitur = [];
+    grupGambarRef.current?.eachLayer((l) => {
+      try { fitur.push(l.toGeoJSON(false)); } catch { /* layer tanpa geometri */ }
+    });
+    return fiturKeGeometri(fitur).geometry;
+  }, []);
+  const gantiGeometri = useCallback((geometry) => {
+    const grup = grupGambarRef.current;
+    if (!grup) return;
+    hentikanAlatPeta(mapRef.current);
+    grup.clearLayers();
+    if (geometry) L.geoJSON({ type: "Feature", geometry }).eachLayer((l) => grup.addLayer(l));
+    setCek(null);
+    setBelah(null);
+  }, []);
+  const riwayat = useRiwayatPeta(kumpulkanGeometri, gantiGeometri);
+  const { mulai: mulaiRiwayat, catat, berubah: kotor } = riwayat;
+
   // ── Init peta + geoman ────────────────────────────────────────────────────
   // DIGERBANG `wadahEl` (callback ref), BUKAN containerRef.current. Dulu effect
   // memeriksa `if (!containerRef.current) return` dengan dep array [] — bila
@@ -134,9 +159,7 @@ export default function DenahEditor({ node, onClose, onSaved }) {
     if (!wadahEl || mapRef.current) return undefined;
     let map;
     try {
-      map = L.map(wadahEl, {
-        zoomControl: true, attributionControl: true, maxZoom: 22,
-      });
+      map = L.map(wadahEl, OPSI_PETA_EDITOR);
       map.attributionControl.setPrefix(false); // prefiks "Leaflet" opsional; © OpenStreetMap tetap (wajib lisensi)
       pasangPetaDasar(map);
       // Citra eksisting: menggambar denah di atas kondisi lapangan terbaru.
@@ -158,6 +181,19 @@ export default function DenahEditor({ node, onClose, onSaved }) {
     const grup = new L.FeatureGroup().addTo(map);
     grupGambarRef.current = grup;
     rendererKonteksRef.current = L.canvas({ padding: 0.5 });
+    const navigasi = pasangNavigasiEditor(map, `denah:${nodeId}`);
+    navigasiRef.current = navigasi;
+    let antre = false;
+    const gambarBerubah = () => {
+      if (antre) return;
+      antre = true;
+      queueMicrotask(() => {
+        antre = false;
+        if (grupGambarRef.current !== grup) return;
+        setCek(null);
+        catat();
+      });
+    };
 
     // Geoman DIPASANG TERPISAH ber-try/catch: bila plugin gagal (versi tak
     // cocok / bundel rusak), peta + ubin TETAP tampil dan node lama tetap
@@ -171,7 +207,7 @@ export default function DenahEditor({ node, onClose, onSaved }) {
     // bentuk yang "dihapus" tersimpan kembali dengan toast sukses palsu
     // (temuan tinjauan). Dengan layerGroup disetel, create/cut/remove geoman
     // otomatis menambah & mengeluarkan dari grup yang benar.
-    map.pm.setGlobalOptions({ layerGroup: grup });
+    map.pm.setGlobalOptions({ layerGroup: grup, snappable: true, snapDistance: 18, finishOnEnter: true });
     map.pm.addControls({
       position: "topleft",
       drawPolygon: true, cutPolygon: true,
@@ -183,6 +219,8 @@ export default function DenahEditor({ node, onClose, onSaved }) {
       drawPolyline: true,
       drawRectangle: true, drawCircle: false, drawText: false, rotateMode: false,
     });
+    map.on("pm:drawstart", () => setMenggambar(true));
+    map.on("pm:drawend", () => setMenggambar(false));
     // Dengan setGlobalOptions({layerGroup}) di atas, geoman sendiri yang
     // menambah/mengeluarkan layer dari `grup` — handler ini cukup menandai
     // "ada perubahan" dan membatalkan hasil validasi lama. `removeLayer`
@@ -201,17 +239,17 @@ export default function DenahEditor({ node, onClose, onSaved }) {
         if (gj) belahRef.current?.(gj);
         return;                       // garis TIDAK ikut jadi bentuk node
       }
-      setKotor(true); setCek(null);
+      gambarBerubah();
     });
     map.on("pm:cut", (e) => {
       try { grup.removeLayer(e.originalLayer); } catch { /* sudah lepas */ }
-      setKotor(true); setCek(null);
+      gambarBerubah();
     });
     map.on("pm:remove", (e) => {
       try { grup.removeLayer(e.layer); } catch { /* sudah lepas */ }
-      setKotor(true); setCek(null);
+      gambarBerubah();
     });
-    grup.on("pm:edit pm:dragend", () => { setKotor(true); setCek(null); });
+    grup.on("pm:edit pm:dragend", gambarBerubah);
     } catch (e) {
       setGalatInit("Alat gambar (geoman) gagal dimuat: "
                    + String(e?.message || e) + " — peta tetap bisa dilihat.");
@@ -227,7 +265,7 @@ export default function DenahEditor({ node, onClose, onSaved }) {
     // yang andal: ResizeObserver memanggil invalidateSize TIAP kontainer
     // berubah ukuran (termasuk saat dialog selesai membuka), plus beberapa
     // pemanggilan terjadwal sebagai cadangan bila ResizeObserver tak ada.
-    const invalidasi = () => { try { map.invalidateSize(false); } catch { /* peta dibuang */ } };
+    const invalidasi = () => map.invalidateSize({ animate: false, debounceMoveend: true });
     const jamInval = [80, 250, 500, 900].map((ms) => setTimeout(invalidasi, ms));
     let ro = null;
     if (typeof ResizeObserver !== "undefined") {
@@ -238,13 +276,16 @@ export default function DenahEditor({ node, onClose, onSaved }) {
     return () => {
       jamInval.forEach(clearTimeout);
       if (ro) ro.disconnect();
+      navigasi.lepas();
+      hentikanAlatPeta(map);
       map.remove();
       mapRef.current = null;
       grupGambarRef.current = null;
       rendererKonteksRef.current = null;
+      navigasiRef.current = null;
       setPetaSiap(false);
     };
-  }, [wadahEl]);
+  }, [wadahEl, nodeId, catat]);
 
   // Pasang/ganti layer gambar denah di peta. Dideklarasikan SEBELUM effect
   // pemuat yang memakainya (dependency array dievaluasi saat render).
@@ -260,7 +301,7 @@ export default function DenahEditor({ node, onClose, onSaved }) {
     const layer = L.imageOverlay.rotated(
       authMediaUrl(`${API}/spasial/overlay/${ov.file_id}`),
       ll.tl, ll.tr, ll.bl,
-      { opacity: ov.opasitas ?? 0.7, interactive: false, pane: "denah-gambar" });
+      { opacity: ov.opasitas ?? 0.7, interactive: false, pane: "denah-gambar", pmIgnore: true });
     // Gagal muat (404 / file rusak) tak boleh senyap — tanpa ini alas jiplak
     // kosong dan operator mengira fiturnya mati (temuan tinjauan).
     layer.on("error", () => toast.error(
@@ -355,7 +396,9 @@ export default function DenahEditor({ node, onClose, onSaved }) {
         // seketika, bahkan bila panggilan konteks lambat/gagal/menggantung —
         // penyebab "loading terus tak menampilkan apa pun" (bug lapangan).
         const pusat = pusatAwal(detail, induk);
-        map.setView([pusat.lat, pusat.lng], pusat.zoom);
+        pusatRef.current = pusat;
+        const dipulihkan = navigasiRef.current?.pulihkan();
+        if (!dipulihkan) map.setView([pusat.lat, pusat.lng], pusat.zoom);
         terposisi = true;
         // Watchdog bisa sudah menyerah lebih dulu (permintaan mengantre di
         // belakang batas koneksi peramban, jadi tenggat per-request-nya belum
@@ -369,10 +412,11 @@ export default function DenahEditor({ node, onClose, onSaved }) {
           // nol-luas) dan fitBounds TIDAK melempar — tanpa plafon peta melompat
           // ke zoom 22 (temuan tinjauan).
           try {
-            map.fitBounds(grupGambarRef.current.getBounds().pad(0.3),
-                          { maxZoom: 19 });
+            if (!dipulihkan) map.fitBounds(grupGambarRef.current.getBounds().pad(0.3),
+                                         { maxZoom: 19 });
           } catch { /* grup kosong / titik tunggal */ }
         }
+        mulaiRiwayat();
         clearTimeout(jagaWaktu);
         if (!batal) { setMemuat(false); setTahap("Memuat kawasan sekitar…"); }
 
@@ -417,7 +461,7 @@ export default function DenahEditor({ node, onClose, onSaved }) {
       }
     })();
     return () => { batal = true; clearTimeout(jagaWaktu); };
-  }, [nodeId, petaSiap, pasangOverlay, ulangMuat]);
+  }, [nodeId, petaSiap, pasangOverlay, ulangMuat, mulaiRiwayat]);
 
   // ── Belah wilayah dengan garis (Fase 16) ──────────────────────────────────
   const mintaBelah = useCallback(async (garis, terapkan) => {
@@ -585,14 +629,6 @@ export default function DenahEditor({ node, onClose, onSaved }) {
     }
   }, [overlayMilikSendiri, nodeId, opasitas]);
 
-  const kumpulkanGeometri = useCallback(() => {
-    const fitur = [];
-    grupGambarRef.current?.eachLayer((l) => {
-      try { fitur.push(l.toGeoJSON()); } catch { /* layer tanpa geometri */ }
-    });
-    return fiturKeGeometri(fitur).geometry;   // null = kosong (hapus bentuk)
-  }, []);
-
   // ── Pratinjau validasi (tanpa simpan) ─────────────────────────────────────
   const periksa = useCallback(async () => {
     const geometry = kumpulkanGeometri();
@@ -610,6 +646,7 @@ export default function DenahEditor({ node, onClose, onSaved }) {
   }, [kumpulkanGeometri, node]);
 
   const simpan = useCallback(async () => {
+    hentikanAlatPeta(mapRef.current);
     setMenyimpan(true);
     try {
       const hasil = await periksa();
@@ -659,20 +696,36 @@ export default function DenahEditor({ node, onClose, onSaved }) {
   const terapkanPerbaikan = useCallback(() => {
     const usul = cek?.perbaikan;
     if (!usul || !grupGambarRef.current) return;
-    grupGambarRef.current.clearLayers();
-    const lyr = L.geoJSON({ type: "Feature", geometry: usul });
-    lyr.eachLayer((l) => grupGambarRef.current.addLayer(l));
-    setCek(null); setKotor(true);
+    gantiGeometri(usul);
+    catat();
     toast.info("Perbaikan otomatis diterapkan — periksa bentuknya lalu simpan");
-  }, [cek]);
+  }, [cek, gantiGeometri, catat]);
 
   const hapusBentuk = useCallback(() => {
-    grupGambarRef.current?.clearLayers();
-    setKotor(true); setCek(null);
-  }, []);
+    gantiGeometri(null);
+    catat();
+  }, [gantiGeometri, catat]);
+
+  const bingkai = () => {
+    const map = mapRef.current;
+    const batas = grupGambarRef.current?.getBounds();
+    if (batas?.isValid()) map.fitBounds(batas, { padding: [26, 26], maxZoom: 19, animate: false });
+    else if (pusatRef.current) {
+      const { lat, lng, zoom } = pusatRef.current;
+      map.setView([lat, lng], zoom, { animate: false });
+    }
+  };
+  const tutup = async () => {
+    if (menyimpan) return;
+    if (kotor || menggambar || aturPosisi) {
+      const ok = await confirm({ title: "Tutup tanpa menyimpan?", description: "Perubahan denah yang belum disimpan akan hilang.", confirmText: "Tutup", danger: true });
+      if (!ok) return;
+    }
+    onClose?.();
+  };
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose?.()}>
+    <Dialog open onOpenChange={(o) => { if (!o) tutup(); }}>
       <DialogContent
         // PENUH LAYAR DI HP & TABLET SEMPIT, kotak biasa mulai `sm`.
         //
@@ -692,6 +745,7 @@ export default function DenahEditor({ node, onClose, onSaved }) {
                    sm:w-[calc(100%-2rem)] sm:max-w-4xl sm:h-auto sm:max-h-[92vh]
                    sm:rounded-lg sm:border"
         data-testid="denah-editor"
+        data-editor-peta
         // Escape dipakai geoman untuk MEMBATALKAN goresan yang sedang digambar;
         // membiarkan Radix ikut menutup dialog berarti satu tekan Escape
         // membuang seluruh pekerjaan. Tutup lewat tombol Batal/X saja.
@@ -699,7 +753,7 @@ export default function DenahEditor({ node, onClose, onSaved }) {
         // Klik di luar saat ada perubahan belum tersimpan (goresan ATAU
         // penempatan gambar yang sedang diatur) = kehilangan kerja tanpa
         // peringatan — cegah; tanpa perubahan, tutup seperti biasa.
-        onInteractOutside={(e) => { if (kotor || aturPosisi) e.preventDefault(); }}
+        onInteractOutside={(e) => { if (kotor || menggambar || aturPosisi || menyimpan) e.preventDefault(); }}
       >
         {/* `pr-12` memberi ruang untuk tombol X Radix yang melayang di pojok
             kanan-atas; tanpa itu nama node panjang tepat menabraknya di HP. */}
@@ -715,6 +769,8 @@ export default function DenahEditor({ node, onClose, onSaved }) {
             Gambar poligon dengan alat di kiri peta. Garis putus-putus hijau = batas induk.
           </DialogDescription>
         </DialogHeader>
+        <AlatEditorPeta map={petaSiap ? mapRef.current : null} riwayat={riwayat} onBingkai={bingkai}
+          nonaktif={memuat || !!galatMuat || menyimpan || aturPosisi} menggambar={menggambar} />
 
         {/* Alas jiplak: gambar denah lantai (Fase 7). Interior tak terlihat di
             citra satelit — unggah ekspor CAD/PDF (PNG/JPG), tempatkan dengan
@@ -812,7 +868,7 @@ export default function DenahEditor({ node, onClose, onSaved }) {
             minimumnya dijaga supaya di desktop peta tak jadi pipih. */}
         <div className="relative flex-1 min-h-0 sm:min-h-[24rem]" data-denah-peta>
           {/* callback ref: effect init jalan TEPAT saat node terpasang */}
-          <div ref={setWadahEl} className="absolute inset-0 w-full h-full" data-testid="denah-editor-peta" />
+          <div ref={setWadahEl} className={`absolute inset-0 w-full h-full${menyimpan ? " pointer-events-none" : ""}`} data-testid="denah-editor-peta" />
           {/* Spinner BERKETERANGAN. Denah kawasan bisa berverteks puluhan ribu
               dan pemuatannya memang lama; lingkaran berputar tanpa kata membuat
               operator menyimpulkan aplikasi macet lalu menutup dialog tepat saat
@@ -945,16 +1001,16 @@ export default function DenahEditor({ node, onClose, onSaved }) {
             cuma tulisan; ia ditegakkan di sini. */}
         <div className="px-4 py-3 border-t border-border flex items-center gap-2 shrink-0">
           <Button variant="outline" size="sm" onClick={hapusBentuk}
-                  disabled={!!galatMuat}
+                  disabled={memuat || !!galatMuat || menyimpan || menggambar || aturPosisi}
                   className="text-red-600" data-testid="denah-hapus-bentuk">
             <Trash2 className="w-3.5 h-3.5 mr-1" />Kosongkan
           </Button>
           <div className="flex-1" />
-          <Button variant="outline" size="sm" onClick={() => onClose?.()} data-testid="denah-batal">
+          <Button variant="outline" size="sm" onClick={tutup} disabled={menyimpan} data-testid="denah-batal">
             <X className="w-3.5 h-3.5 mr-1" />Batal
           </Button>
           <Button size="sm" onClick={simpan}
-                  disabled={menyimpan || memuat || !kotor || !!galatMuat}
+                  disabled={menyimpan || memuat || menggambar || aturPosisi || !kotor || !!galatMuat}
                   data-testid="denah-simpan">
             {menyimpan ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
                        : <Save className="w-3.5 h-3.5 mr-1" />}
