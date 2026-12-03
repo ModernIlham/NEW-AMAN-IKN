@@ -2,15 +2,16 @@
 // peta tampilan (lib/lapisanCitra.js) dan editor (EditorGambarPeta.jsx).
 //
 // Label:
-//   • garis "ikut"  → teks mengikuti alur garis (SVG textPath), selalu terbaca
-//     dari kiri ke kanan; alur dihitung ulang tiap zoom.
+//   • garis "ikut"  → nama berulang di tengah ruas yang terlihat, bersama
+//     panah arah bila sudah melewati zoom minimum panah.
 //   • garis "tengah"→ teks datar di titik tengah panjang garis.
 //   • area          → teks di tengah area (centroid; bila centroid jatuh di
 //     luar bentuk cekung, dipakai titik tengah potongan terpanjang).
 //   • titik         → di atas/kanan/bawah/kiri penanda.
 // Teks SELALU dirender sebagai teks (textContent), tak pernah sebagai HTML.
 import L from "leaflet";
-import { ARAH_GARIS, ZOOM_MIN_ARAH_BAWAAN, buatArahPeta } from "./arahGarisPeta";
+import { ARAH_GARIS, ZOOM_MIN_ARAH_BAWAAN, batasLayarPeta, buatArahPeta } from "./arahGarisPeta";
+import { gambarLabelJalan } from "./labelJalanPeta";
 
 export const GAYA_BAWAAN = {
   warna: "#2563eb", tebal: 3, opasitas: 1, isi_warna: "#2563eb", isi_opasitas: 0.25,
@@ -23,7 +24,6 @@ export const POSISI_LABEL = {
   area: ["tengah"],
 };
 const SVG_NS = "http://www.w3.org/2000/svg";
-let nomorJalur = 0;
 
 export function tipeDariGeometri(g) {
   return g?.type === "Point" ? "titik" : g?.type === "LineString" ? "garis" : g?.type === "Polygon" ? "area" : null;
@@ -117,32 +117,6 @@ export function titikLabelArea(cincin) {
   return terbaik || cincin[0];
 }
 
-/**
- * Jalur SVG "M x y L …" untuk label yang mengikuti garis.
- * - Bila teks muat di RUAS terpanjang, label ditaruh di ruas itu saja: teks
- *   yang melintasi tikungan tajam hurufnya renggang/bertumpuk dan sulit dibaca.
- * - Arah dibalik bila garis menuju ke kiri agar teks tak terbalik.
- */
-export function jalurLabel(titikLayar, panjangTeks = 0) {
-  if (!titikLayar?.length) return "";
-  let p = titikLayar;
-  if (p.length > 2 && panjangTeks > 0) {
-    let iMaks = 0; let dMaks = -1;
-    for (let i = 1; i < p.length; i += 1) {
-      const d = Math.hypot(p[i].x - p[i - 1].x, p[i].y - p[i - 1].y);
-      if (d > dMaks) { dMaks = d; iMaks = i; }
-    }
-    if (dMaks >= panjangTeks + 8) p = [p[iMaks - 1], p[iMaks]];
-  }
-  if (p[0].x > p[p.length - 1].x) p = [...p].reverse();
-  return p.map((t, i) => `${i ? "L" : "M"}${t.x.toFixed(1)} ${t.y.toFixed(1)}`).join(" ");
-}
-
-/** Perkiraan panjang teks (px) — cukup untuk memilih ruas, tanpa mengukur DOM. */
-export function perkiraanPanjangTeks(teks, ukuran) {
-  return String(teks || "").length * ukuran * 0.58;
-}
-
 /** Batas [[s,w],[n,e]] semua fitur; null bila kosong. */
 export function batasFitur(fitur) {
   let s = Infinity; let w = Infinity; let n = -Infinity; let e = -Infinity;
@@ -221,27 +195,32 @@ function elemenLabel(f) {
  */
 export function buatLabelPeta(map, { renderer, paneLabel, zoomMin = 0 }) {
   let datar = [];      // L.marker divIcon
-  let ikut = [];       // {fitur, path, text}
+  let ikut = [];       // {fitur, wadah}
   let fiturKini = [];
   const arah = buatArahPeta(map, renderer);
 
-  const tampil = () => map.getZoom() >= zoomMin;
-
   const susunJalur = () => {
-    for (const it of ikut) {
-      const pts = it.fitur.geometri.coordinates.map(([lon, lat]) => map.latLngToLayerPoint([lat, lon]));
-      it.path.setAttribute("d", jalurLabel(pts, perkiraanPanjangTeks(it.fitur.label.teks, it.fitur.label.ukuran)));
-      it.text.style.display = tampil() ? "" : "none";
+    const zoom = map.getZoom();
+    const tampil = zoom >= zoomMin;
+    const batas = tampil && ikut.length ? batasLayarPeta(map) : null;
+    const tergabung = new Set();
+    for (const { fitur, wadah } of ikut) {
+      if (!tampil) { wadah.replaceChildren(); continue; }
+      const pts = fitur.geometri.coordinates.map((koordinat) => map.latLngToLayerPoint(keLatLng(koordinat)));
+      const mode = zoom >= fitur.arah_zoom_min && fitur.gaya.opasitas > 0 ? fitur.arah : "mati";
+      const terpasang = gambarLabelJalan(wadah, pts, batas, fitur.label, mode);
+      if (terpasang && mode !== "mati") tergabung.add(fitur);
     }
+    arah.segarkan(tergabung, batas);
     for (const m of datar) {
       const el = m.getElement?.();
-      if (el) el.style.display = tampil() ? "" : "none";
+      if (el) el.style.display = tampil ? "" : "none";
     }
   };
 
   const lepas = () => {
     datar.forEach((m) => map.removeLayer(m));
-    ikut.forEach((it) => { it.path.remove(); it.text.remove(); });
+    ikut.forEach(({ wadah }) => wadah.remove());
     datar = []; ikut = [];
   };
 
@@ -258,28 +237,11 @@ export function buatLabelPeta(map, { renderer, paneLabel, zoomMin = 0 }) {
       if (f.tipe === "garis" && f.label.posisi === "ikut") {
         const akar = renderer?._rootGroup;
         if (!akar) continue;
-        const id = `aman-label-jalur-${++nomorJalur}`;
-        const path = document.createElementNS(SVG_NS, "path");
-        path.setAttribute("id", id); path.setAttribute("fill", "none"); path.setAttribute("stroke", "none");
-        const text = document.createElementNS(SVG_NS, "text");
-        text.setAttribute("dy", String(-(f.gaya.tebal / 2 + 3)));
-        text.setAttribute("fill", f.label.warna);
-        text.setAttribute("font-size", String(f.label.ukuran));
-        text.setAttribute("font-weight", f.label.tebal ? "700" : "500");
-        text.setAttribute("font-family", "system-ui,-apple-system,'Segoe UI',sans-serif");
-        if (f.label.halo) {
-          text.setAttribute("stroke", f.label.halo); text.setAttribute("stroke-width", "3");
-          text.setAttribute("paint-order", "stroke"); text.setAttribute("stroke-linejoin", "round");
-        }
-        text.style.pointerEvents = "none";
-        const tp = document.createElementNS(SVG_NS, "textPath");
-        tp.setAttribute("href", `#${id}`);
-        tp.setAttribute("startOffset", "50%");
-        tp.setAttribute("text-anchor", "middle");
-        tp.textContent = f.label.teks;
-        text.appendChild(tp);
-        akar.appendChild(path); akar.appendChild(text);
-        ikut.push({ fitur: f, path, text });
+        const wadah = document.createElementNS(SVG_NS, "g");
+        wadah.setAttribute("class", "aman-label-jalan");
+        wadah.setAttribute("pointer-events", "none");
+        akar.appendChild(wadah);
+        ikut.push({ fitur: f, wadah });
         continue;
       }
       let titik;
@@ -295,12 +257,12 @@ export function buatLabelPeta(map, { renderer, paneLabel, zoomMin = 0 }) {
     susunJalur();
   };
 
-  map.on("zoomend viewreset", susunJalur);
+  map.on("moveend zoomend viewreset", susunJalur);
   return {
     atur,
     setZoomMin(z) { zoomMin = z; susunJalur(); },
     segarkan: susunJalur,
-    lepas() { lepas(); arah.lepas(); map.off("zoomend viewreset", susunJalur); },
+    lepas() { lepas(); arah.lepas(); map.off("moveend zoomend viewreset", susunJalur); },
     get fitur() { return fiturKini; },
   };
 }

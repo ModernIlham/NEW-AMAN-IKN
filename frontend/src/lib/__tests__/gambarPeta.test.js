@@ -1,6 +1,6 @@
 import L from "leaflet";
 import {
-  batasFitur, buatLabelPeta, buatLayerFitur, geometriDariLayer, jalurLabel, lengkapiFitur,
+  batasFitur, buatLabelPeta, buatLayerFitur, geometriDariLayer, lengkapiFitur,
   opsiGaya, titikLabelArea, titikTengahGaris,
 } from "../gambarPeta";
 
@@ -39,15 +39,6 @@ describe("geometri label", () => {
     const [x, y] = titikLabelArea(u);
     const dalam = (x < 2 || x > 4) || y < 2;
     expect(dalam).toBe(true);
-  });
-  test("jalur label dibalik bila garis mengarah ke kiri (teks tak terbalik)", () => {
-    expect(jalurLabel([{ x: 10, y: 0 }, { x: 0, y: 0 }])).toBe("M0.0 0.0 L10.0 0.0");
-    expect(jalurLabel([{ x: 0, y: 5 }, { x: 10, y: 5 }])).toBe("M0.0 5.0 L10.0 5.0");
-  });
-  test("label garis berbelok ditaruh di ruas terpanjang bila teks muat", () => {
-    const pts = [{ x: 0, y: 100 }, { x: 40, y: 60 }, { x: 300, y: 80 }];
-    expect(jalurLabel(pts, 100)).toBe("M40.0 60.0 L300.0 80.0");
-    expect(jalurLabel(pts, 400)).toBe("M0.0 100.0 L40.0 60.0 L300.0 80.0");   // tak muat → seluruh garis
   });
   test("batas semua fitur", () => {
     expect(batasFitur([GARIS, AREA])).toEqual([[0, 0], [10, 10]]);

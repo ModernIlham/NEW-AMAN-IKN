@@ -37,13 +37,14 @@ test("panah mengikuti tikungan, tunduk pada zoom fitur, dan hilang saat dinonakt
     geometri: { type: "LineString", coordinates: [[10, 10], [100, 10], [100, 230]] } });
   expect(posisiPanahGaris(titik(garis.geometri.coordinates), batas).some((p) => p.dx === 0 && p.dy === 1)).toBe(true);
   manager.atur([garis]);
+  manager.segarkan(new Set());
   expect(akar.querySelector("path").getAttribute("d")).toBe("");
   zoom = 14;
-  map.fire("zoomend");
+  manager.segarkan(new Set());
   const d = akar.querySelector("path").getAttribute("d");
   expect((d.match(/M/g) || []).length).toBeGreaterThanOrEqual(2);
   zoom = 16;
-  map.fire("moveend");
+  manager.segarkan(new Set());
   expect(akar.querySelector("path").getAttribute("d")).not.toBe(d);
   manager.atur([{ ...garis, arah: "mati" }]);
   expect(akar.querySelector(".aman-arah-garis")).toBeNull();

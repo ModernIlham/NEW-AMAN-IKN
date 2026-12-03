@@ -10,6 +10,10 @@ export const ZOOM_MIN_ARAH_BAWAAN = 14;
 const JARAK_PANAH = 112;
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+export function batasLayarPeta(map) {
+  return L.bounds(map.containerPointToLayerPoint([0, 0]), map.containerPointToLayerPoint(map.getSize()));
+}
+
 // Ukur sepanjang garis, dengan posisi berulang yang tetap saat peta digeser.
 // Proyeksikan panah hanya pada bagian yang terlihat, termasuk saat kedua
 // ujung jalan berada di luar layar.
@@ -70,15 +74,15 @@ export function buatArahPeta(map, renderer) {
   let fitur = [];
   let grup;
   let jalur = [];
-  const susun = () => {
+  const segarkan = (tergabung, batasLayar) => {
+    if (!jalur.length) return;
     const zoom = map.getZoom();
-    const aktif = fitur.filter((f) => zoom >= f.arah_zoom_min);
+    const aktif = fitur.filter((f) => zoom >= f.arah_zoom_min && !tergabung.has(f));
     if (!aktif.length) {
       jalur.forEach((el) => el.setAttribute("d", ""));
       return;
     }
-    const ukuran = map.getSize();
-    const batas = L.bounds(map.containerPointToLayerPoint([0, 0]), map.containerPointToLayerPoint(ukuran));
+    const batas = batasLayar || batasLayarPeta(map);
     const d = aktif.map((f) => {
       const titik = f.geometri.coordinates.map(([lon, lat]) => map.latLngToLayerPoint([lat, lon]));
       return posisiPanahGaris(titik, batas).map((posisi) => jalurPanah(posisi, f.arah)).join("");
@@ -87,7 +91,6 @@ export function buatArahPeta(map, renderer) {
   };
 
   const lepas = () => {
-    map.off("moveend zoomend viewreset", susun);
     grup?.remove();
     grup = undefined;
     jalur = [];
@@ -112,9 +115,8 @@ export function buatArahPeta(map, renderer) {
         return el;
       });
       renderer._rootGroup.appendChild(grup);
-      map.on("moveend zoomend viewreset", susun);
-      susun();
     },
+    segarkan,
     lepas,
   };
 }
