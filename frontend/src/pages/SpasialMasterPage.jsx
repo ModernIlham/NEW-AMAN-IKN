@@ -608,54 +608,62 @@ export default function SpasialMasterPage({ user, onBack }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 mb-3">
-          <div className="relative flex-1 min-w-[160px]">
+          <div className="relative flex-1 min-w-0 sm:min-w-[160px]">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
             <Input value={search} onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari nama / kode / alias…" className="pl-8" data-testid="spasial-cari" />
           </div>
           <select value={preset} onChange={(e) => setPreset(e.target.value)}
-            className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+            className="h-9 max-w-[55%] truncate rounded-md border border-input bg-background px-2 text-sm sm:max-w-none"
             title="Penamaan tingkat" data-testid="spasial-preset">
             <option value="ikn_akrab">Label akrab (Zona/Distrik)</option>
             <option value="rdtr_baku">Kode baku (WP/SWP)</option>
           </select>
-          {/* Ekspor = operasi BACA — viewer pun boleh (server require_user). */}
-          <Button variant="outline" onClick={() => setEksporBuka(true)} size="sm"
-                  title="Ekspor denah ke GeoJSON / KML / KMZ / Shapefile + template QGIS/Google Earth"
-                  data-testid="spasial-ekspor">
-            <Download className="w-4 h-4 mr-1" /> Ekspor
-          </Button>
-          {isWriter && (
-            <Button variant="outline" onClick={() => setImporBuka(true)} size="sm"
-                    title="Impor denah dari Shapefile / KML / KMZ / GeoJSON"
-                    data-testid="spasial-impor">
-              <Upload className="w-4 h-4 mr-1" /> Impor
+          <div className="flex basis-full items-center gap-1 sm:contents">
+            {/* Ekspor = operasi BACA — viewer pun boleh (server require_user). */}
+            <Button variant="outline" onClick={() => setEksporBuka(true)} size="sm"
+                    className="gap-1 px-1.5 sm:gap-2 sm:px-3"
+                    title="Ekspor denah ke GeoJSON / KML / KMZ / Shapefile + template QGIS/Google Earth"
+                    data-testid="spasial-ekspor">
+              <Download className="max-[359px]:hidden" /> Ekspor
             </Button>
-          )}
-          {isAdmin && (
-            <Button variant="outline" onClick={() => setCitraBuka(true)} size="sm"
-                    title="Citra dan gambar kondisi lapangan terbaru di atas peta"
-                    data-testid="spasial-citra">
-              <Satellite className="w-4 h-4 mr-1" />
-              <span className="hidden sm:inline">Lapisan Eksisting</span>
-              <span className="sm:hidden">Eksisting</span>
-            </Button>
-          )}
-          {isWriter && (
-            <Button variant="outline" onClick={jalankanOptimasi} size="sm"
-                    disabled={optimasi}
-                    title="Hitung salinan ringan untuk peta \u2014 geometri asli tak diubah"
-                    data-testid="spasial-optimasi">
-              {optimasi ? <Loader2 className="w-4 h-4 mr-1 animate-spin" />
-                        : <Gauge className="w-4 h-4 mr-1" />}
-              <span className="hidden sm:inline">Ringankan Peta</span>
-            </Button>
-          )}
-          {isWriter && (
-            <Button onClick={() => bukaTambah(null)} size="sm" data-testid="spasial-tambah-akar">
-              <Plus className="w-4 h-4 mr-1" /> Tambah
-            </Button>
-          )}
+            {isWriter && (
+              <Button variant="outline" onClick={() => setImporBuka(true)} size="sm"
+                      className="gap-1 px-1.5 sm:gap-2 sm:px-3"
+                      title="Impor denah dari Shapefile / KML / KMZ / GeoJSON"
+                      data-testid="spasial-impor">
+                <Upload className="max-[359px]:hidden" /> Impor
+              </Button>
+            )}
+            {isAdmin && (
+              <Button variant="outline" onClick={() => setCitraBuka(true)} size="sm"
+                      className="gap-1 px-1.5 sm:gap-2 sm:px-3"
+                      title="Citra dan gambar kondisi lapangan terbaru di atas peta"
+                      data-testid="spasial-citra">
+                <Satellite className="max-[359px]:hidden" />
+                <span className="hidden sm:inline">Lapisan Eksisting</span>
+                <span className="sm:hidden">Eksisting</span>
+              </Button>
+            )}
+            {isWriter && (
+              <>
+                <Button variant="outline" onClick={jalankanOptimasi} size="sm"
+                        className="w-11 shrink-0 px-0 sm:w-auto sm:px-3"
+                        disabled={optimasi}
+                        title="Hitung salinan ringan untuk peta \u2014 geometri asli tak diubah"
+                        aria-label="Ringankan Peta" data-testid="spasial-optimasi">
+                  {optimasi ? <Loader2 className="animate-spin" /> : <Gauge />}
+                  <span className="hidden sm:inline">Ringankan Peta</span>
+                </Button>
+                <Button onClick={() => bukaTambah(null)} size="sm"
+                        className="w-11 shrink-0 px-0 sm:w-auto sm:px-3"
+                        aria-label="Tambah" title="Tambah tingkat teratas" data-testid="spasial-tambah-akar">
+                  <Plus aria-hidden="true" />
+                  <span className="hidden sm:inline">Tambah</span>
+                </Button>
+              </>
+            )}
+          </div>
         </div>
 
         {/* GERBANG DRAFT PUNYA PINTU.
