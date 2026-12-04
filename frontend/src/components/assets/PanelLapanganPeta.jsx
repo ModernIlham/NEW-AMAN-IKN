@@ -143,9 +143,9 @@ export default function PanelLapanganPeta({ toko, titik, tujuan, onPandu, onFoku
             {tiba && onSetTitik && (
               <button type="button" disabled={!presisi} data-testid="panel-lapangan-pandu-set-titik"
                 title={presisi ? "" : alasanPresisi}
-                onClick={() => {
+                onClick={async () => {
                   if (!yakinTitik) { setYakinTitik(true); return; }
-                  if (onSetTitik(tujuan)) setYakinTitik(false);
+                  if (await onSetTitik(tujuan)) setYakinTitik(false);
                 }}
                 className="flex-1 min-w-[6.5rem] h-8 rounded-md border border-emerald-500 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:text-emerald-300 dark:hover:bg-emerald-900/30 dark:hover:text-emerald-200 disabled:opacity-50 text-[11px] font-semibold flex items-center justify-center gap-1">
                 <MapPinned className="w-3.5 h-3.5" />{yakinTitik ? "Ketuk lagi: pindahkan titik" : "Titik = lokasi saya"}

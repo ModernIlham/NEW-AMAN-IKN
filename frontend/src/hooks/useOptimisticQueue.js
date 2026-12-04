@@ -7,9 +7,10 @@ import { summarizeSyncStatuses } from "../lib/syncStatus";
 import { terapkanHeaderSatker, getSatkerAktif } from "../lib/satkerAktif";
 import { idPenggunaAktif } from "../lib/pemilikAntrean";
 import { keputusanGagalTulisAntrean } from "../lib/idbErrors";
+import { patchTidakBertabrakan } from "../lib/assetFormData";
 import {
   operationId, appendOperation, readOperations, claimOperation, renewOperation,
-  acknowledgeOperation, failOperation, retryOperations, cancelOperations, renumberOperation, hasMediaMutation,
+  acknowledgeOperation, failOperation, rebaseOperation, retryOperations, cancelOperations, renumberOperation, hasMediaMutation,
 } from "../lib/saveOutbox";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -167,6 +168,13 @@ export function useOptimisticQueue(options) {
     active.current.set(ticket.antreanId, controller);
     try {
       if (!mounted.current || idPenggunaAktif() !== ticket.pemilik) return;
+      const pastikanKunci = callbacks.current.pastikanKunci;
+      if (ticket.isEdit && pastikanKunci && !await pastikanKunci(ticket.editId, controller.signal)) {
+        await failOperation(ticket, "ready", "Menunggu pengguna lain selesai mengedit aset.", 0, 8000);
+        await refresh();
+        return;
+      }
+      if (controller.signal.aborted || !mounted.current || idPenggunaAktif() !== ticket.pemilik) return;
       const headers = { "Idempotency-Key": ticket.idempotencyKey, ...getAuditHeaders() };
       if (ticket.isEdit && ticket.baseVersion != null) headers["If-Match"] = String(ticket.baseVersion);
       const config = { headers, signal: controller.signal, saOverride: ticket.satkerAktif || "" };
@@ -182,6 +190,19 @@ export function useOptimisticQueue(options) {
     } catch (error) {
       const httpStatus = error?.response?.status;
       const detail = error?.response?.data?.detail;
+      if (httpStatus === 409 && detail?.current_version != null && ticket.usePatch &&
+          ticket.baseValues && !ticket.autoRebased && !controller.signal.aborted) {
+        try {
+          const { data } = await axiosLargeUpload.get(`${API}/assets/${ticket.editId}`, {
+            params: { exclude_media: true }, signal: controller.signal, saOverride: ticket.satkerAktif || "", timeout: 5000,
+          });
+          if (data.id === ticket.editId && Number.isInteger(data.version) &&
+              patchTidakBertabrakan(ticket.payload, ticket.baseValues, data) && await rebaseOperation(ticket, data.version)) {
+            await refresh();
+            return;
+          }
+        } catch { /* Keep the original operation for explicit conflict review. */ }
+      }
       if (!ticket.isEdit && httpStatus === 400 && typeof detail === "string" && /NUP/.test(detail)
           && /sudah digunakan/i.test(detail) && /dummy/i.test(ticket.payload?.category || "") && (ticket.nupRetries || 0) < 3) {
         try {
@@ -339,9 +360,14 @@ export function useOptimisticQueue(options) {
     const timer = setInterval(tick, REACHABILITY_RETRY_MS);
     const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("aman-outbox-v2") : null;
     if (channel) channel.onmessage = tick;
-    const online = () => { tick(); };
+    let reconnectTimer;
+    const online = () => {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(tick, Math.floor(Math.random() * 750));
+    };
+    const foreground = () => { if (!document.hidden) tick(); };
     window.addEventListener("online", online);
-    window.addEventListener("focus", online);
+    window.addEventListener("focus", foreground);
     const blocked = () => toast.error("Pembaruan penyimpanan menunggu tab AMAN lama. Simpan draf di tab tersebut lalu tutup tab lama; halaman ini akan melanjutkan otomatis.",
       { id: "antrean-upgrade", duration: Infinity });
     window.addEventListener("aman:outbox-upgrade-blocked", blocked);
@@ -349,9 +375,10 @@ export function useOptimisticQueue(options) {
       cancelled = true;
       mounted.current = false;
       clearInterval(timer);
+      clearTimeout(reconnectTimer);
       channel?.close();
       window.removeEventListener("online", online);
-      window.removeEventListener("focus", online);
+      window.removeEventListener("focus", foreground);
       window.removeEventListener("aman:outbox-upgrade-blocked", blocked);
       // Leave the persisted lease to expire. Aborting a request does not prove
       // the server did not commit it; a new tab retries the exact same key.

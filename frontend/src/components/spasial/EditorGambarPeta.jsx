@@ -21,6 +21,10 @@ import {
 } from "@/lib/editorPeta";
 import { ARAH_GARIS } from "@/lib/arahGarisPeta";
 import { ambilDaftarCitra, buatPengelolaCitra, lupakanDaftarCitra } from "@/lib/lapisanCitra";
+import { idPenggunaAktif } from "@/lib/pemilikAntrean";
+import { getSatkerAktif } from "@/lib/satkerAktif";
+import { operationId } from "@/lib/saveOutbox";
+import { bacaDrafGambar, dataGambar, gabungGambar, tulisDrafGambar } from "@/lib/simpanGambarPeta";
 import {
   GAYA_BAWAAN, LABEL_BAWAAN, POSISI_LABEL, batasFitur, buatLabelPeta, buatLayerFitur,
   geometriDariLayer, lengkapiFitur, opsiGaya, tipeDariGeometri,
@@ -194,6 +198,14 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
   const menggambar = alatGambar !== null;
   const [menyimpan, setMenyimpan] = useState(false);
   const [galat, setGalat] = useState("");
+  const [draf, setDraf] = useState(null);
+  const [konflik, setKonflik] = useState(null);
+  const [pratinjauServer, setPratinjauServer] = useState(false);
+  const [memuatDraf, setMemuatDraf] = useState(true);
+  const revisiDraf = useRef(null);
+  const [pemilikDraf] = useState(idPenggunaAktif);
+  const [satkerDraf] = useState(getSatkerAktif);
+  const kunciDraf = JSON.stringify([pemilikDraf, satkerDraf, lapisan.id]);
   const { confirm, confirmDialog } = useConfirm();
   // Data awal hanya dipakai sekali saat peta dibuat.
   const awalRef = useRef(lapisan);
@@ -227,7 +239,7 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
   }, [layerById]);
   const pilihRef = useRef(pilih);
   pilihRef.current = pilih;
-  const riwayat = useRiwayatPeta(kumpulkan, (fitur) => {
+  const terapkanFitur = (fitur) => {
     const grup = grupRef.current;
     if (!grup) return;
     hentikanAlatPeta(mapRef.current);
@@ -235,9 +247,18 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
     fitur.forEach((f) => pasangObjekRef.current?.(buatLayerFitur(f, { interaktif: true })));
     pilih(fitur.some((f) => f.id === pilihanRef.current) ? pilihanRef.current : null);
     segarkanLabel();
-  });
+  };
+  const riwayat = useRiwayatPeta(kumpulkan, terapkanFitur);
   const { mulai: mulaiRiwayat, catat } = riwayat;
   const kotor = riwayat.berubah || nama !== (awalRef.current.nama || "") || zoomLabel !== (awalRef.current.label_zoom_min ?? 15);
+  useEffect(() => {
+    let aktif = true;
+    const muat = pemilikDraf ? bacaDrafGambar(kunciDraf) : Promise.resolve(null);
+    muat.then(isi => { if (aktif) setDraf(isi || null); })
+      .catch(() => { /* Tetap izinkan penyimpanan langsung bila storage dibatasi. */ })
+      .finally(() => { if (aktif) setMemuatDraf(false); });
+    return () => { aktif = false; };
+  }, [kunciDraf, pemilikDraf]);
 
   // ── Init peta + geoman ────────────────────────────────────────────────────
   useEffect(() => {
@@ -455,66 +476,175 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
 
   const tutup = useCallback(async () => {
     if (kotor || menggambar) {
-      const ok = await confirm({ title: "Tutup tanpa menyimpan?", description: "Perubahan gambar akan hilang.", confirmText: "Tutup", danger: true });
+      const ok = await confirm({ title: "Tutup editor?", description: "Perubahan yang belum tersimpan sebagai draf atau ke server akan hilang.", confirmLabel: "Tutup", variant: "danger" });
       if (!ok) return;
     }
     onClose?.();
   }, [kotor, menggambar, confirm, onClose]);
 
-  const simpan = async () => {
-    if (!nama.trim()) { toast.error("Nama lapisan wajib diisi"); return; }
-    const fitur = kumpulkan();
-    setMenyimpan(true);
+  const pulihkanDraf = () => {
+    revisiDraf.current = draf.revisi;
+    awalRef.current = draf.asal;
+    terapkanFitur(draf.asal.fitur);
+    mulaiRiwayat();
+    terapkanFitur(draf.lokal.fitur);
+    catat();
+    setNama(draf.lokal.nama);
+    setZoomLabel(draf.lokal.label_zoom_min);
+    setDraf(null);
+  };
+
+  const abaikanDraf = async () => {
+    if (!await confirm({ title: "Hapus draf gambar?", confirmLabel: "Hapus draf", variant: "danger" })) return;
     try {
-      const r = await axios.put(`${API}/peta-lapisan/${lapisan.id}`, {
-        jenis: "gambar", nama: nama.trim(), aktif: lapisan.aktif !== false,
-        label_zoom_min: zoomLabel, fitur, version: awalRef.current.version,
-      });
+      if (await tulisDrafGambar(kunciDraf, draf.revisi, null)) setDraf(null);
+      else setDraf(await bacaDrafGambar(kunciDraf) || null);
+    } catch { toast.error("Draf belum bisa dihapus. Coba lagi."); }
+  };
+
+  const simpan = async (versiDisetujui = null) => {
+    if (!nama.trim()) { toast.error("Nama lapisan wajib diisi"); return; }
+    if (idPenggunaAktif() !== pemilikDraf || getSatkerAktif() !== satkerDraf) {
+      toast.error("Akun atau satker aktif berubah. Kembali ke akun dan satker asal untuk menyimpan.");
+      return;
+    }
+    hentikanAlatPeta(mapRef.current);
+    const asal = dataGambar(awalRef.current);
+    const lokal = { ...asal, nama: nama.trim(), label_zoom_min: zoomLabel, fitur: kumpulkan() };
+    const endpoint = `${API}/peta-lapisan/${lapisan.id}`;
+    const opsi = { timeout: 15000 };
+    setMenyimpan(true);
+    setKonflik(null);
+    let amanLokal = false;
+    try {
+      if (pemilikDraf) {
+        const revisi = operationId();
+        const ditulis = await tulisDrafGambar(kunciDraf, revisiDraf.current, { asal, lokal, revisi }).catch(() => null);
+        if (ditulis === false) {
+          toast.error("Draf gambar berubah di tab lain. Selesaikan draf di tab tersebut dahulu.");
+          return;
+        }
+        if (ditulis) {
+          revisiDraf.current = revisi;
+          amanLokal = true;
+        }
+      }
+      if (!navigator.onLine) {
+        if (amanLokal) toast.info("Draf gambar tersimpan di perangkat. Buka kembali dan tekan Simpan saat online.");
+        else toast.error("Penyimpanan lokal gagal. Biarkan editor terbuka sampai koneksi pulih.");
+        return;
+      }
+
+      let hasil;
+      let digabung = false;
+      try {
+        hasil = (await axios.put(endpoint, lokal, opsi)).data;
+      } catch (error) {
+        if (error?.response?.status !== 409) throw error;
+        const terbaru = dataGambar((await axios.get(endpoint, opsi)).data);
+        const gabungan = gabungGambar(asal, lokal, terbaru, versiDisetujui === terbaru.version);
+        if (gabungan.konflik.length && versiDisetujui !== terbaru.version) {
+          setKonflik({ versi: terbaru.version, daftar: gabungan.konflik, lokal, terbaru });
+          return;
+        }
+        hasil = gabungan.samaDenganServer ? terbaru : (await axios.put(endpoint, gabungan.data, opsi)).data;
+        digabung = true;
+      }
+      awalRef.current = { ...lokal, ...hasil };
+      const tersimpan = dataGambar(awalRef.current);
+      setNama(tersimpan.nama);
+      setZoomLabel(tersimpan.label_zoom_min);
+      if (digabung) {
+        terapkanFitur(tersimpan.fitur);
+        mulaiRiwayat();
+      } else riwayat.tandaiTersimpan(lokal.fitur);
+      if (amanLokal) {
+        const dihapus = await tulisDrafGambar(kunciDraf, revisiDraf.current, null).catch(() => false);
+        if (dihapus) revisiDraf.current = null;
+      }
       lupakanDaftarCitra();
-      toast.success("Gambar disimpan");
-      awalRef.current = { ...lapisan, ...r.data, nama: nama.trim(), label_zoom_min: zoomLabel };
-      setNama((kini) => kini === nama ? nama.trim() : kini);
-      riwayat.tandaiTersimpan(fitur);
-      onSaved?.(r.data);
+      toast.success(digabung ? "Gambar disimpan bersama perubahan terbaru" : "Gambar disimpan");
+      onSaved?.({ ...lapisan, ...hasil });
     } catch (e) {
-      toast.error(e?.response?.data?.detail || "Gagal menyimpan gambar");
+      const alasan = typeof e?.response?.data?.detail === "string" ? e.response.data.detail : "Gagal menyimpan gambar.";
+      toast.error(amanLokal ? `${alasan} Draf tetap tersimpan di perangkat.` : alasan);
     } finally {
       setMenyimpan(false);
     }
   };
+  const tinjauLokal = async () => {
+    if (await confirm({ title: "Gunakan perubahan Anda pada objek yang bentrok?",
+      description: "Perubahan server pada objek lain tetap dipertahankan.", confirmLabel: "Gunakan perubahan saya" })) {
+      await simpan(konflik.versi);
+    }
+  };
+  const gantiPratinjau = () => {
+    if (pratinjauServer) {
+      terapkanFitur(konflik.lokal.fitur);
+    } else {
+      const fitur = kumpulkan();
+      setKonflik(kini => ({ ...kini, lokal: { ...kini.lokal, fitur } }));
+      terapkanFitur(konflik.terbaru.fitur);
+    }
+    setPratinjauServer(!pratinjauServer);
+  };
+  const nonaktif = menyimpan || memuatDraf || !!draf || pratinjauServer;
 
   return (
     <div className="fixed inset-0 z-[100] bg-background flex flex-col overflow-hidden" data-testid="editor-gambar" data-editor-peta>
       {confirmDialog}
       <style>{".aman-terpilih{filter:drop-shadow(0 0 2px #f59e0b) drop-shadow(0 0 4px #f59e0b)}"}</style>
       <div className="flex items-center gap-2 px-3 py-2 border-b border-border">
-        <Button variant="ghost" size="icon" onClick={tutup} aria-label="Tutup editor" data-testid="editor-tutup">
+        <Button variant="ghost" size="icon" onClick={tutup} disabled={menyimpan} aria-label="Tutup editor" data-testid="editor-tutup">
           <X className="w-5 h-5" />
         </Button>
-        <Input value={nama} onChange={(e) => setNama(e.target.value)}
+        <Input value={nama} disabled={nonaktif} onChange={(e) => setNama(e.target.value)}
           className="h-9 min-w-0 max-w-xs font-semibold" aria-label="Nama lapisan" data-testid="editor-nama" />
         <span className="hidden sm:inline text-xs text-muted-foreground tabular-nums">{jumlah} objek</span>
         <label className="hidden md:flex items-center gap-1.5 text-xs text-muted-foreground ml-2">
           Label tampil mulai zoom
-          <input type="number" min={0} max={22} value={zoomLabel}
+          <input type="number" min={0} max={22} value={zoomLabel} disabled={nonaktif}
             onChange={(e) => setZoomLabel(Math.max(0, Math.min(22, Number(e.target.value) || 0)))}
             className="w-14 h-8 rounded-md border border-input bg-background px-2 text-xs" data-testid="editor-zoom-label" />
         </label>
-        <Button onClick={simpan} disabled={menyimpan || menggambar || !kotor} className="ml-auto shrink-0" data-testid="editor-simpan">
+        <Button onClick={() => simpan()} disabled={nonaktif || menggambar || (!kotor && revisiDraf.current === null)} className="ml-auto shrink-0" data-testid="editor-simpan">
           {menyimpan ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Save className="w-4 h-4 mr-1" />} Simpan
         </Button>
       </div>
-      <AlatEditorPeta map={peta} riwayat={riwayat} onBingkai={bingkai} nonaktif={menyimpan} menggambar={menggambar} />
+      <AlatEditorPeta map={peta} riwayat={riwayat} onBingkai={bingkai} nonaktif={nonaktif} menggambar={menggambar} />
+      {draf && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-border p-2 text-xs" data-testid="editor-draf">
+          <span>Draf gambar tersimpan di perangkat ini.</span>
+          <Button size="sm" onClick={pulihkanDraf} disabled={!peta}>Pulihkan draf</Button>
+          <Button size="sm" variant="outline" onClick={abaikanDraf}>Hapus draf</Button>
+        </div>
+      )}
+      {konflik && (
+        <div role="status" className="border-b border-border p-2 text-xs space-y-1" data-testid="editor-konflik">
+          <p>Perubahan bentrok dengan versi terbaru. Draf Anda tetap terbuka.</p>
+          <ul className="max-h-20 overflow-auto list-disc pl-5">
+            {konflik.daftar.map((entri, i) => (
+              <li key={entri.id || i}>{entri.nama} · Anda {entri.sisiLokal} · Server {entri.sisiServer}</li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={gantiPratinjau} disabled={menggambar || menyimpan}>
+              {pratinjauServer ? "Kembali ke draf saya" : "Lihat gambar di server"}
+            </Button>
+            <Button size="sm" variant="outline" onClick={tinjauLokal} disabled={nonaktif || menggambar}>Gunakan perubahan saya</Button>
+          </div>
+        </div>
+      )}
       {galat && <div className="px-3 py-1.5 text-xs text-red-600 border-b border-border">{galat}</div>}
       <div className="flex-1 min-h-0 flex flex-col md:flex-row">
-        <div ref={setWadahEl} className="flex-1 min-h-0 min-w-0" data-testid="editor-peta" />
+        <div ref={setWadahEl} inert={nonaktif} className="flex-1 min-h-0 min-w-0" data-testid="editor-peta" />
         <aside className="h-[min(32dvh,19rem)] md:h-auto md:w-72 shrink-0 border-t md:border-t-0 md:border-l border-border p-3 overflow-y-auto overscroll-contain">
           {alatGambar === "Cut" ? (
             <p className="text-xs text-muted-foreground" data-testid="editor-petunjuk-potong">
               Gambar batas bagian yang akan dibuang. Untuk memotong ruas, buat batas melintasi garis. Tekan ✓ untuk selesai.
             </p>
           ) : pilihFitur
-            ? <PanelObjek fitur={pilihFitur} onUbah={ubahPilihan} onHapus={hapusPilihan} onSambung={sambung} nonaktif={menggambar || menyimpan} />
+            ? <PanelObjek fitur={pilihFitur} onUbah={ubahPilihan} onHapus={hapusPilihan} onSambung={sambung} nonaktif={menggambar || nonaktif} />
             : <p className="text-xs text-muted-foreground leading-relaxed" data-testid="editor-petunjuk">
                 Pakai tombol di kiri peta untuk menggambar <b>titik</b>, <b>garis</b>, atau <b>area</b>.
                 Ketuk objek untuk mengatur warna, tebal, dan labelnya.

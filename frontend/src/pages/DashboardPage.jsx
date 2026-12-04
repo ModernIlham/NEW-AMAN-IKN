@@ -50,6 +50,7 @@ import DashboardHeader from "@/components/assets/DashboardHeader";
 import PanelPerluTindakan from "@/components/assets/PanelPerluTindakan";
 import { daftarPerluTindakan } from "@/lib/perluTindakan";
 import { hasMediaMutation } from "@/lib/saveOutbox";
+import { ASSET_FIELD_REGISTRY } from "@/lib/assetFields";
 import StatsBar from "@/components/assets/StatsBar";
 import InventoryProgressBar from "@/components/assets/InventoryProgressBar";
 import DashboardToolbar from "@/components/assets/DashboardToolbar";
@@ -428,7 +429,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     // eslint-disable-next-line no-use-before-define
     onLocksUpdate: (locks) => setRowLocks(locks),
   });
-  const { isOnline } = useOfflineSync();
+  const { isOnline, statusKoneksi } = useOfflineSync();
 
   // === OFFLINE READ CACHE (snapshot) ===
   // snapshotState → progres sinkron di InventoryProgressBar
@@ -520,13 +521,16 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     setTotalItems(prev => prev + rows.length);
   }, [activity?.id]);
 
+  const { rowLocks, setRowLocks, sessionId, lockAsset, unlockAsset, refreshLocks } = useRowLocking({
+    activityId: activity?.id, user, wsSend,
+  });
+  refreshLocksRef.current = refreshLocks;
   const {
     syncStatuses, enqueue: enqueueOptimistic, retry: retrySync, dismiss: dismissSync,
     queueLength, consumeRefreshFlag, pendingCount, isSyncing, actionCount, flushPending, getPendingItems,
   } = useOptimisticQueue({
-    // eslint-disable-next-line no-use-before-define
+    pastikanKunci: (assetId, signal) => lockAsset(assetId, { otomatis: true, signal }),
     onItemSaved: (assetId) => unlockAsset(assetId),
-    // eslint-disable-next-line no-use-before-define
     onItemFailed: (assetId) => unlockAsset(assetId),
     onRowSynced: handleRowSynced,
     onConflict: (assetId, conflictDetail) => {
@@ -585,12 +589,6 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   // dgn konfirmasi; bila tak ada antrian → reload biasa (lihat useUnsyncedGuard).
   const flushForUnload = useCallback(() => flushPending(false), [flushPending]);
   useUnsyncedGuard({ pendingCount, actionCount, isOnline, onFlush: flushForUnload });
-
-  // === ROW LOCKING ===
-  const { rowLocks, setRowLocks, sessionId, lockAsset, unlockAsset, refreshLocks } = useRowLocking({
-    activityId: activity?.id, user, wsSend,
-  });
-  refreshLocksRef.current = refreshLocks;
 
   // Progres inventarisasi: bump refreshKey saat ada save yang baru selesai
   // (transisi status → 'saved') agar InventoryProgressBar refetch rekapitulasi.
@@ -968,16 +966,24 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
 
   const ulangTindakan = useCallback(async (entri) => {
     if (entri.jenis !== "konflik") { retrySync(entri.statusKey); return; }
-    // Kirim ulang konflik butuh versi terbaru. Baris bisa belum termuat di
-    // daftar (getLatestVersion → null = retry batal diam-diam), jadi ambil dulu.
+    const item = getPendingItems().find(it => it.statusKey === entri.statusKey && it.state?.status === "conflict");
+    if (!item) return;
+    if (hasMediaMutation(item.payload)) { retrySync(entri.statusKey); return; }
     const fresh = await ambilBarisTerbaru(entri.assetId);
-    const version = fresh?.version ?? getLatestVersion(entri.assetId);
+    const version = fresh?.version;
     if (version == null) {
       toast.error("Versi terbaru aset belum bisa diambil. Sambungkan internet lalu coba lagi.");
       return;
     }
+    const teks = nilai => String(nilai ?? "").slice(0, 100) || "(kosong)";
+    const perbedaan = Object.entries(item.payload).filter(([key, nilai]) => String(fresh[key] ?? "") !== String(nilai ?? ""));
+    const ringkasan = perbedaan.slice(0, 6).map(([key, nilai]) =>
+      `${ASSET_FIELD_REGISTRY[key]?.label || key}\nServer — ${teks(fresh[key])}\nAnda — ${teks(nilai)}`).join("\n\n");
+    if (!await confirm({ title: "Kirim perubahan Anda ke versi terbaru?",
+      description: `${ringkasan || "Nilai yang dikirim sudah sama dengan versi server."}${perbedaan.length > 6 ? `\n\n+ ${perbedaan.length - 6} kolom lainnya.` : ""}`,
+      confirmLabel: "Kirim perubahan saya", variant: "danger" })) return;
     retrySync(entri.statusKey, version);
-  }, [ambilBarisTerbaru, getLatestVersion, retrySync]);
+  }, [ambilBarisTerbaru, confirm, getPendingItems, retrySync]);
 
   const abaikanTindakan = useCallback((entri) => { dismissSync(entri.statusKey); }, [dismissSync]);
 
@@ -1030,16 +1036,8 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   // tempId aset yang ditambah via PETA → {adaFoto}, dipantau efek kegagalan sync.
   const petaAddRef = useRef(new Map());
 
-  const handleOptimisticSubmit = useCallback(async (payload, isEdit, editId, usePatch = false) => {
+  const handleOptimisticSubmit = useCallback(async (payload, isEdit, editId, usePatch = false, asalEdit) => {
     const assetId = isEdit ? editId : buatTempId();
-    // Capture the version the user started editing from (for OCC / If-Match).
-    // Aset hasil scan QR bisa TIDAK ada di halaman list saat ini — pakai versi
-    // dari baris edit yang terbuka sebagai fallback agar If-Match tetap terkirim.
-    const baseVersion = isEdit
-      ? (assets.find(a => a.id === editId)?.version
-         ?? (editAssetRef.current?.id === editId ? editAssetRef.current?.version : null)
-         ?? null)
-      : null;
     if (isEdit && editId) {
       setAssets(prev => prev.map(a => a.id === editId ? { ...a, ...payload, thumbnail: payload.photo || a.thumbnail } : a));
       setMobileAssets(prev => prev.map(a => a.id === editId ? { ...a, ...payload, thumbnail: payload.photo || a.thumbnail } : a));
@@ -1057,7 +1055,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
       setMobileAssets(prev => [tempAsset, ...prev]);
       setTotalItems(prev => prev + 1);
     }
-    const saving = enqueueOptimistic({ tempId: assetId, payload, isEdit, editId: isEdit ? editId : undefined, usePatch, baseVersion, nama_kegiatan: activity?.nama_kegiatan });
+    const saving = enqueueOptimistic({ tempId: assetId, payload, isEdit, editId: isEdit ? editId : undefined, usePatch, ...asalEdit, nama_kegiatan: activity?.nama_kegiatan });
     saving.catch(() => {
       // Save failed — KEEP the optimistic row so the retry/dismiss UI stays
       // attached to it (syncStatuses[assetId] shows 'failed'). The temp row is
@@ -1071,7 +1069,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     setIsSidebarOpen(false);
     toast.info(isEdit ? "Menyimpan perubahan..." : "Menambahkan aset...", { duration: 1500 });
     return assetId; // tempId — dipakai pemanggil (tambah via peta) memantau status
-  }, [enqueueOptimistic, assets, activity?.id, activity?.nama_kegiatan]);
+  }, [enqueueOptimistic, activity?.id, activity?.nama_kegiatan]);
 
   // TAMBAH CEPAT dari peta (klik kanan / tekan lama di area peta): aset
   // terbentuk di titik yang dipilih dengan default halaman tambah aset —
@@ -1149,7 +1147,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
 
   // Geser pin di Peta Aset → simpan koordinat baru otomatis lewat antrean
   // simpan yang sama dengan form (If-Match + Idempotency-Key + retry offline).
-  const handleMapCoordsSave = useCallback((row, lat, lng) => {
+  const handleMapCoordsSave = useCallback(async (row, lat, lng) => {
     // Simpanan antrean melepas kunci baris saat selesai (onItemSaved) — jangan
     // izinkan geser pin aset yang sedang dibuka di form edit sesi ini, dan
     // hormati kunci sesi lain (error sinkron → pin di-revert oleh panel).
@@ -1163,26 +1161,20 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
       throw new Error("row-locked");
     }
     const payload = { koordinat_latitude: lat, koordinat_longitude: lng };
+    const baseVersion = row.version ?? 1;
+    const saving = enqueueOptimistic({
+      tempId: row.id, payload, isEdit: true, editId: row.id, usePatch: true, baseVersion,
+    });
+    try { await saving.persisted; } catch (error) { saving.discardUncommitted(); throw error; }
     setAssets(prev => prev.map(a => (a.id === row.id ? { ...a, ...payload } : a)));
     setMobileAssets(prev => prev.map(a => (a.id === row.id ? { ...a, ...payload } : a)));
     if (activity?.id) upsertSnapshotAsset(activity.id, { ...row, ...payload, id: row.id });
-    const baseVersion = assetsStateRef.current.find(a => a.id === row.id)?.version ?? row.version ?? null;
-    // Fire-and-forget: antrean menjamin simpan (retry saat online kembali) —
-    // kegagalan sesaat TIDAK me-revert pin; konflik ditangani UI antrean.
-    enqueueOptimistic({
-      tempId: row.id, payload, isEdit: true, editId: row.id, usePatch: true, baseVersion,
-    }).catch(() => {});
+    return { confirmation: saving };
   }, [enqueueOptimistic, activity?.id, rowLocks, sessionId]);
 
   // Save current asset in background + navigate to next/prev row
-  const handleSaveAndNavigate = useCallback(async (payload, isEdit, editId, direction, usePatch = false) => {
+  const handleSaveAndNavigate = useCallback(async (payload, isEdit, editId, direction, usePatch = false, asalEdit) => {
     const assetId = isEdit ? editId : buatTempId();
-    const baseVersion = isEdit
-      ? (mobileAssets.find(a => a.id === editId)?.version
-         ?? assets.find(a => a.id === editId)?.version
-         ?? (editAssetRef.current?.id === editId ? editAssetRef.current?.version : null)
-         ?? null)
-      : null;
     const isScan = typeof direction === "string" && direction.startsWith("camera:scan:");
     const isStay = direction === "camera:stay"; // simpan tanpa pindah aset (alur Simpan & Scan)
     // PATCH kosong (tidak ada perubahan) → tak perlu simpan, langsung navigasi.
@@ -1205,7 +1197,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     }
     // 2) Enqueue background save
     if (hasChanges) {
-      const saving = enqueueOptimistic({ tempId: assetId, payload, isEdit, editId: isEdit ? editId : undefined, usePatch, baseVersion, nama_kegiatan: activity?.nama_kegiatan });
+      const saving = enqueueOptimistic({ tempId: assetId, payload, isEdit, editId: isEdit ? editId : undefined, usePatch, ...asalEdit, nama_kegiatan: activity?.nama_kegiatan });
       saving.catch(() => {
         // Save failed — KEEP the optimistic row (retry/dismiss UI needs it);
         // removed only via dismissSync → onItemDismissed.
@@ -1338,18 +1330,17 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
       setEditAssetForForm(null);
       setIsSidebarOpen(false);
     }
-  }, [assets, mobileAssets, mobileCurrentPage, currentPage, totalPages, lockAsset, unlockAsset, enqueueOptimistic, rowLocks, sessionId, activity?.id, activity?.nama_kegiatan, setSearchInput]);
+  }, [mobileAssets, mobileCurrentPage, currentPage, totalPages, lockAsset, unlockAsset, enqueueOptimistic, rowLocks, sessionId, activity?.id, activity?.nama_kegiatan, setSearchInput]);
 
   // Mode Kamera Penuh — "tinjau aset tersimpan": simpan aset saat ini lalu muat
   // aset yang tersimpan sebelumnya (paling atas daftar) ke form untuk ditinjau/
   // diperbaiki, tanpa keluar dari kamera. Setelah itu tombol ◀/▶ memakai
   // navigasi standar (onSaveAndNavigate) antar aset yang sudah ada.
-  const handleCameraReviewSaved = useCallback(async (payload, isEdit, editId, usePatch = false, navigateOnly = false) => {
+  const handleCameraReviewSaved = useCallback(async (payload, isEdit, editId, usePatch = false, navigateOnly = false, asalEdit) => {
     // navigateOnly = pindah ke aset sebelumnya TANPA menyimpan aset saat ini
     // (dipakai saat aset baru masih kosong — hindari validasi/simpan).
     if (!navigateOnly) {
       const assetId = isEdit ? editId : buatTempId();
-      const baseVersion = isEdit ? (assets.find(a => a.id === editId)?.version ?? null) : null;
       if (isEdit && editId) {
         setAssets(prev => prev.map(a => a.id === editId ? { ...a, ...payload, thumbnail: payload.photo || a.thumbnail } : a));
         setMobileAssets(prev => prev.map(a => a.id === editId ? { ...a, ...payload, thumbnail: payload.photo || a.thumbnail } : a));
@@ -1359,7 +1350,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
         setMobileAssets(prev => [tempAsset, ...prev]);
         setTotalItems(prev => prev + 1);
       }
-      const saving = enqueueOptimistic({ tempId: assetId, payload, isEdit, editId: isEdit ? editId : undefined, usePatch, baseVersion });
+      const saving = enqueueOptimistic({ tempId: assetId, payload, isEdit, editId: isEdit ? editId : undefined, usePatch, ...asalEdit });
       saving.catch(() => {});
       try { await saving.persisted; } catch (error) {
         saving.discardUncommitted(); // isian tetap di form; lepaskan hanya percobaan gagal commit
@@ -1688,7 +1679,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
         onBack={onBack} onLogout={onLogout}
         auditOpen={auditOpen} onAuditToggle={handleAuditToggle}
         onOpenUserManagement={() => openDialog('userManagement')}
-        isOnline={isOnline} wsConnected={wsConnected} onlineUsers={onlineUsers}
+        isOnline={isOnline} statusKoneksi={statusKoneksi} wsConnected={wsConnected} onlineUsers={onlineUsers}
         pendingCount={pendingCount} syncing={isSyncing} actionCount={actionCount} onSync={() => flushPending(false)}
         onOpenActionPanel={() => setPanelTindakanOpen(true)}
         dark={dark} toggleDark={toggleDark}

@@ -5,7 +5,7 @@ import axios from "axios";
 import { useOptimisticQueue } from "../useOptimisticQueue";
 
 jest.mock("axios", () => {
-  const upload = { patch: jest.fn(), put: jest.fn(), post: jest.fn(), interceptors: { request: { use: () => {} } } };
+  const upload = { patch: jest.fn(), put: jest.fn(), post: jest.fn(), get: jest.fn(), interceptors: { request: { use: () => {} } } };
   return { create: () => upload, upload };
 });
 jest.mock("sonner", () => ({ toast: { error: jest.fn() } }));
@@ -46,6 +46,37 @@ test("versi rekan tidak diambil otomatis untuk melewati pemeriksaan konflik serv
   axios.upload.patch.mockResolvedValue({ data: { id: "a", version: 6 } });
   await act(async () => { await p.result.current.enqueue(item("Edit")); });
   expect(axios.upload.patch.mock.calls[0][2].headers["If-Match"]).toBe("5");
+});
+
+test("antrean menunggu kunci dari server dan mengirim setelah kunci tersedia", async () => {
+  const pastikanKunci = jest.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+  axios.upload.patch.mockResolvedValue({ data: { id: "a", version: 6 } });
+  const p = renderHook(() => useOptimisticQueue({ pastikanKunci }));
+  await act(async () => { await p.result.current.enqueue(item("Edit aset")).persisted; });
+  await waitFor(() => expect(p.result.current.syncStatuses.a?.error).toMatch(/Menunggu pengguna lain/));
+  expect(axios.upload.patch).not.toHaveBeenCalled();
+  act(() => p.result.current.flushPending());
+  await waitFor(() => expect(axios.upload.patch).toHaveBeenCalledTimes(1));
+  expect(axios.upload.patch.mock.calls[0][2].headers["If-Match"]).toBe("5");
+});
+
+test.each([["Merek asal", true], ["Merek rekan", false]])("rebase skalar terhadap merek server %p", async (brand, aman) => {
+  axios.upload.get.mockResolvedValue({ data: { id: "a", version: 6, brand, notes: "Catatan rekan" } });
+  axios.upload.patch.mockRejectedValueOnce({ response: { status: 409, data: { detail: { current_version: 6 } } } })
+    .mockResolvedValue({ data: { id: "a", version: 7 } });
+  const p = renderHook(() => useOptimisticQueue({}));
+  await act(async () => { await p.result.current.enqueue({ ...item("Edit"), payload: { brand: "Merek saya" },
+    baseValues: { brand: "Merek asal" } }).persisted; });
+  if (aman) {
+    await waitFor(() => expect(p.result.current.getPendingItems()).toHaveLength(0));
+    const [awal, berikut] = axios.upload.patch.mock.calls;
+    expect(berikut[1]).toEqual(awal[1]);
+    expect(berikut[2].headers["If-Match"]).toBe("6");
+    expect(berikut[2].headers["Idempotency-Key"]).not.toBe(awal[2].headers["Idempotency-Key"]);
+  } else {
+    await waitFor(() => expect(p.result.current.syncStatuses.a?.status).toBe("conflict"));
+    expect(axios.upload.patch).toHaveBeenCalledTimes(1);
+  }
 });
 
 test("409 idempotensi sedang diproses mengulang kunci identik tanpa konflik/rebase", async () => {
