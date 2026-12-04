@@ -1,7 +1,6 @@
 """The added filters select the same assets for read and output routes."""
 import uuid
 
-import httpx
 import pytest
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
@@ -38,7 +37,13 @@ async def test_detail_filters_agree_across_list_stats_selection_and_exports(cont
               "operasional_jenis": "Unit/Tempat/Tugas", "stiker_ukuran": ["Besar", "Kecil"],
               "garansi_dari": "2027-01-01", "garansi_sampai": "2027-12-31",
               "garansi_jenis": "pabrikan", "temuan_pencatatan": "Kodefikasi Tidak Sesuai Fisik"}
-    h = contract.headers["a"]
+    # The export limiter is keyed by user, so give this test its own
+    # principal in the same satker as the activity.
+    from auth_utils import create_token
+    user = {**contract.users["a"], "id": activity, "username": activity}
+    user.pop("_id", None)
+    await contract.db.users.insert_one(user)
+    h = {"Authorization": "Bearer " + create_token(user["id"], user["username"])}
     ids = [rows[0]["id"]]
 
     async def get(path, argumen=params):
@@ -54,11 +59,6 @@ async def test_detail_filters_agree_across_list_stats_selection_and_exports(cont
     assert (await get("/api/stiker/rekap-ukuran")).json()["besar"] == 1
     info = (await get(f"/api/inventory-activities/{activity}/executive-data-info")).json()
     assert info["total_assets"] == 1
-    # Dedicated loopback client: unrelated export tests exercise the shared
-    # per-IP limits from the fixture's default address.
-    transport = httpx.ASGITransport(app=contract.app, client=("127.0.0.77", 0))
-    async with httpx.AsyncClient(transport=transport, base_url="http://contract") as client:
-        for path in ("/api/export/geo", "/api/export/csv"):
-            response = await client.get(path, params=params, headers=h)
-            assert response.status_code == 200, (path, response.status_code)
-            assert "Aset dipilih" in response.text and all(nama not in response.text for nama, _diff in variasi[1:])
+    for path in ("/api/export/geo", "/api/export/csv"):
+        dokumen = (await get(path)).text
+        assert "Aset dipilih" in dokumen and all(nama not in dokumen for nama, _diff in variasi[1:])
