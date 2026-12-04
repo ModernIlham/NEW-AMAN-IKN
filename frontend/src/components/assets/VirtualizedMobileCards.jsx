@@ -105,10 +105,10 @@ const VirtualizedMobileCards = memo(({
                   key={vItem.key}
                   ref={virtualizer.measureElement}
                   data-index={vItem.index}
-                  className="py-4"
+                  className={loadingPage === "next" ? undefined : "py-4"}
                 >
                   {loadingPage === "next" && (
-                    <ListLoadingSkeleton rows={2} message="Memuat data lanjutan..." testId="load-more-skeleton" />
+                    <ListLoadingSkeleton rows={1} compact message="Memuat data lanjutan..." testId="load-more-skeleton" />
                   )}
                   {loadingPage !== "next" && hasMore && assets.length > 0 && (
                     <div className="text-center text-xs text-muted-foreground">
