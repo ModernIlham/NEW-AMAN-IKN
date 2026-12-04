@@ -282,9 +282,9 @@ const AssetGalleryView = memo(({
             elemen ini mendekati bawah (rootMargin 600px) — memuat otomatis
             SEBELUM benar-benar sampai ke ujung. */}
         {hasMore && (
-          <div ref={sentinelRef} className="py-4" data-testid="gallery-loadmore-sentinel">
+          <div ref={sentinelRef} className={loadingPage === "next" ? undefined : "py-4"} data-testid="gallery-loadmore-sentinel">
             {loadingPage === "next" ? (
-              <ListLoadingSkeleton rows={columns} variant="gallery" message="Memuat data lanjutan..." testId="load-more-skeleton" />
+              <ListLoadingSkeleton rows={columns} variant="gallery" compact message="Memuat data lanjutan..." testId="load-more-skeleton" />
             ) : (
               <div className="text-center text-xs text-muted-foreground">
                 Memuat otomatis saat digulir…
