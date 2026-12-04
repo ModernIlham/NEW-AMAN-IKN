@@ -19,3 +19,18 @@ test("refresh setelah resync membatalkan polling lama dan respons kegiatan lama 
   unmount(); expect(axios.get.mock.calls[2][1].signal.aborted).toBe(true);
   await act(async () => { c.resolve({ data: { locks: { wrong: {} } } }); });
 });
+
+test("dua sesi editor memakai kunci berbeda dan hilangnya lease terdeteksi saat kembali", async () => {
+  axios.get.mockResolvedValue({ data: { locks: {} } });
+  axios.post.mockImplementation(async url => ({ data: url.endsWith("/heartbeat") ? { renewed: false } : { locked: true } }));
+  const props = { activityId: "A", user: { id: "u" }, wsSend: jest.fn() };
+  const a = renderHook(() => useRowLocking(props));
+  const b = renderHook(() => useRowLocking(props));
+  expect(a.result.current.sessionId).not.toBe(b.result.current.sessionId);
+  await act(async () => { await a.result.current.lockAsset("aset-a"); });
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/heartbeat$/), { asset_id: "aset-a" },
+    expect.objectContaining({ headers: expect.objectContaining({ "x-session-id": a.result.current.sessionId }) }));
+  await act(async () => { await a.result.current.lockAsset("aset-a", { otomatis: true }); });
+  expect(props.wsSend).toHaveBeenCalledTimes(2);
+});

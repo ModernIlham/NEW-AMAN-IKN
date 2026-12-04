@@ -200,16 +200,26 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api') || url.pathname.startsWith('/ws')) return;
   if (request.mode === 'navigate') {
     event.respondWith((async () => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 4000);
+      let response, failure;
       try {
-        const response = await fetch(request);
-        if (await validShell(response)) lifetime(event, storePublic('/index.html', response.clone(), true));
-        return response;
+        response = await fetch(request, { signal: controller.signal });
+        if (response.status < 500) {
+          if (await validShell(response)) lifetime(event, storePublic('/index.html', response.clone(), true));
+          return response;
+        }
       } catch (error) {
-        const own = await caches.open(ownCache);
-        const cached = await own.match('/index.html') || await own.match('/');
-        if (cached) return cached;
-        throw error;
+        failure = error;
+        response = null;
+      } finally {
+        clearTimeout(timeout);
       }
+      const own = await caches.open(ownCache);
+      const cached = await own.match('/index.html') || await own.match('/');
+      if (cached) return cached;
+      if (response) return response;
+      throw failure;
     })()); return;
   }
   // Only webpack-produced immutable assets, without arbitrary query-key growth.

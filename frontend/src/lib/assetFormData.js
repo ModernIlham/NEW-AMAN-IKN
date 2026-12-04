@@ -68,3 +68,19 @@ export function buildAssetPatch({
   if (checklistModified) patch.document_checklist = cleanedChecklist;
   return patch;
 }
+
+// These fields have no dependent coordinates, document references, status, or
+// positional media. Compare against the exact form baseline before rebasing.
+const SKALAR_MANDIRI = new Set(["asset_name", "brand", "model", "notes"]);
+export function dasarGabungPatch(patch, original) {
+  const fields = Object.keys(patch);
+  if (!fields.length || !fields.every(key => SKALAR_MANDIRI.has(key))) return null;
+  return Object.fromEntries(fields.map(key => [key, original[key] ?? ""]));
+}
+
+export function patchTidakBertabrakan(patch, dasar, terbaru) {
+  const fields = Object.keys(patch);
+  return fields.length > 0 && fields.every(key => SKALAR_MANDIRI.has(key) && Object.hasOwn(dasar, key) &&
+    (String(terbaru[key] ?? "") === String(dasar[key] ?? "") ||
+     String(terbaru[key] ?? "") === String(patch[key] ?? "")));
+}

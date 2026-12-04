@@ -27,7 +27,7 @@ function env() {
   const worker = (release, withLocks = true) => {
     const handlers = {};
     const self = { crypto: require("crypto").webcrypto, navigator: { locks: withLocks ? locks : null }, location: { origin: "https://aman.test" }, addEventListener: (type, handler) => { handlers[type] = handler; }, skipWaiting: jest.fn(async () => {}), clients: { matchAll: async () => [...clients.values()], claim: jest.fn(async () => {}) } };
-    vm.runInNewContext(template.replace("/* AMAN_LIGHTBOX_PRECACHE */ []", "[]").replace("/* AMAN_RELEASE_MANIFEST */ null", JSON.stringify(release)), { self, caches, fetch, URL, Request: PublicRequest, Response: Reply, console, Date: { now: () => clock }, btoa });
+    vm.runInNewContext(template.replace("/* AMAN_LIGHTBOX_PRECACHE */ []", "[]").replace("/* AMAN_RELEASE_MANIFEST */ null", JSON.stringify(release)), { self, caches, fetch, URL, Request: PublicRequest, Response: Reply, console, Date: { now: () => clock }, btoa, AbortController, setTimeout, clearTimeout });
     const emit = (type, options = {}) => {
       const waits = []; let response;
       handlers[type]({ ...options, waitUntil: p => waits.push(p), respondWith: p => { response = p; } });
@@ -67,6 +67,21 @@ test("HTML rilis baru tidak merusak fallback offline rilis worker yang masih ber
   const e = env(), a = release("aaa"), w = await start(e, a), b = release("bbb"); e.serve(b);
   expect(await (await w.request("/", "navigate")).text()).toContain(b.main);
   e.offline(true); expect(await (await w.request("/", "navigate")).text()).toContain(a.main);
+});
+test("navigasi memakai shell lokal ketika server mengirim 503 atau tidak menjawab", async () => {
+  const e = env(), a = release("aaa"), w = await start(e, a);
+  e.network.set(keyOf("/"), new Reply("Maintenance", { status: 503 }));
+  expect(await (await w.request("/", "navigate")).text()).toContain(a.main);
+
+  jest.useFakeTimers();
+  try {
+    e.fetch.mockImplementationOnce((_request, { signal }) => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("timeout")), { once: true });
+    }));
+    const response = w.request("/", "navigate");
+    jest.advanceTimersByTime(4000);
+    expect(await (await response).text()).toContain(a.main);
+  } finally { jest.useRealTimers(); }
 });
 test("quota cache write dan metadata write tidak menggagalkan respons jaringan atau menambah entry liar", async () => {
   const e = env(), a = release("aaa"), w = await start(e, a), file = a.assets[3];

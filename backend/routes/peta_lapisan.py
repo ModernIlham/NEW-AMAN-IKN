@@ -138,6 +138,13 @@ async def daftar_lapisan(user: dict = Depends(require_user)):
             "ubin_token": token_ubin(_RAHASIA_UBIN, _hari_ini())}
 
 
+@peta_lapisan_router.get("/peta-lapisan/{lapisan_id}")
+async def baca_lapisan_editor(lapisan_id: str, user: dict = Depends(require_admin)):
+    dok = await _ambil(lapisan_id)
+    _pastikan_boleh_ubah(user, dok)
+    return bentuk_publik(dok)
+
+
 async def _urutan_berikut(jenis: str) -> int:
     akhir = await (db.peta_lapisan.find({"jenis": jenis}, {"_id": 0, "urutan": 1})
                    .sort("urutan", -1).limit(1).to_list(1))

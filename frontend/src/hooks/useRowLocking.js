@@ -15,18 +15,9 @@ export function useRowLocking({ activityId, user, wsSend }) {
   const [rowLocks, setRowLocks] = useState({});
   const scope = JSON.stringify([activityId, user?.id, String(user?.kode_satker || "").trim() || getSatkerAktif()]);
   const penjaga = usePenjagaPermintaan(scope);
-  // Map of assetId → heartbeat interval ID
+  // Each mounted tab gets its own session, including tabs cloned by the browser.
   const activeLocksRef = useRef(new Map());
-
-  // Session ID - unique per browser tab
-  const [sessionId] = useState(() => {
-    let sid = sessionStorage.getItem('inv_session_id');
-    if (!sid) {
-      sid = globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      sessionStorage.setItem('inv_session_id', sid);
-    }
-    return sid;
-  });
+  const [sessionId] = useState(() => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
   const refreshLocks = useCallback(async () => {
     if (!activityId) return;
@@ -50,48 +41,71 @@ export function useRowLocking({ activityId, user, wsSend }) {
     return () => clearInterval(interval);
   }, [refreshLocks]);
 
-  const lockAsset = useCallback(async (assetId) => {
+  const lockAsset = useCallback(async (assetId, { otomatis = false, signal } = {}) => {
+    if (!navigator.onLine && !otomatis) return true;
+    const headers = { "x-user-id": user?.id, "x-user-name": user?.name || user?.username, "x-session-id": sessionId };
     try {
       const res = await axios.post(`${API}/assets/lock`, { asset_id: assetId }, {
-        headers: { "x-user-id": user?.id, "x-user-name": user?.name || user?.username, "x-session-id": sessionId }
+        headers, signal, timeout: 5000,
       });
       if (res.data.locked) {
-        // Clear any existing heartbeat for this specific asset (re-lock scenario)
-        const existingHb = activeLocksRef.current.get(assetId);
-        if (existingHb) clearInterval(existingHb);
-
-        // Start a dedicated heartbeat for THIS lock
-        const hb = setInterval(() => {
-          axios.post(`${API}/assets/heartbeat`, { asset_id: assetId }, {
-            headers: { "x-user-id": user?.id, "x-user-name": user?.name || user?.username, "x-session-id": sessionId }
-          }).catch((e) => {
-            if (process.env.NODE_ENV !== "production") {
-              console.warn("[useRowLocking] Heartbeat failed for", assetId, e?.message);
-            }
-          });
-        }, 15000);
-        activeLocksRef.current.set(assetId, hb);
-
-        wsSend({ type: "lock", asset_id: assetId });
+        if (!activeLocksRef.current.has(assetId)) {
+          let berjalan = false;
+          const pemegang = { timer: null, async perpanjang() {
+            if (berjalan || !navigator.onLine) return;
+            berjalan = true;
+            try {
+              const hasil = await axios.post(`${API}/assets/heartbeat`, { asset_id: assetId }, { headers, timeout: 5000 });
+              if (hasil.data?.renewed === false && activeLocksRef.current.get(assetId) === pemegang) {
+                clearInterval(pemegang.timer);
+                activeLocksRef.current.delete(assetId);
+                refreshLocks();
+              }
+            } catch { /* Coba lagi saat koneksi pulih. */ }
+            finally { berjalan = false; }
+          } };
+          pemegang.timer = setInterval(pemegang.perpanjang, 15000);
+          activeLocksRef.current.set(assetId, pemegang);
+          wsSend({ type: "lock", asset_id: assetId });
+        }
         return true;
-      } else {
-        toast.error(`Aset sedang diedit oleh ${res.data.locked_by}`);
+      }
+      if (!otomatis) toast.error(`Aset sedang diedit oleh ${res.data.locked_by}`);
+      return false;
+    } catch (e) {
+      if (otomatis) throw e;
+      const status = e?.response?.status;
+      if (status >= 400 && status < 500 && ![408, 429].includes(status)) {
+        toast.error("Kunci edit tidak dapat diambil. Periksa sesi dan akses aset.");
         return false;
       }
-    } catch (e) {
-      // On network/server error we optimistically allow edit; WS will reconcile later.
-      if (process.env.NODE_ENV !== "production") {
-        console.warn("[useRowLocking] Lock request failed — allowing optimistic edit:", e?.message);
+      if (navigator.onLine) {
+        toast.info("Kunci edit belum terkonfirmasi. Perubahan tetap disimpan di perangkat sebelum dikirim.", { id: "kunci-edit-menunggu" });
       }
       return true;
     }
-  }, [user, wsSend, sessionId]);
+  }, [user, wsSend, sessionId, refreshLocks]);
+
+  useEffect(() => {
+    const periksa = () => {
+      if (!document.hidden) {
+        for (const pemegang of activeLocksRef.current.values()) pemegang.perpanjang();
+        refreshLocks();
+      }
+    };
+    window.addEventListener("online", periksa);
+    document.addEventListener("visibilitychange", periksa);
+    return () => {
+      window.removeEventListener("online", periksa);
+      document.removeEventListener("visibilitychange", periksa);
+    };
+  }, [refreshLocks]);
 
   const unlockAsset = useCallback(async (assetId) => {
     // Clear ONLY this asset's heartbeat
-    const hb = activeLocksRef.current.get(assetId);
-    if (hb) {
-      clearInterval(hb);
+    const pemegang = activeLocksRef.current.get(assetId);
+    if (pemegang) {
+      clearInterval(pemegang.timer);
       activeLocksRef.current.delete(assetId);
     }
 
@@ -112,9 +126,10 @@ export function useRowLocking({ activityId, user, wsSend }) {
 
   // Cleanup ALL locks on unmount
   useEffect(() => {
+    const activeLocks = activeLocksRef.current;
     return () => {
-      for (const [assetId, hb] of activeLocksRef.current.entries()) {
-        clearInterval(hb);
+      for (const [assetId, pemegang] of activeLocks) {
+        clearInterval(pemegang.timer);
         axios.post(`${API}/assets/unlock`, { asset_id: assetId }, {
           headers: { "x-user-id": user?.id, "x-session-id": sessionId }
         }).catch((e) => {
@@ -123,7 +138,7 @@ export function useRowLocking({ activityId, user, wsSend }) {
           }
         });
       }
-      activeLocksRef.current.clear();
+      activeLocks.clear();
     };
   }, [user, sessionId]);
 

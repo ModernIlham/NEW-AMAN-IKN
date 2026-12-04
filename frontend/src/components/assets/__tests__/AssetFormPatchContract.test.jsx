@@ -55,7 +55,7 @@ test.each([["", "Ya"], ["Ya", ""]])(
     fireEvent.click(screen.getByTestId("asset-form-submit"));
     await waitFor(() => expect(initial.onOptimisticSubmit).toHaveBeenCalledTimes(1));
     expect(initial.onOptimisticSubmit).toHaveBeenCalledWith(
-      { barang_bersejarah: after }, true, "a1", true,
+      { barang_bersejarah: after }, true, "a1", true, { baseVersion: 4, baseValues: null },
     );
   },
 );
@@ -87,7 +87,7 @@ test.each(["Non Kontrak/Penerimaan Barang", "Non Kontrak BLU"])("jenis %s tersim
   fireEvent.change(screen.getByTestId("asset-bukti-perolehan"), { target: { value: "KW-1" } });
   fireEvent.click(screen.getByTestId("asset-form-submit"));
   await waitFor(() => expect(initial.onOptimisticSubmit).toHaveBeenCalledWith(
-    { jenis_dokumen_pengadaan: jenis, nomor_kontrak: "", nomor_bukti_perolehan: "KW-1" }, true, "a1", true,
+    { jenis_dokumen_pengadaan: jenis, nomor_kontrak: "", nomor_bukti_perolehan: "KW-1" }, true, "a1", true, { baseVersion: 4, baseValues: null },
   ));
 });
 
@@ -98,7 +98,7 @@ test("menyimpan aset yang sudah Non Kontrak membersihkan nomor kontrak lama", as
   await screen.findByTestId("asset-barang-bersejarah");
   fireEvent.click(screen.getByTestId("asset-form-submit"));
   await waitFor(() => expect(initial.onOptimisticSubmit).toHaveBeenCalledWith(
-    { nomor_kontrak: "" }, true, "a1", true,
+    { nomor_kontrak: "" }, true, "a1", true, { baseVersion: 4, baseValues: null },
   ));
 });
 
@@ -114,7 +114,7 @@ test("resize and panel hide keep input identity/focus; tabs and reopening keep t
   expect(name).toHaveFocus();
   view.rerender(<AssetForm {...initial} isOpen={false} />);
   expect(name).toHaveFocus();
-  view.rerender(<AssetForm {...initial} isOpen />);
+  view.rerender(<AssetForm {...initial} isOpen editAsset={{ ...initial.editAsset, version: 9, asset_name: "Perubahan rekan" }} />);
   expect(document.querySelector('input[name="asset_name"]')).toBe(name);
   expect(name).toHaveValue("Draft belum disimpan");
   fireEvent.click(screen.getByRole("button", { name: "Pengadaan" }));
@@ -123,5 +123,6 @@ test("resize and panel hide keep input identity/focus; tabs and reopening keep t
   fireEvent.click(screen.getByTestId("asset-form-submit"));
   await waitFor(() => expect(initial.onOptimisticSubmit).toHaveBeenCalledWith(
     { asset_name: "Draft belum disimpan" }, true, "a1", true,
+    { baseVersion: 4, baseValues: { asset_name: "Benda sejarah" } },
   ));
 });

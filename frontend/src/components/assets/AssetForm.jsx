@@ -18,7 +18,7 @@ import {
 } from "../ui/dropdown-menu";
 import { DocumentChecklist } from "./DocumentChecklist";
 import { InputTanggal } from "@/components/ui/input-tanggal";
-import { buildAssetPatch, buildEditFormData, emptyAssetForm } from "../../lib/assetFormData";
+import { buildAssetPatch, buildEditFormData, dasarGabungPatch, emptyAssetForm } from "../../lib/assetFormData";
 import { isNonKontrak } from "../../lib/jenisDokumenPengadaan";
 import { ASSET_FIELD_REGISTRY } from "../../lib/assetFields";
 import { bangunChecklist, rekomendasiKelengkapan } from "@/lib/kelengkapanBmn";
@@ -2213,6 +2213,8 @@ const AssetForm = memo(({
       // Optimistic mode: pass payload to parent, close immediately
       if (onOptimisticSubmit || onSaveAndNavigate) {
         const navDirection = navIntent;
+        const asalEdit = isEditing ? { baseVersion: assetVersion,
+          baseValues: usePatch ? dasarGabungPatch(payload, originalDataRef.current) : null } : undefined;
         // Muatan kini dipegang antrean simpan persisten — draf tak diperlukan.
         const sidikSubmit = sidikForm(formData, isEditing ? photoItemsRef.current : [], checklistModifiedRef.current);
         const selesai = () => selesaikanDrafRef.current(kunciSubmit, sidikSubmit);
@@ -2220,7 +2222,7 @@ const AssetForm = memo(({
         // Kamera Penuh — simpan lalu SIAPKAN ASET BARU (tetap di kamera):
         // form direset ke aset baru (kategori dummy + NUP baru via effect).
         if (navDirection === "camera:new") {
-          if (onOptimisticSubmit) { await onOptimisticSubmit(payload, isEditing, editId, usePatch); await selesai(); }
+          if (onOptimisticSubmit) { await onOptimisticSubmit(payload, isEditing, editId, usePatch, asalEdit); await selesai(); }
           setCameraSavedCount(c => c + 1);
           if (isEditing) {
             // Sedang meninjau aset lama: minta induk melepas editAsset agar form
@@ -2236,14 +2238,14 @@ const AssetForm = memo(({
         }
         // Kamera Penuh — simpan lalu TINJAU aset tersimpan sebelumnya (edit).
         if (navDirection === "camera:review") {
-          if (onCameraReviewSaved) { await onCameraReviewSaved(payload, isEditing, editId, usePatch); await selesai(); setCameraSavedCount(c => c + 1); }
-          else if (onOptimisticSubmit) { await onOptimisticSubmit(payload, isEditing, editId, usePatch); await selesai(); resetForm(); onClose?.(); }
+          if (onCameraReviewSaved) { await onCameraReviewSaved(payload, isEditing, editId, usePatch, false, asalEdit); await selesai(); setCameraSavedCount(c => c + 1); }
+          else if (onOptimisticSubmit) { await onOptimisticSubmit(payload, isEditing, editId, usePatch, asalEdit); await selesai(); resetForm(); onClose?.(); }
           setIsSubmitting(false);
           return;
         }
 
         if (navDirection && onSaveAndNavigate) {
-          await onSaveAndNavigate(payload, isEditing, editId, navDirection, usePatch);
+          await onSaveAndNavigate(payload, isEditing, editId, navDirection, usePatch, asalEdit);
           await selesai();
           // Don't call resetForm() here — onSaveAndNavigate is async (awaits lockAsset),
           // so resetForm would clear the form BEFORE the next asset is set.
@@ -2253,7 +2255,7 @@ const AssetForm = memo(({
         }
 
         if (onOptimisticSubmit) {
-          await onOptimisticSubmit(payload, isEditing, editId, usePatch);
+          await onOptimisticSubmit(payload, isEditing, editId, usePatch, asalEdit);
           await selesai();
           resetForm();
           onClose?.();
@@ -2263,7 +2265,7 @@ const AssetForm = memo(({
       }
       
       if (isEditing && editId) {
-        const auditHeaders = getAuditHeaders();
+        const auditHeaders = { ...getAuditHeaders(), "If-Match": String(assetVersion) };
         if (usePatch) {
           await axiosLargeUpload.patch(`${API}/assets/${editId}`, payload, { headers: auditHeaders });
         } else {

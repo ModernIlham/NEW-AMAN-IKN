@@ -159,16 +159,26 @@ export const acknowledgeOperation = (ticket, result) => transition(ticket, async
     const body = await tx.objectStore(BODY).get(next.antreanId);
     // Never rebase positional media indices automatically. Leave OCC to
     // demand human review if the prior save changed the server version.
-    if (light.version != null && !hasMediaMutation(body?.payload)) {
+    if (state.baseVersion != null && Number(light.version) === Number(state.baseVersion) + 1
+        && Number(next.baseVersion) === Number(state.baseVersion) && !hasMediaMutation(body?.payload)) {
       next.baseVersion = light.version;
       await tx.objectStore(STATE).put(next);
     }
   }
 });
-export const failOperation = (ticket, status, error, retryAfter = 0) => transition(ticket, async (tx, state) => {
+export const failOperation = (ticket, status, error, retryAfter = 0, minimumDelay = 0) => transition(ticket, async (tx, state) => {
+  const backoff = Math.min(60000, 2000 * 2 ** Math.min(state.attempts - 1, 5));
   Object.assign(state, { status, error, token: null, retryAfter: Number.isFinite(retryAfter) ? retryAfter : 0,
     nextAt: Math.max(Number.isFinite(retryAfter) ? retryAfter : 0,
-      Date.now() + Math.min(60000, 2000 * 2 ** Math.min(state.attempts - 1, 5))) });
+      Date.now() + Math.max(minimumDelay, Math.round(backoff * (0.75 + Math.random() * 0.25)))) });
+  await tx.objectStore(STATE).put(state);
+});
+// Only after a definitive version conflict. Persist a fresh key together with
+// the new version before trying again, and allow one automatic rebase.
+export const rebaseOperation = (ticket, version) => transition(ticket, async (tx, state) => {
+  await tx.objectStore(BODY).put({ ...ticket, state: undefined, idempotencyKey: operationId(), autoRebased: true });
+  Object.assign(state, { status: "ready", token: null, baseVersion: version, nextAt: 0,
+    error: null, bodyRevision: (state.bodyRevision || 0) + 1 });
   await tx.objectStore(STATE).put(state);
 });
 // Only for a definitive validation rejection (e.g. auto-numbered dummy NUP).

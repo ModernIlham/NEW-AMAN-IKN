@@ -13,7 +13,7 @@ import { useTripleClick } from "@/hooks/useTripleClick";
 const DashboardHeader = memo(({
   activity, user, perms, onBack, onLogout,
   auditOpen, onAuditToggle, onOpenUserManagement,
-  isOnline, wsConnected, onlineUsers, pendingCount, syncing, actionCount = 0, onSync, onOpenActionPanel,
+  isOnline, statusKoneksi, wsConnected, onlineUsers, pendingCount, syncing, actionCount = 0, onSync, onOpenActionPanel,
   dark, toggleDark, onShowInfo,
 }) => {
   // Halaman Info tersembunyi: butuh 3 klik beruntun pada logo
@@ -54,7 +54,14 @@ const DashboardHeader = memo(({
       <div className="flex items-center gap-1 flex-shrink-0">
         {/* Online/Offline */}
         <div className="flex items-center gap-1 mr-0.5">
-          {!isOnline ? (
+          {statusKoneksi === "menyambung" ? (
+            <span role="status" className="flex items-center gap-1 text-[10px] text-amber-700 dark:text-amber-400"
+              title="Memeriksa koneksi ke server" data-testid="reconnecting-indicator">
+              <RefreshCw className="w-3 h-3 animate-spin" aria-hidden="true" />
+              <span className="hidden sm:inline">Menyambung ulang</span>
+              <span className="sr-only sm:hidden">Menyambung ulang</span>
+            </span>
+          ) : !isOnline ? (
             <span className="flex items-center gap-1 text-[10px] bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-400 px-1.5 py-0.5 rounded-full font-medium" data-testid="offline-indicator">
               <WifiOff className="w-3 h-3" /> Offline
             </span>
