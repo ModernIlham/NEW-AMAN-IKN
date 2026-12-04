@@ -1,4 +1,4 @@
-import { filterSnapshotRows, sortSnapshotRows } from "./querySnapshotAset";
+import { FIELD_FILTER_DETAIL, filterSnapshotRows, sortSnapshotRows } from "./querySnapshotAset";
 import { FIELD_CARI_ASET } from "./pencarianLokal";
 import { hitungStatistikBaris } from "./statistikAset";
 
@@ -42,12 +42,12 @@ const SORT_FIELD = { newest: "created_at", oldest: "created_at", name_asc: "asse
   code_nup_asc: "asset_code", code_nup_desc: "asset_code",
   price_asc: "purchase_price", price_desc: "purchase_price", category_asc: "category", category_desc: "category",
   location_asc: "location", eselon1_asc: "eselon1", condition_asc: "condition", status_asc: "status" };
-const QUERY_FIELDS = new Set([...FIELD_CARI_ASET, "id", "purchase_price", "purchase_date", "created_at", "inventory_status", "stiker_status", "pengguna_nip"]);
+const QUERY_FIELDS = new Set([...FIELD_CARI_ASET, ...FIELD_FILTER_DETAIL, "id", "purchase_price", "purchase_date", "created_at", "inventory_status", "stiker_status", "pengguna_nip"]);
 export function queryRow(row) {
   const out = {};
   let bytes = 32;
   for (const field of QUERY_FIELDS) {
-    const value = row[field];
+    const value = field === "nomor_psp" ? (row.psp?.no_psp ?? row.nomor_psp) : row[field];
     if (value === undefined || value === null || value === "") continue;
     out[field] = value;
     bytes += 16 + (typeof value === "string" ? value.length * 2 : 8);
@@ -68,7 +68,7 @@ export async function queryHalamanSnapshot({ source, cache, scope, meta, query, 
   const timing = { idbMs: 0, queryMs: 0, cacheHit: !!index, baseCacheHit: false, idbScanned: 0, scanned: 0 };
   if (!index) {
     let start = clock();
-    const baseKey = JSON.stringify([scope, meta.userId, meta.revision || 0, meta.lastSync, meta.disegarkanPada, meta.count]);
+    const baseKey = JSON.stringify([scope, meta.userId, meta.revision || 0, meta.lastSync, meta.disegarkanPada, meta.count, !!source.queryRows]);
     const baseline = cache.getBase(baseKey);
     timing.baseCacheHit = !!baseline;
     const keys = baseline ? null : await source.keys();

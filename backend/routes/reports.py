@@ -33,7 +33,8 @@ TEMPLATES_DIR = str(Path(__file__).resolve().parent.parent / "templates")
 
 from fastapi import APIRouter, HTTPException, Query, Request, UploadFile, File, Depends
 from fastapi.responses import StreamingResponse, HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
+from asset_filter_details import DetailFilterAset, baca_detail_filter_aset
 
 from db import db
 from auth_utils import (require_user, require_admin, require_super_admin,
@@ -5306,6 +5307,11 @@ _LABEL_FILTER = [
     ("pengguna_nip", "NIP/NIK Pengguna"), ("price_min", "Harga ≥"),
     ("price_max", "Harga ≤"), ("beli_dari", "Tgl beli ≥"),
     ("beli_sampai", "Tgl beli ≤"),
+    ("pegawai_nip", "Pegawai terpilih"), ("nomor_psp", "No. PSP"),
+    ("pengguna_melekat_ke", "Melekat ke"), ("pengguna_jabatan", "Jabatan"),
+    ("operasional_jenis", "Jenis operasional"), ("stiker_ukuran", "Ukuran stiker"),
+    ("garansi_dari", "Garansi berakhir ≥"), ("garansi_sampai", "Garansi berakhir ≤"),
+    ("garansi_jenis", "Jenis garansi"), ("temuan_pencatatan", "Temuan pencatatan"),
 ]
 
 # Filter yang boleh dipilih LEBIH DARI SATU nilai (lihat routes/assets.py).
@@ -5315,19 +5321,21 @@ _LABEL_FILTER = [
 # dokumennya lebih sempit daripada isinya yang sebenarnya.
 _FILTER_MULTI = {"category", "condition", "status", "location", "eselon1_filter",
                  "eselon2_filter", "eselon3_filter", "eselon4_filter",
-                 "eselon5_filter", "stiker_status", "inventory_status"}
+                 "eselon5_filter", "stiker_status", "inventory_status",
+                 "pengguna_melekat_ke", "operasional_jenis", "stiker_ukuran", "temuan_pencatatan"}
 
 
 class FilterLaporan:
     """Filter aset untuk laporan: `query` (potongan query Mongo) + `ringkasan`
     (teks siap cetak) + `aktif` (bool)."""
 
-    __slots__ = ("query", "ringkasan", "aktif")
+    __slots__ = ("query", "ringkasan", "aktif", "nomor_psp")
 
-    def __init__(self, query: dict, ringkasan: str):
+    def __init__(self, query: dict, ringkasan: str, nomor_psp: str = ""):
         self.query = query or {}
         self.ringkasan = ringkasan or ""
-        self.aktif = bool(self.query)
+        self.nomor_psp = nomor_psp
+        self.aktif = bool(self.query or nomor_psp)
 
 
 def filter_laporan_dari_map(m) -> FilterLaporan:
@@ -5354,6 +5362,11 @@ def filter_laporan_dari_map(m) -> FilterLaporan:
         except (ValueError, HTTPException):
             return None
 
+    try:
+        tambahan = DetailFilterAset(**{k: d(k) if k in _FILTER_MULTI else s(k)
+                                      for k in DetailFilterAset.model_fields})
+    except ValidationError as exc:
+        raise HTTPException(422, "Filter lanjutan aset tidak valid") from exc
     q = build_asset_search_query(
         search=s("search"), category=d("category"), condition=d("condition"),
         status=d("status"), location=d("location"),
@@ -5365,7 +5378,7 @@ def filter_laporan_dari_map(m) -> FilterLaporan:
         price_min=f("price_min"), price_max=f("price_max"),
         nomor_spm=s("nomor_spm"), perolehan_dari=s("perolehan_dari"),
         user_filter=s("user_filter"), pengguna_nip=s("pengguna_nip"),
-        beli_dari=s("beli_dari"), beli_sampai=s("beli_sampai"))
+        beli_dari=s("beli_dari"), beli_sampai=s("beli_sampai"), tambahan=tambahan)
     # `activity_id` diterapkan pemanggil (laporan selalu per kegiatan).
     q.pop("activity_id", None)
     # Ringkasan yang dicetak di laporan HARUS menyebut SEMUA nilai terpilih —
@@ -5376,7 +5389,7 @@ def filter_laporan_dari_map(m) -> FilterLaporan:
         nilai = d(nama) if nama in _FILTER_MULTI else ([s(nama)] if s(nama) else [])
         if nilai:
             bagian.append(f"{label}: {', '.join(nilai)}")
-    return FilterLaporan(q, " · ".join(bagian))
+    return FilterLaporan(q, " · ".join(bagian), tambahan.nomor_psp)
 
 
 def filter_laporan(
@@ -5395,11 +5408,20 @@ def filter_laporan(
     price_min: str = "", price_max: str = "",
     nomor_spm: str = "", perolehan_dari: str = "", user_filter: str = "",
     pengguna_nip: str = "", beli_dari: str = "", beli_sampai: str = "",
+    tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
 ) -> FilterLaporan:
     """Dependency FastAPI: filter daftar aset yang ikut diterapkan ke laporan.
     Nama parameternya SAMA dengan GET /assets (useAssetFilters.buildFilterParams
     di frontend mengirimkan persis nama-nama ini)."""
-    return filter_laporan_dari_map(locals())
+    return filter_laporan_dari_map({**locals(), **(tambahan.model_dump() if isinstance(tambahan, DetailFilterAset) else {})})
+
+
+async def _kueri_detail_laporan(activity_id, filter_aset, user):
+    kueri = {"activity_id": activity_id, **(filter_aset.query if filter_aset else {})}
+    if filter_aset and filter_aset.nomor_psp:
+        from routes.assets import terapkan_filter_psp
+        return await terapkan_filter_psp(user, kueri, filter_aset.nomor_psp)
+    return kueri
 
 
 #: Jenjang kodefikasi yang dipakai halaman "Distribusi Kategori Aset" pada
@@ -5485,7 +5507,7 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
     # 'stiker_photo_index' ikut terambil — dipakai fallback GridFS di bawah.
     # Filter layar (bila ada) IKUT diterapkan — laporan mencerminkan apa yang
     # sedang dilihat pengguna, bukan selalu seluruh kegiatan.
-    q_aset = {"activity_id": activity_id, **((filter_aset.query if filter_aset else {}) or {})}
+    q_aset = await _kueri_detail_laporan(activity_id, filter_aset, data_user)
     cursor_aset = db.assets.find(
         q_aset,
         {"_id": 0, "photo": 0, "photo_thumbnails": 0, "thumbnail": 0, "gallery_thumbnail": 0},
@@ -6246,7 +6268,7 @@ async def executive_summary_html(activity_id: str, detail_fields: str = "",
     await pastikan_akses_kegiatan_id(_user, activity_id)
     from jinja2 import Environment, FileSystemLoader
     data = await _build_executive_summary_data(activity_id, _parse_detail_fields(detail_fields),
-                                               with_asset_rows=False, filter_aset=filter_aset)
+                                               with_asset_rows=False, filter_aset=filter_aset, data_user=_user)
     if not data:
         raise HTTPException(status_code=404, detail="Kegiatan tidak ditemukan")
     data["preview"] = True
@@ -6266,7 +6288,7 @@ async def generate_executive_summary_pdf(activity_id: str, detail_fields: str = 
     import weasyprint
 
     data = await _build_executive_summary_data(activity_id, _parse_detail_fields(detail_fields),
-                                               with_asset_rows=False, filter_aset=filter_aset)
+                                               with_asset_rows=False, filter_aset=filter_aset, data_user=_user)
     if not data:
         raise HTTPException(status_code=404, detail="Kegiatan tidak ditemukan")
     data["preview"] = False
@@ -6355,7 +6377,7 @@ async def executive_data_info(activity_id: str, detail_fields: str = "",
     """Return info about how many data download pages are available."""
     await pastikan_akses_kegiatan_id(_user, activity_id)
     data = await _build_executive_summary_data(activity_id, _parse_detail_fields(detail_fields),
-                                               with_asset_rows=False, filter_aset=filter_aset)
+                                               with_asset_rows=False, filter_aset=filter_aset, data_user=_user)
     if not data:
         raise HTTPException(status_code=404, detail="Kegiatan tidak ditemukan")
 
@@ -6470,8 +6492,7 @@ async def _build_executive_grouped_data(activity_id: str, detail_fields=None,
     # Filter layar ikut diterapkan pada $match — kelompok "barang serupa"
     # dihitung HANYA dari aset yang lolos filter (mis. hanya Rusak Berat).
     pipeline = [
-        {"$match": {"activity_id": activity_id,
-                    **((filter_aset.query if filter_aset else {}) or {})}},
+        {"$match": await _kueri_detail_laporan(activity_id, filter_aset, data_user)},
         {"$group": {
             "_id": {
                 "asset_code": {"$ifNull": ["$asset_code", ""]},

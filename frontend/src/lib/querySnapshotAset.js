@@ -2,6 +2,16 @@ import { cocokAset } from "./pencarianLokal";
 import { normalkanMulti } from "@/hooks/useAssetFilters";
 import { bandingkanHargaTerurai, hargaEksak } from "./hargaEksak";
 import { urutkanKodeNup } from "./urutKodeNup";
+import { normalisasiJenisOperasional } from "./jenisOperasional";
+
+export const FIELD_FILTER_DETAIL = ["pengguna_melekat_ke", "pengguna_jabatan", "operasional_jenis",
+  "stiker_ukuran", "garansi_hingga", "garansi_jenis", "temuan_pencatatan", "nomor_psp"];
+
+export function perluProyeksiFilterDetail(filters) {
+  return !!(filters.nomorPsp || filters.melekatKe?.length || filters.jabatanPengguna ||
+    filters.operasional?.length || filters.ukuranStiker?.length || filters.garansiDari ||
+    filters.garansiSampai || filters.jenisGaransi || filters.temuanPencatatan?.length);
+}
 
 export function filterSnapshotRows(rows, { search, category, filters }) {
   let out = rows;
@@ -45,6 +55,23 @@ export function filterSnapshotRows(rows, { search, category, filters }) {
     sub("supplier", filters.perolehanDari);
     sub("user", filters.user);
     sub("pengguna_nip", filters.penggunaNip);
+    if (filters.pegawai?.nip) eqMulti("pengguna_nip", filters.pegawai.nip);
+    else sub("user", filters.pegawai?.nama);
+    eqMulti("pengguna_melekat_ke", filters.melekatKe);
+    eqMulti("temuan_pencatatan", filters.temuanPencatatan);
+    sub("pengguna_jabatan", filters.jabatanPengguna?.trim());
+    sub("garansi_jenis", filters.jenisGaransi?.trim());
+    const jenis = normalkanMulti(filters.operasional).map(nilai => normalisasiJenisOperasional(nilai).toLowerCase());
+    if (jenis.length) out = out.filter(r => jenis.includes(normalisasiJenisOperasional(r.operasional_jenis).toLowerCase()));
+    const ukuran = normalkanMulti(filters.ukuranStiker).map(nilai => nilai.toLowerCase());
+    if (ukuran.length) out = out.filter(r => ukuran.includes(String(r.stiker_ukuran ?? "").trim().toLowerCase()));
+    const nomorPsp = filters.nomorPsp?.trim().toLowerCase();
+    if (nomorPsp) out = out.filter(r => String(r.nomor_psp ?? r.psp?.no_psp ?? "").toLowerCase().includes(nomorPsp));
+    if (filters.garansiDari || filters.garansiSampai) out = out.filter(r => {
+      const tanggal = String(r.garansi_hingga ?? "").slice(0, 10);
+      return /^\d{4}-\d{2}-\d{2}$/.test(tanggal) && (!filters.garansiDari || tanggal >= filters.garansiDari)
+        && (!filters.garansiSampai || tanggal <= filters.garansiSampai);
+    });
     const adaBatas = value => value !== undefined && value !== null && String(value).trim() !== "";
     if (adaBatas(filters.priceMin)) {
       const bound = hargaEksak(filters.priceMin);

@@ -1,9 +1,13 @@
 import React, { memo } from "react";
-import { X, Check } from "lucide-react";
+import { X, Check, UserRoundSearch } from "lucide-react";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { OptimizedInput } from "../ui/optimized-input";
 import FilterMultiSelect, { ringkasTerpilih } from "./FilterMultiSelect";
+import TombolPilihPengguna from "@/components/pegawai/TombolPilihPengguna";
+import { PENGGUNA_MELEKAT_OPTIONS, TEMUAN_PENCATATAN_OPTIONS } from "./InventoryFieldSheet";
+import { OPERASIONAL_JENIS_OPTIONS } from "@/lib/jenisOperasional";
+import { UKURAN_STIKER } from "@/lib/stikerAset";
 
 // Pilihan tetap status inventarisasi — daftar kuratif (bukan nilai distinct
 // dari data) supaya status yang belum pernah dipakai tetap bisa disaring.
@@ -23,6 +27,10 @@ const CHIP_MULTI = [
   { field: "eselon5", prefix: "Es.V", tone: "violet", testid: "badge-remove-eselon5" },
   { field: "stiker", prefix: "Stiker", testid: "badge-remove-stiker" },
   { field: "inventoryStatus", prefix: "Inventarisasi", tone: "amber", testid: "badge-remove-inventory" },
+  { field: "melekatKe", prefix: "Melekat ke", tone: "violet", testid: "badge-remove-melekat" },
+  { field: "operasional", prefix: "Operasional", tone: "violet", testid: "badge-remove-operasional" },
+  { field: "ukuranStiker", prefix: "Ukuran stiker", testid: "badge-remove-ukuran-stiker" },
+  { field: "temuanPencatatan", prefix: "Temuan", tone: "amber", testid: "badge-remove-temuan" },
 ];
 
 // Chip filter aktif — kompak & theme-aware. Tombol X memakai min-h-0/min-w-0
@@ -50,6 +58,19 @@ function FilterBadge({ tone = "blue", children, onRemove, testid }) {
   );
 }
 
+function BagianFilter({ judul, children }) {
+  return (
+    <fieldset className="min-w-0 rounded-lg border border-border px-3 pb-3 pt-1">
+      <legend className="px-1 text-xs font-semibold text-foreground">{judul}</legend>
+      <div className="grid grid-cols-2 gap-x-2.5 gap-y-2">{children}</div>
+    </fieldset>
+  );
+}
+
+const labelFilter = "mb-1 block text-xs text-muted-foreground";
+const gayaInput = "h-9 w-full min-w-0 px-2 text-xs";
+const afiks = (nama) => `filter-${nama}`;
+
 // ============================================================================
 // ADVANCED FILTER - Controlled component for filter panel + active badges
 // Receives all state from parent's useReducer, no internal state.
@@ -66,169 +87,103 @@ const AdvancedFilter = memo(({
   filterCategory,
   onCategoryReset,   // () => void
 }) => {
+  const pilih = (field, label, opsi, testid, lebar = "") => (
+    <div key={field} className={`min-w-0 ${lebar}`}>
+      <Label className={labelFilter}>{label}</Label>
+      <FilterMultiSelect label={label} opsi={opsi || []} terpilih={filters[field] || []}
+        onChange={nilai => onFilterChange(field, nilai)} testid={testid} tinggi="h-9" />
+    </div>
+  );
+  const teks = (field, label, testid, placeholder, lebar = "") => (
+    <div className={`min-w-0 ${lebar}`}>
+      <Label className={labelFilter} htmlFor={testid}>{label}</Label>
+      <OptimizedInput id={testid} name={field} value={filters[field] || ""}
+        onChange={e => onFilterChange(field, e.target.value)} placeholder={placeholder}
+        maxLength={200} className={gayaInput} debounceMs={400} data-testid={testid} />
+    </div>
+  );
+  const rentang = (label, batas, jenis = "date") => (
+    <div className="col-span-2 min-w-0">
+      <Label className={labelFilter}>{label}</Label>
+      <div className="grid grid-cols-2 gap-2">
+        {batas.map(([field, nama, testid]) => {
+          const props = { className: gayaInput, name: field, value: filters[field] || "", "aria-label": `${label} ${nama}`,
+            onChange: e => onFilterChange(field, e.target.value), "data-testid": testid };
+          return jenis === "date"
+            ? <input key={field} type="date" {...props} className={`${gayaInput} rounded-md border border-input bg-background`} />
+            : <OptimizedInput key={field} type="number" {...props} placeholder={nama} debounceMs={400} />;
+        })}
+      </div>
+    </div>
+  );
+  const pilihPegawai = (orang) => onFilterChange("pegawai", {
+    nama: String(orang.nama || "").trim(), nip: String(orang.nip || "").trim(),
+  });
+  const pegawai = filters.pegawai;
+
   return (
     <>
-      {/* Advanced Filter Panel */}
       {isOpen && (
-        <div className="border-t pt-2 mt-1 space-y-2" data-testid="advanced-filter-panel">
-          {/* Tujuh filter berbasis pilihan: masing-masing boleh memuat LEBIH
-              DARI SATU nilai (mis. Kondisi = Rusak Berat + Rusak Ringan).
-              Nilai dalam satu filter berarti ATAU; antar-filter tetap DAN. */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-2">
-            {[
-              { field: "condition", label: "Kondisi", opsi: filterOptions.conditions, testid: "filter-condition" },
-              { field: "status", label: "Status", opsi: filterOptions.statuses, testid: "filter-status" },
-              { field: "location", label: "Lokasi", opsi: filterOptions.locations, testid: "filter-location" },
-              // Eselon: opsinya sudah menyempit mengikuti tingkat di atasnya,
-              // dan tingkat yang TAK BERDATA disaring keluar di bawah — satker
-              // yang mencatat sampai Eselon II tak perlu tiga kotak "Semua"
-              // yang tak pernah punya isi.
-              { field: "eselon1", label: "Eselon I", opsi: (opsiEselon || {}).eselon1s, testid: "filter-eselon1", sembunyiBilaKosong: true },
-              { field: "eselon2", label: "Eselon II", opsi: (opsiEselon || {}).eselon2s, testid: "filter-eselon2", sembunyiBilaKosong: true },
-              { field: "eselon3", label: "Eselon III", opsi: (opsiEselon || {}).eselon3s, testid: "filter-eselon3", sembunyiBilaKosong: true },
-              { field: "eselon4", label: "Eselon IV", opsi: (opsiEselon || {}).eselon4s, testid: "filter-eselon4", sembunyiBilaKosong: true },
-              { field: "eselon5", label: "Eselon V", opsi: (opsiEselon || {}).eselon5s, testid: "filter-eselon5", sembunyiBilaKosong: true },
-              { field: "stiker", label: "Stiker", opsi: filterOptions.stiker_statuses, testid: "filter-stiker" },
-              { field: "inventoryStatus", label: "Inventarisasi", opsi: OPSI_INVENTARISASI, testid: "filter-inventory-status" },
-            ].filter(f => !(f.sembunyiBilaKosong && !(f.opsi || []).length
-                            && !(filters[f.field] || []).length))
-            .map(f => (
-              <div key={f.field}>
-                <Label className="text-[10px] text-muted-foreground mb-1 block">{f.label}</Label>
-                <FilterMultiSelect
-                  label={f.label}
-                  opsi={f.opsi || []}
-                  terpilih={filters[f.field] || []}
-                  onChange={nilai => onFilterChange(f.field, nilai)}
-                  testid={f.testid}
-                />
+        <div className="mt-1 space-y-2 border-t pt-2" data-testid="advanced-filter-panel">
+          <div className="grid max-h-[min(60dvh,34rem)] grid-cols-1 items-start gap-2.5 overflow-y-auto overscroll-contain sm:grid-cols-2 xl:grid-cols-3">
+            <BagianFilter judul="Pengguna dan penempatan">
+              <div className="col-span-2 min-w-0 flex items-end gap-1.5">
+                {pegawai ? (
+                  <div className="min-w-0 flex-1">
+                    <Label className={labelFilter}>Pegawai terpilih</Label>
+                    <div className="flex h-9 items-center gap-1 rounded-md border border-input px-2 text-xs">
+                      <UserRoundSearch className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate" title={pegawai.nama}>{pegawai.nama || pegawai.nip}</span>
+                      <button type="button" aria-label="Lepas pegawai terpilih" onClick={() => onFilterChange("pegawai", null)}
+                        className="min-h-0 min-w-0 rounded p-0.5 hover:bg-accent">
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                ) : teks("user", "Nama pengguna", "filter-user", "Nama pemegang", "flex-1")}
+                <TombolPilihPengguna onPilih={pilihPegawai} terpilihNip={pegawai?.nip} testId="filter-pilih-pegawai" untukFilter />
               </div>
-            ))}
-
-            {/* Price Range */}
-            <div>
-              <Label className="text-[10px] text-muted-foreground mb-1 block">Harga (Rp)</Label>
-              <div className="flex gap-1">
-                <OptimizedInput 
-                  type="number" 
-                  placeholder="Min" 
-                  name="filterPriceMin"
-                  value={filters.priceMin} 
-                  onChange={e => onFilterChange("priceMin", e.target.value)}
-                  className="h-7 text-xs w-1/2"
-                  debounceMs={400}
-                  data-testid="filter-price-min"
-                />
-                <OptimizedInput 
-                  type="number" 
-                  placeholder="Max" 
-                  name="filterPriceMax"
-                  value={filters.priceMax} 
-                  onChange={e => onFilterChange("priceMax", e.target.value)}
-                  className="h-7 text-xs w-1/2"
-                  debounceMs={400}
-                  data-testid="filter-price-max"
-                />
-              </div>
-            </div>
-            
-            {/* Nomor SPM */}
-            <div>
-              <Label className="text-[10px] text-muted-foreground mb-1 block">Nomor SPM</Label>
-              <OptimizedInput
-                type="text"
-                placeholder="Cari SPM..."
-                name="filterNomorSpm"
-                value={filters.nomorSpm || ""}
-                onChange={e => onFilterChange("nomorSpm", e.target.value)}
-                className="h-7 text-xs"
-                debounceMs={400}
-                data-testid="filter-nomor-spm"
-              />
-            </div>
-            
-            {/* Perolehan Dari */}
-            <div>
-              <Label className="text-[10px] text-muted-foreground mb-1 block">Perolehan Dari</Label>
-              <OptimizedInput
-                type="text"
-                placeholder="Sumber..."
-                name="filterPerolehanDari"
-                value={filters.perolehanDari || ""}
-                onChange={e => onFilterChange("perolehanDari", e.target.value)}
-                className="h-7 text-xs"
-                debounceMs={400}
-                data-testid="filter-perolehan-dari"
-              />
-            </div>
-
-            {/* Nama Pengguna aset (field registry: user) */}
-            <div>
-              <Label className="text-[10px] text-muted-foreground mb-1 block">Nama Pengguna</Label>
-              <OptimizedInput
-                type="text"
-                placeholder="Nama pemegang..."
-                name="filterUser"
-                value={filters.user || ""}
-                onChange={e => onFilterChange("user", e.target.value)}
-                className="h-7 text-xs"
-                debounceMs={400}
-                data-testid="filter-user"
-              />
-            </div>
-
-            {/* NIK/NIP pengguna aset (field registry: pengguna_nip) */}
-            <div>
-              <Label className="text-[10px] text-muted-foreground mb-1 block">NIK/NIP Pengguna</Label>
-              <OptimizedInput
-                type="text"
-                placeholder="NIK/NIP..."
-                name="filterPenggunaNip"
-                value={filters.penggunaNip || ""}
-                onChange={e => onFilterChange("penggunaNip", e.target.value)}
-                className="h-7 text-xs"
-                debounceMs={400}
-                data-testid="filter-pengguna-nip"
-              />
-            </div>
-
-            {/* Rentang tanggal beli aset (bukan tanggal input) */}
-            <div className="col-span-2">
-              <Label className="text-[10px] text-muted-foreground mb-1 block">Tanggal Beli (Dari — Sampai)</Label>
-              <div className="flex gap-1">
-                <input
-                  type="date"
-                  value={filters.dateFrom || ""}
-                  onChange={e => onFilterChange("dateFrom", e.target.value)}
-                  className="h-7 text-xs w-1/2 px-1.5 rounded-md border border-border bg-background text-foreground"
-                  data-testid="filter-date-from"
-                />
-                <input
-                  type="date"
-                  value={filters.dateTo || ""}
-                  onChange={e => onFilterChange("dateTo", e.target.value)}
-                  className="h-7 text-xs w-1/2 px-1.5 rounded-md border border-border bg-background text-foreground"
-                  data-testid="filter-date-to"
-                />
-              </div>
-            </div>
+              {!pegawai && teks("penggunaNip", "NIK/NIP pengguna", "filter-pengguna-nip", "NIK/NIP", "col-span-2")}
+              {pilih("melekatKe", "Melekat ke", PENGGUNA_MELEKAT_OPTIONS, "filter-melekat-ke")}
+              {pilih("operasional", "Jenis operasional", OPERASIONAL_JENIS_OPTIONS, "filter-operasional")}
+              {teks("jabatanPengguna", "Jabatan pengguna", "filter-jabatan", "Cari jabatan", "col-span-2")}
+              {pilih("location", "Lokasi", filterOptions.locations, "filter-location")}
+              {["I", "II", "III", "IV", "V"].map((romawi, i) => {
+                const field = `eselon${i + 1}`;
+                const opsi = opsiEselon?.[`${field}s`];
+                return (opsi?.length || filters[field]?.length)
+                  ? pilih(field, `Eselon ${romawi}`, opsi, afiks(field)) : null;
+              })}
+            </BagianFilter>
+            <BagianFilter judul="Status dan inventarisasi">
+              {pilih("condition", "Kondisi", filterOptions.conditions, "filter-condition")}
+              {pilih("status", "Status aset", filterOptions.statuses, "filter-status")}
+              {pilih("stiker", "Status stiker", filterOptions.stiker_statuses, "filter-stiker")}
+              {pilih("ukuranStiker", "Ukuran stiker", UKURAN_STIKER, "filter-ukuran-stiker")}
+              {pilih("inventoryStatus", "Inventarisasi", OPSI_INVENTARISASI, "filter-inventory-status")}
+              {pilih("temuanPencatatan", "Temuan pencatatan", TEMUAN_PENCATATAN_OPTIONS, "filter-temuan-pencatatan", "col-span-2")}
+            </BagianFilter>
+            <BagianFilter judul="Dokumen, perolehan, dan garansi">
+              {teks("nomorPsp", "Nomor PSP", "filter-nomor-psp", "Cari nomor SK PSP")}
+              {teks("nomorSpm", "Nomor SPM", "filter-nomor-spm", "Cari nomor SPM")}
+              {teks("perolehanDari", "Perolehan dari", "filter-perolehan-dari", "Sumber")}
+              {teks("jenisGaransi", "Jenis garansi", "filter-jenis-garansi", "mis. Pabrikan")}
+              {rentang("Garansi berakhir (dari – sampai)", [["garansiDari", "dari", "filter-garansi-dari"], ["garansiSampai", "sampai", "filter-garansi-sampai"]])}
+              {rentang("Tanggal beli (dari – sampai)", [["dateFrom", "dari", "filter-date-from"], ["dateTo", "sampai", "filter-date-to"]])}
+              {rentang("Harga (Rp)", [["priceMin", "Minimum", "filter-price-min"], ["priceMax", "Maksimum", "filter-price-max"]], "number")}
+            </BagianFilter>
           </div>
-          
-          {/* Filter Actions */}
-          <div className="flex justify-between items-center pt-1">
-            <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={onReset} data-testid="filter-reset-btn">
-              <X className="w-3 h-3 mr-1" />Reset Semua
+          <div className="flex items-center justify-between pt-1">
+            <Button variant="ghost" size="sm" className="text-xs text-muted-foreground" onClick={onReset} data-testid="filter-reset-btn">
+              <X className="mr-1 h-3 w-3" />Reset Semua
             </Button>
-            <div className="flex gap-1.5 items-center">
-              <span className="text-[10px] text-muted-foreground">Filter langsung diterapkan</span>
-              <Button variant="outline" size="sm" className="h-7 text-xs" onClick={onClose} data-testid="filter-done-btn">
-                <Check className="w-3 h-3 mr-1" />Selesai
-              </Button>
-            </div>
+            <Button variant="outline" size="sm" className="text-xs" onClick={onClose} data-testid="filter-done-btn">
+              <Check className="mr-1 h-3 w-3" />Selesai
+            </Button>
           </div>
         </div>
       )}
-      
+
       {/* Active Filter Badges */}
       {activeFilterCount > 0 && !isOpen && (
         <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t" data-testid="active-filter-badges">
@@ -270,6 +225,22 @@ const AdvancedFilter = memo(({
           )}
           {filters.penggunaNip && (
             <FilterBadge tone="violet" onRemove={() => onFilterChange("penggunaNip", "")} testid="badge-remove-pengguna-nip">NIK/NIP: {filters.penggunaNip}</FilterBadge>
+          )}
+          {pegawai && (
+            <FilterBadge tone="violet" onRemove={() => onFilterChange("pegawai", null)} testid="badge-remove-pegawai">
+              Pegawai: {pegawai.nama || pegawai.nip}
+            </FilterBadge>
+          )}
+          {[["nomorPsp", "PSP", "psp"], ["jabatanPengguna", "Jabatan", "jabatan"], ["jenisGaransi", "Jenis garansi", "jenis-garansi"]]
+            .filter(([field]) => filters[field]).map(([field, label, id]) => (
+              <FilterBadge key={field} onRemove={() => onFilterChange(field, "")} testid={`badge-remove-${id}`}>
+                {label}: {filters[field]}
+              </FilterBadge>
+            ))}
+          {(filters.garansiDari || filters.garansiSampai) && (
+            <FilterBadge onRemove={() => { onFilterChange("garansiDari", ""); onFilterChange("garansiSampai", ""); }} testid="badge-remove-garansi">
+              Garansi: {filters.garansiDari || "…"} – {filters.garansiSampai || "…"}
+            </FilterBadge>
           )}
           {(filters.dateFrom || filters.dateTo) && (
             <FilterBadge onRemove={() => { onFilterChange("dateFrom", ""); onFilterChange("dateTo", ""); }} testid="badge-remove-date">Tanggal: {filters.dateFrom || '…'} – {filters.dateTo || '…'}</FilterBadge>

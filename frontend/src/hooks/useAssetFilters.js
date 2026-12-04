@@ -35,12 +35,6 @@ const MIN_SEARCH_LEN = 2;
 // Filter teks bebas (SPM, perolehan, pengguna, NIK/NIP) tetap tunggal: itu
 // pencocokan substring satu frasa. Harga & tanggal tetap tunggal karena
 // keduanya RENTANG — dua batas sudah mewakili banyak nilai.
-export const FILTER_MULTI = new Set([
-  "condition", "status", "location",
-  "eselon1", "eselon2", "eselon3", "eselon4", "eselon5",
-  "stiker", "inventoryStatus",
-]);
-
 // Nama parameter HTTP per field multi (nama di server berbeda untuk sebagian).
 const PARAM_MULTI = {
   condition: "condition", status: "status", location: "location",
@@ -48,6 +42,15 @@ const PARAM_MULTI = {
   eselon3: "eselon3_filter", eselon4: "eselon4_filter",
   eselon5: "eselon5_filter",
   stiker: "stiker_status", inventoryStatus: "inventory_status",
+  melekatKe: "pengguna_melekat_ke", operasional: "operasional_jenis",
+  ukuranStiker: "stiker_ukuran", temuanPencatatan: "temuan_pencatatan",
+};
+export const FILTER_MULTI = new Set(Object.keys(PARAM_MULTI));
+const PARAM_TUNGGAL = {
+  priceMin: "price_min", priceMax: "price_max", nomorSpm: "nomor_spm", perolehanDari: "perolehan_dari",
+  user: "user_filter", penggunaNip: "pengguna_nip", dateFrom: "beli_dari", dateTo: "beli_sampai",
+  nomorPsp: "nomor_psp", jabatanPengguna: "pengguna_jabatan", jenisGaransi: "garansi_jenis",
+  garansiDari: "garansi_dari", garansiSampai: "garansi_sampai",
 };
 
 /** Terima array / string tunggal / null → array bersih tanpa duplikat. */
@@ -106,15 +109,18 @@ export function useAssetFilters({ activityId, userId, kodeSatker }) {
   // pembeda itu, dipakai ulang oleh penghitung filter aktif, perakit
   // parameter, dan penyaring luring supaya ketiganya tak bisa drift.
   const initialFilterState = useMemo(() => ({
-    condition: [], status: [], location: [],
-    eselon1: [], eselon2: [], eselon3: [], eselon4: [], eselon5: [],
-    stiker: [], inventoryStatus: [], priceMin: "", priceMax: "",
-    nomorSpm: "", perolehanDari: "", user: "", penggunaNip: "",
-    dateFrom: "", dateTo: ""
+    ...Object.fromEntries([...FILTER_MULTI].map(field => [field, []])),
+    ...Object.fromEntries(Object.keys(PARAM_TUNGGAL).map(field => [field, ""])),
+    pegawai: null,
   }), []);
 
   const [filters, dispatchFilter] = useReducer((state, action) => {
     if (action.type === 'SET') {
+      if (action.field === "pegawai") {
+        return action.value
+          ? { ...state, pegawai: action.value, user: "", penggunaNip: "" }
+          : { ...state, pegawai: null };
+      }
       // Filter multi selalu disimpan sebagai array — pemanggil lama yang
       // mengirim satu string (mis. chip cepat di bilah progres) tetap sah.
       const val = FILTER_MULTI.has(action.field)
@@ -205,14 +211,11 @@ export function useAssetFilters({ activityId, userId, kodeSatker }) {
     // satu saja yang terlewat berarti ekspor, peta, atau stiker menyaring
     // berbeda dari yang terlihat di layar.
     for (const v of normalkanMulti(filterCategory)) params.append("category", v);
-    if (filters.priceMin) params.append("price_min", filters.priceMin);
-    if (filters.priceMax) params.append("price_max", filters.priceMax);
-    if (filters.nomorSpm) params.append("nomor_spm", filters.nomorSpm);
-    if (filters.perolehanDari) params.append("perolehan_dari", filters.perolehanDari);
-    if (filters.user) params.append("user_filter", filters.user);
-    if (filters.penggunaNip) params.append("pengguna_nip", filters.penggunaNip);
-    if (filters.dateFrom) params.append("beli_dari", filters.dateFrom);
-    if (filters.dateTo) params.append("beli_sampai", filters.dateTo);
+    for (const [field, param] of Object.entries(PARAM_TUNGGAL)) {
+      if (filters[field]) params.append(param, filters[field]);
+    }
+    if (filters.pegawai?.nip) params.append("pegawai_nip", filters.pegawai.nip);
+    else if (filters.pegawai?.nama) params.append("user_filter", filters.pegawai.nama);
     return params;
   }, [filters, filterCategory]);
 
@@ -222,12 +225,9 @@ export function useAssetFilters({ activityId, userId, kodeSatker }) {
   // pemicunya masing-masing).
   const activeFilterCount = useMemo(() => [
     filterCategory?.length,
-    filters.condition?.length, filters.status?.length, filters.location?.length,
-    filters.eselon1?.length, filters.eselon2?.length, filters.eselon3?.length,
-    filters.eselon4?.length, filters.eselon5?.length, filters.stiker?.length,
-    filters.inventoryStatus?.length, filters.priceMin, filters.priceMax,
-    filters.nomorSpm, filters.perolehanDari, filters.user, filters.penggunaNip,
-    filters.dateFrom, filters.dateTo
+    ...[...FILTER_MULTI].map(field => filters[field]?.length),
+    ...Object.keys(PARAM_TUNGGAL).map(field => filters[field]),
+    filters.pegawai,
   ].filter(Boolean).length, [filterCategory, filters]);
 
   const handleAdvancedFilterChange = useCallback((field, value) => {

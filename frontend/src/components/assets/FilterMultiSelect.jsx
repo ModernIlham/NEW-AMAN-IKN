@@ -70,6 +70,7 @@ const FilterMultiSelect = memo(({
   onChange,          // (arrayNilaiBaru) => void
   testid,
   placeholder = "Semua",
+  tinggi = "h-7",
 }) => {
   const [buka, setBuka] = useState(false);
   const [cari, setCari] = useState("");
@@ -100,7 +101,7 @@ const FilterMultiSelect = memo(({
           type="button"
           data-testid={testid}
           aria-label={`Filter ${label}`}
-          className="min-h-0 min-w-0 h-7 w-full flex items-center justify-between gap-1 px-2 rounded-md border border-input bg-background text-xs text-left hover:bg-accent/50 focus:outline-none focus:ring-1 focus:ring-ring"
+          className={`min-h-0 min-w-0 ${tinggi} w-full flex items-center justify-between gap-1 px-2 rounded-md border border-input bg-background text-xs text-left hover:bg-accent/50 focus:outline-none focus:ring-1 focus:ring-ring`}
         >
           <span className={`truncate ${jumlah ? "text-foreground" : "text-muted-foreground"}`}>
             {ringkasTerpilih(terpilih, placeholder)}

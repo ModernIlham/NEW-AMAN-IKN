@@ -18,6 +18,8 @@ from pymongo.errors import DuplicateKeyError
 
 from db import db, fs_bucket
 from asset_fields import SCALAR_FIELD_NAMES
+from asset_filter_details import (DetailFilterAset, baca_detail_filter_aset,
+                                  filter_garansi, nomor_psp_filter, pola_operasional)
 from asset_media_limits import (validate_checklist, validate_main_photos,
                                 validate_asset_document, resolve_checklist_for_validation)
 from checklist_storage import prepare_checklist, discard_staged
@@ -375,6 +377,47 @@ async def lengkapi_psp(assets, user):
     return assets
 
 
+async def terapkan_filter_psp(user, query, nomor):
+    """Match the effective PSP shown on the row, before pagination or counting."""
+    nomor = nomor.strip()
+    if not nomor:
+        return query
+    cocok = set()
+    bagian = []
+    proyeksi = {"_id": 0, "id": 1, "activity_id": 1, "kode_satker": 1,
+                "kode_satker_lengkap": 1, "siman": 1}
+
+    async def konfirmasi():
+        await lengkapi_psp(bagian, user)
+        cocok.update(a["id"] for a in bagian
+                     if nomor.casefold() in ((a.get("psp") or {}).get("no_psp") or "").casefold())
+        bagian.clear()
+        # Keep the final Mongo match below the BSON limit even for broad terms.
+        if len(cocok) > 100000:
+            raise HTTPException(413, "Terlalu banyak aset dengan nomor PSP ini. Persempit pencarian.")
+
+    async def periksa(penyaring):
+        async for a in db.assets.find({"$and": [query, penyaring]}, proyeksi).batch_size(500):
+            if a.get("id") and a["id"] not in cocok:
+                bagian.append(a)
+            if len(bagian) >= 500:
+                await konfirmasi()
+
+    nomor_rx = _rx(nomor)
+    # Both indexes yield candidates only. An old SK, draft SK or stale SIMAN
+    # reference cannot match unless the same PSP is still displayed today.
+    await periksa({"siman.referensi.no_psp": nomor_rx})
+    async for sk in db.psp.find(scope_query_field_satker(user, {"nomor_sk": nomor_rx}),
+                                {"_id": 0, "aset.asset_id": 1}).batch_size(1):
+        ids = list(dict.fromkeys(a.get("asset_id") for a in sk.get("aset") or []
+                                if isinstance(a, dict) and isinstance(a.get("asset_id"), str)))
+        for i in range(0, len(ids), 1000):
+            await periksa({"id": {"$in": ids[i:i + 1000]}})
+    if bagian:
+        await konfirmasi()
+    return {**query, "$and": [*query.get("$and", []), {"id": {"$in": sorted(cocok)}}]}
+
+
 async def _respons_aset_terverifikasi(asset, user, *, replay=False):
     """Revalidate response evidence, including idempotent replay snapshots."""
     if replay:
@@ -421,6 +464,7 @@ def build_asset_search_query(
     beli_sampai: str = "",
     ids: list = None,
     nup: str = "",
+    tambahan: DetailFilterAset = None,
 ) -> dict:
     """Query pencarian + filter aset — SATU builder untuk GET /assets dan
     ekspor geo (KML/KMZ/SHP) supaya filter tidak pernah drift antar-endpoint.
@@ -498,6 +542,25 @@ def build_asset_search_query(
     if pengguna_nip:
         query["pengguna_nip"] = _rx(pengguna_nip)
 
+    if isinstance(tambahan, DetailFilterAset):
+        for field, klausa in (
+            ("pengguna_melekat_ke", klausa_persis(tambahan.pengguna_melekat_ke)),
+            ("pengguna_jabatan", klausa_substring(tambahan.pengguna_jabatan)),
+            ("garansi_jenis", klausa_substring(tambahan.garansi_jenis)),
+            ("temuan_pencatatan", klausa_persis(tambahan.temuan_pencatatan)),
+            ("garansi_hingga", filter_garansi(tambahan.garansi_dari, tambahan.garansi_sampai)),
+        ):
+            if klausa is not None:
+                query[field] = klausa
+        if tambahan.pegawai_nip.strip():
+            query.setdefault("$and", []).append({"pengguna_nip": tambahan.pegawai_nip.strip()})
+        for field in ("operasional_jenis", "stiker_ukuran"):
+            ukuran = nilai_filter(getattr(tambahan, field))
+            if ukuran:
+                pola = pola_operasional if field == "operasional_jenis" else (
+                    lambda nilai: re.compile(r"^\s*" + re.escape(nilai) + r"\s*$", re.I))
+                query[field] = {"$in": [pola(nilai) for nilai in ukuran]}
+
     # Zero is an explicit bound, and Decimal128 preserves large string prices.
     lower, upper = batas_harga(price_min), batas_harga(price_max)
     if lower is not None and upper is not None and lower.to_decimal() > upper.to_decimal():
@@ -564,6 +627,7 @@ async def kueri_aset_terlihat(
     pengguna_nip: str = "",
     beli_dari: str = "",
     beli_sampai: str = "",
+    tambahan: DetailFilterAset = None,
 ) -> dict:
     """Query final "aset mana yang sedang dilihat" — filter + pencarian bebas +
     isolasi satker, siap dipakai `$match`.
@@ -599,14 +663,15 @@ async def kueri_aset_terlihat(
         stiker_status=stiker_status, inventory_status=inventory_status,
         price_min=price_min, price_max=price_max, nomor_spm=nomor_spm,
         perolehan_dari=perolehan_dari, user_filter=user_filter,
-        pengguna_nip=pengguna_nip, beli_dari=beli_dari, beli_sampai=beli_sampai,
+        pengguna_nip=pengguna_nip, beli_dari=beli_dari, beli_sampai=beli_sampai, tambahan=tambahan,
     )
     if meili_ids is not None:
         query["id"] = {"$in": meili_ids}
     # ISOLASI SATKER (M-SCOPE): activity_id spesifik → wajib milik satker user;
     # tanpa activity_id → batasi ke seluruh kegiatan satkernya.
     await pastikan_akses_kegiatan_id(_user, activity_id)
-    return await scope_query_aset(_user, query)
+    query = await scope_query_aset(_user, query)
+    return await terapkan_filter_psp(_user, query, nomor_psp_filter(tambahan))
 
 
 def kunci_cache_kueri(_user, query: dict) -> str:
@@ -665,6 +730,7 @@ async def get_assets(
     pengguna_nip: str = "",
     beli_dari: str = "",
     beli_sampai: str = "",
+    tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
     _user: dict = Depends(require_user),
 ):
     """Get paginated assets with advanced filters - optimized for millions of records"""
@@ -682,7 +748,7 @@ async def get_assets(
         stiker_status=stiker_status, inventory_status=inventory_status,
         price_min=price_min, price_max=price_max, nomor_spm=nomor_spm,
         perolehan_dari=perolehan_dari, user_filter=user_filter,
-        pengguna_nip=pengguna_nip, beli_dari=beli_dari, beli_sampai=beli_sampai,
+        pengguna_nip=pengguna_nip, beli_dari=beli_dari, beli_sampai=beli_sampai, tambahan=tambahan,
     )
 
     # Extended sort options
@@ -968,6 +1034,7 @@ async def get_assets_stats(
     pengguna_nip: str = "",
     beli_dari: str = "",
     beli_sampai: str = "",
+    tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
     _user: dict = Depends(require_user),
 ):
     """Angka ringkasan untuk kumpulan aset yang SEDANG DILIHAT (cache 1 menit).
@@ -985,7 +1052,7 @@ async def get_assets_stats(
         stiker_status=stiker_status, inventory_status=inventory_status,
         price_min=price_min, price_max=price_max, nomor_spm=nomor_spm,
         perolehan_dari=perolehan_dari, user_filter=user_filter,
-        pengguna_nip=pengguna_nip, beli_dari=beli_dari, beli_sampai=beli_sampai,
+        pengguna_nip=pengguna_nip, beli_dari=beli_dari, beli_sampai=beli_sampai, tambahan=tambahan,
     )
     cache_key = "finite2|" + kunci_cache_kueri(_user, query)
     _cached = await cache_get("stats", cache_key)

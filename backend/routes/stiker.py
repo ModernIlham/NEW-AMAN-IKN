@@ -27,6 +27,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
+from asset_filter_details import DetailFilterAset, baca_detail_filter_aset, nomor_psp_filter
 from auth_utils import require_user
 from db import db
 from shared_utils import (kode_satker_user, pastikan_akses_kegiatan_id,
@@ -86,6 +87,7 @@ async def rekap_ukuran_stiker(
     pengguna_nip: str = "",
     beli_dari: str = "",
     beli_sampai: str = "",
+    tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
     _user: dict = Depends(require_user),
 ):
     """Rekap pilihan `stiker_ukuran` aset dlm cakupan cetak — pengguna tahu
@@ -101,9 +103,12 @@ async def rekap_ukuran_stiker(
         price_min=price_min, price_max=price_max, nomor_spm=nomor_spm,
         perolehan_dari=perolehan_dari, user_filter=user_filter,
         pengguna_nip=pengguna_nip, beli_dari=beli_dari,
-        beli_sampai=beli_sampai)
+        beli_sampai=beli_sampai, tambahan=tambahan)
     await pastikan_akses_kegiatan_id(_user, activity_id)
     query = await scope_query_aset(_user, query)
+    if not (asset_ids or "").strip():
+        from routes.assets import terapkan_filter_psp
+        query = await terapkan_filter_psp(_user, query, nomor_psp_filter(tambahan))
     rekap = {"besar": 0, "sedang": 0, "kecil": 0, "belum_terisi": 0}
     total = 0
     async for g in db.assets.aggregate([
@@ -193,6 +198,7 @@ async def cetak_stiker_label(
     pengguna_nip: str = "",
     beli_dari: str = "",
     beli_sampai: str = "",
+    tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
     _user: dict = Depends(require_user),
 ):
     """PDF stiker label siap cetak. `ukuran=per_aset` → tiap aset memakai
@@ -221,9 +227,12 @@ async def cetak_stiker_label(
         price_min=price_min, price_max=price_max, nomor_spm=nomor_spm,
         perolehan_dari=perolehan_dari, user_filter=user_filter,
         pengguna_nip=pengguna_nip, beli_dari=beli_dari,
-        beli_sampai=beli_sampai)
+        beli_sampai=beli_sampai, tambahan=tambahan)
     await pastikan_akses_kegiatan_id(_user, activity_id)
     query = await scope_query_aset(_user, query)
+    if not (asset_ids or "").strip():
+        from routes.assets import terapkan_filter_psp
+        query = await terapkan_filter_psp(_user, query, nomor_psp_filter(tambahan))
     aset = await (db.assets.find(query, _PROJ_STIKER)
                   .sort([("asset_code", 1), ("NUP", 1)])
                   .to_list(MAKS_STIKER + 1))
