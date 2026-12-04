@@ -97,7 +97,7 @@ describe("kursor delta berhenti saat kuota perangkat penuh", () => {
     await syncSnapshot("keg1", "u1");
     expect(mockSimpanan.assets.get("a1")).toMatchObject({ version: 8, asset_name: "Terbaru" });
   });
-  test.each([undefined, 1])("proyeksi cache lama %s ditarik penuh sekali termasuk desain pin, lalu kembali delta", async (versiProyeksi) => {
+  test.each([undefined, 1, 3])("proyeksi cache lama %s ditarik penuh sekali termasuk desain pin, lalu kembali delta", async (versiProyeksi) => {
     mockSimpanan.meta.set("keg1", { activityId: "keg1", userId: "u1", count: 1,
       versiProyeksi, lastSync: "2026-08-01T00:00:00Z", disegarkanPada: new Date().toISOString() });
     mockSimpanan.assets.set("a1", { id: "a1", activity_id: "keg1", location: "Manual" });
@@ -111,7 +111,7 @@ describe("kursor delta berhenti saat kuota perangkat penuh", () => {
     expect(globalThis.__ambilHalaman.mock.calls[0][0]).not.toContain("since=");
     expect(mockSimpanan.assets.get("a1").denah_jalur).toBe("Gedung / Ruang");
     expect(mockSimpanan.assets.get("a1").marker_pin).toBe(marker_pin);
-    expect((await snapshotMeta("keg1")).versiProyeksi).toBe(3);
+    expect((await snapshotMeta("keg1")).versiProyeksi).toBe(4);
     await syncSnapshot("keg1", "u1");
     expect(globalThis.__ambilHalaman.mock.calls[1][0]).toContain("since=2026-08-08T10%3A00%3A00Z");
   });
