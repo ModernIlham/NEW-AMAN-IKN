@@ -16,7 +16,9 @@ import { Input } from "@/components/ui/input";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useRiwayatPeta } from "@/hooks/useRiwayatPeta";
 import { pasangPetaDasar } from "@/lib/petaDasar";
-import { alatPetaAktif, hentikanAlatPeta, OPSI_PETA_EDITOR, pasangNavigasiEditor, sambungKoordinatGaris } from "@/lib/editorPeta";
+import {
+  alatPetaAktif, fiturSetelahPotong, hentikanAlatPeta, OPSI_PETA_EDITOR, pasangNavigasiEditor, sambungKoordinatGaris,
+} from "@/lib/editorPeta";
 import { ARAH_GARIS } from "@/lib/arahGarisPeta";
 import { ambilDaftarCitra, buatPengelolaCitra, lupakanDaftarCitra } from "@/lib/lapisanCitra";
 import {
@@ -43,6 +45,7 @@ const TERJEMAHAN = {
     editButton: "Ubah titik sudut",
     dragButton: "Geser objek",
     deleteButton: "Hapus objek",
+    cutButton: "Potong area atau garis",
   },
   actions: { finish: "Selesai", cancel: "Batal", removeLastVertex: "Hapus titik terakhir" },
 };
@@ -187,7 +190,8 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
   const [pilihFitur, setPilihFitur] = useState(null);
   const [jumlah, setJumlah] = useState(lapisan.fitur?.length || 0);
   const [peta, setPeta] = useState(null);
-  const [menggambar, setMenggambar] = useState(false);
+  const [alatGambar, setAlatGambar] = useState(null);
+  const menggambar = alatGambar !== null;
   const [menyimpan, setMenyimpan] = useState(false);
   const [galat, setGalat] = useState("");
   const { confirm, confirmDialog } = useConfirm();
@@ -303,15 +307,53 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
     try {
       map.pm.setLang("id_gambar", TERJEMAHAN, "en");
       map.pm.setGlobalOptions({ layerGroup: grup, snappable: true, snapDistance: 18, finishOnEnter: true, continueDrawing: false });
+      map.pm.Draw.Cut.setOptions({ allowSelfIntersection: false });
       map.pm.addControls({
         position: "topleft",
         drawCircleMarker: true, drawPolyline: true, drawPolygon: true,
         editMode: true, dragMode: true, removalMode: true,
         drawMarker: false, drawRectangle: false, drawCircle: false, drawText: false,
-        cutPolygon: false, rotateMode: false,
+        cutPolygon: true, rotateMode: false,
       });
-      map.on("pm:drawstart", () => setMenggambar(true));
-      map.on("pm:drawend", () => { sambunganRef.current = null; setMenggambar(false); });
+      // Geoman emits one cut per object and can also emit remove when the
+      // result is empty. Commit once after the entire mask has been applied.
+      let potongan = null;
+      let pulihkanZoomKlikGanda = false;
+      map.on("pm:drawstart", ({ shape, workingLayer }) => {
+        if (shape === "Cut") {
+          potongan = { workingLayer, hasil: new Map() };
+          pulihkanZoomKlikGanda = map.doubleClickZoom.enabled();
+          map.doubleClickZoom.disable();
+        }
+        setAlatGambar(shape);
+      });
+      map.on("pm:cut", ({ originalLayer, layer }) => {
+        if (!potongan || !originalLayer?._fitur || potongan.hasil.has(originalLayer)) return;
+        const asal = { ...originalLayer._fitur, geometri: geometriDariLayer(originalLayer) };
+        const batas = asal.tipe === "garis" ? potongan.workingLayer.toGeoJSON(false).geometry.coordinates : [];
+        const fitur = fiturSetelahPotong(asal, layer.toGeoJSON(false), idBaru, batas);
+        potongan.hasil.set(originalLayer, { asal, layer, fitur });
+      });
+      map.on("pm:drawend", ({ shape }) => {
+        sambunganRef.current = null;
+        setAlatGambar(null);
+        if (shape !== "Cut") return;
+        if (pulihkanZoomKlikGanda) map.doubleClickZoom.enable();
+        const hasil = [...(potongan?.hasil.values() || [])];
+        potongan = null;
+        if (!hasil.length) return;
+        const gagal = hasil.some(({ fitur }) => fitur === null);
+        for (const { layer, asal, fitur } of hasil) {
+          grup.removeLayer(layer);
+          for (const f of gagal ? [asal] : fitur) {
+            pasangObjek(buatLayerFitur(f, { interaktif: true }));
+          }
+        }
+        pilihRef.current(layerById(pilihanRef.current) ? pilihanRef.current : null);
+        segarkanLabel();
+        catat();
+        if (gagal) toast.error("Hasil potongan tidak bisa disimpan. Bentuk semula dipulihkan.");
+      });
       map.on("pm:create", (e) => {
         const ly = e.layer;
         const geometri = geometriDariLayer(ly);
@@ -339,11 +381,14 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
       });
       map.on("pm:remove", (e) => {
         try { grup.removeLayer(e.layer); } catch { /* sudah lepas */ }
+        if (potongan) return;
         segarkanLabel();
         pilihRef.current(null);
         catat();
       });
-      grup.on("pm:edit pm:dragend", () => { segarkanLabel(); catat(); });
+      grup.on("pm:edit pm:dragend", () => {
+        if (!potongan) { segarkanLabel(); catat(); }
+      });
     } catch (e) {
       setGalat(`Alat gambar gagal dimuat: ${String(e?.message || e)}`);
     }
@@ -365,7 +410,7 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
       map.remove();
       mapRef.current = null; grupRef.current = null; labelRef.current = null; pasangObjekRef.current = null;
     };
-  }, [wadahEl, segarkanLabel, mulaiRiwayat, catat]);
+  }, [wadahEl, segarkanLabel, mulaiRiwayat, catat, layerById]);
 
   const ubahPilihan = useCallback((baru, kelompok) => {
     const ly = layerById(baru.id);
@@ -464,7 +509,11 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
       <div className="flex-1 min-h-0 flex flex-col md:flex-row">
         <div ref={setWadahEl} className="flex-1 min-h-0 min-w-0" data-testid="editor-peta" />
         <aside className="h-[min(32dvh,19rem)] md:h-auto md:w-72 shrink-0 border-t md:border-t-0 md:border-l border-border p-3 overflow-y-auto overscroll-contain">
-          {pilihFitur
+          {alatGambar === "Cut" ? (
+            <p className="text-xs text-muted-foreground" data-testid="editor-petunjuk-potong">
+              Gambar batas bagian yang akan dibuang. Untuk memotong ruas, buat batas melintasi garis. Tekan ✓ untuk selesai.
+            </p>
+          ) : pilihFitur
             ? <PanelObjek fitur={pilihFitur} onUbah={ubahPilihan} onHapus={hapusPilihan} onSambung={sambung} nonaktif={menggambar || menyimpan} />
             : <p className="text-xs text-muted-foreground leading-relaxed" data-testid="editor-petunjuk">
                 Pakai tombol di kiri peta untuk menggambar <b>titik</b>, <b>garis</b>, atau <b>area</b>.
