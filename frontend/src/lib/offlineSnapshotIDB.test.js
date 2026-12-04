@@ -71,3 +71,28 @@ test("quota failure preserves old snapshot, falls back to full rows, and rolls b
   expect((await db.get("meta", "act")).queryReady).toBe(true);
   db.close();
 });
+
+test("filter detail luring membaca data lengkap saat indeks berasal dari rilis lama", async () => {
+  await seedLegacy(2);
+  // Modelkan indeks lama yang sudah siap tetapi belum punya kolom baru.
+  const db = await openDB("aman_offline_snapshot", 3, { upgrade(db) {
+    db.createObjectStore("query_rows", { keyPath: "id" }).createIndex("by-activity-id", ["activity_id", "id"]);
+  } });
+  await db.put("query_rows", { id: "0000", activity_id: "act", asset_name: "Meja A" });
+  await db.put("query_rows", { id: "0001", activity_id: "act", asset_name: "Meja B" });
+  await db.put("assets", { id: "0000", activity_id: "act", asset_name: "Meja A",
+    pengguna_nip: "00123", pengguna_melekat_ke: "Operasional", operasional_jenis: "Kegiatan/Acara/Kebutuhan",
+    psp: { no_psp: "SK/123" }, stiker_ukuran: "besar", garansi_hingga: "2027-01-01T12:00:00",
+    garansi_jenis: "Pabrikan", temuan_pencatatan: "Kodefikasi Tidak Sesuai Fisik" });
+  await db.put("assets", { id: "0001", activity_id: "act", asset_name: "Meja B", pengguna_nip: "001234" });
+  await db.put("meta", { ...(await db.get("meta", "act")), versiProyeksi: 3, queryReady: true });
+  db.close();
+
+  expect((await getSnapshotPage("act", { ownerId: "u" })).total).toBe(2);
+  const hasil = await getSnapshotPage("act", { ownerId: "u", filters: {
+    pegawai: { nip: "00123" }, nomorPsp: "sk/123", melekatKe: ["Operasional"], operasional: ["Unit/Tempat/Tugas"],
+    ukuranStiker: ["Besar"], jenisGaransi: "pabrik", garansiSampai: "2027-01-01",
+    temuanPencatatan: ["Kodefikasi Tidak Sesuai Fisik"],
+  } });
+  expect(hasil.items.map(a => a.id)).toEqual(["0000"]);
+});

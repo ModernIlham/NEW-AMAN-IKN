@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
-import { Check, Search } from "lucide-react";
+import { Check, Search, UserRoundSearch } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import PilihKelompok from "@/components/pegawai/PilihKelompok";
@@ -22,7 +22,7 @@ const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
  * `onPilih(orang)` menerima { nama, nip, jabatan?, ... }.
  */
 export default function TombolPilihPengguna({ onPilih, terpilihNip = "", testId = "pilih-pengguna",
-  disabled = false }) {
+  disabled = false, untukFilter = false }) {
   const [buka, setBuka] = useState(false);
   const [kelompok, setKelompok] = useState("internal");
   const [tataran, setTataran] = useState("pusat");
@@ -40,24 +40,25 @@ export default function TombolPilihPengguna({ onPilih, terpilihNip = "", testId 
 
   const hasil = useMemo(() => {
     if (!Array.isArray(semua)) return semua;
-    const hidup = semua.filter((p) => String(p?.status || "") !== "meninggal");
+    const hidup = untukFilter ? semua : semua.filter((p) => String(p?.status || "") !== "meninggal");
     const kata = q.trim().toLowerCase();
     const cocok = !kata ? hidup : hidup.filter((p) =>
       [p.nama, p.nip].some((v) => String(v || "").toLowerCase().includes(kata)));
     return cocok.slice(0, 40);
-  }, [semua, q]);
+  }, [semua, q, untukFilter]);
 
   const pilih = (p) => { setBuka(false); setQ(""); onPilih(p); };
 
+  const Ikon = untukFilter ? UserRoundSearch : Search;
   return (
     <Popover open={buka} onOpenChange={setBuka}>
       <PopoverTrigger asChild>
         <button type="button" disabled={disabled}
           title="Pilih pengguna dari Master Pegawai, instansi eksternal, atau pihak ketiga"
           aria-label="Pilih pengguna — pegawai internal, instansi eksternal, atau pihak ketiga"
-          className="inline-flex items-center gap-1 shrink-0 self-stretch min-h-9 min-w-0 rounded-md border border-input bg-card px-2.5 text-xs hover:bg-muted disabled:opacity-50"
+          className={`inline-flex items-center gap-1 shrink-0 min-w-0 rounded-md border border-input bg-card px-2.5 text-xs hover:bg-muted disabled:opacity-50 ${untukFilter ? "h-9 min-h-0 self-end" : "min-h-9 self-stretch"}`}
           data-testid={testId}>
-          <Search className="w-3.5 h-3.5" aria-hidden="true" />
+          <Ikon className="w-3.5 h-3.5" aria-hidden="true" />
           <span className="hidden sm:inline">Pilih</span>
         </button>
       </PopoverTrigger>

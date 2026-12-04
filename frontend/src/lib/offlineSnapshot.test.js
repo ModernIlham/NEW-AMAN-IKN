@@ -223,7 +223,7 @@ test("proyeksi v2 menarik penuh badge terverifikasi meski versi aset tetap, lalu
   expect(new URL(axios.get.mock.calls[0][0], "http://localhost").searchParams.has("since")).toBe(false);
   expect(mockSimpanan.assets.get(original.id)).toEqual({ ...original, siman: null, psp: null });
   expect(mockSimpanan.assets.get(otherActivity.id)).toEqual(otherActivity);
-  expect(mockSimpanan.meta.get(activityId)).toMatchObject({ versiProyeksi: 3, lastSync: firstCursor });
+  expect(mockSimpanan.meta.get(activityId)).toMatchObject({ versiProyeksi: 4, lastSync: firstCursor });
 
   axios.get.mockResolvedValueOnce({ data: { items: [], total: 1, server_time: firstCursor } });
   await syncSnapshot(activityId, "u");

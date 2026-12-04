@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pymongo import ReturnDocument
 
 from export_budget import POOL_ID, QUEUE_LIMIT, process_identity, process_dead, run_budgeted
+from asset_filter_details import DetailFilterAset, nomor_psp_filter
 
 logger = logging.getLogger(__name__)
 PROTOCOL = "export_v1"
@@ -41,7 +42,7 @@ def now():
     return datetime.now(timezone.utc)
 
 
-class ExportFilters(BaseModel):
+class ExportFilters(DetailFilterAset):
     model_config = ConfigDict(extra="forbid")
     search: str = Field(default="", max_length=512)
     category: FilterList = Field(default_factory=list)
@@ -200,10 +201,14 @@ async def _heartbeat(database, job_id, token):
 
 
 async def _render(spec, user, database):
-    from routes.assets import build_asset_search_query
+    from routes.assets import build_asset_search_query, terapkan_filter_psp
     from routes.exports import _query_ekspor, bangun_xlsx_bytes, _token_media, MAX_FOTO_EXPORT_ASSETS
     from shared_utils import scope_query_aset
-    query = await scope_query_aset(user, _query_ekspor(build_asset_search_query(**spec.parameters.filters.model_dump()), spec.parameters.activity_id))
+    filters = spec.parameters.filters
+    lama = filters.model_dump(exclude=set(DetailFilterAset.model_fields))
+    query = await scope_query_aset(user, _query_ekspor(
+        build_asset_search_query(**lama, tambahan=filters), spec.parameters.activity_id))
+    query = await terapkan_filter_psp(user, query, nomor_psp_filter(filters))
     count = await database.assets.count_documents(query)
     if not count or count > MAX_FOTO_EXPORT_ASSETS:
         raise HTTPException(400, "Jumlah aset ekspor berubah atau melebihi batas; jadwalkan ulang dengan filter baru.")

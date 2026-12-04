@@ -23,6 +23,7 @@ import { isQuotaExceeded } from "./idbErrors";
 import { TENGGAT_BAKA, muatAndal } from "./muatAndal";
 import { gabungVersiBaris } from "./rekonsiliasiBaris";
 import { buatCacheQuerySnapshot, queryHalamanSnapshot, queryRow } from "./cacheQuerySnapshot";
+import { perluProyeksiFilterDetail } from "./querySnapshotAset";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -34,7 +35,8 @@ const DB_VERSION = 3;
 // v3 memuat SIMAN/PSP yang telah diverifikasi satkernya. Sanitasi proyeksi
 // tidak mengubah version/updated_at aset, sehingga delta tidak memperbaiki
 // badge lama. Tarik penuh sekali saat daring; cache dan antrean tetap ada.
-const VERSI_PROYEKSI = 3;
+// v4 juga memuat kolom filter tambahan di indeks ringan.
+const VERSI_PROYEKSI = 4;
 const ASSET_STORE = "assets"; // keyed by asset id, indexed by activity_id
 const META_STORE = "meta";    // keyed by activityId → {activityId, userId, lastSync, count}
 const QUERY_STORE = "query_rows";
@@ -408,9 +410,12 @@ export async function getSnapshotPage(activityId, { ownerId, kodeSatker = "", se
   for (let attempt = 0; attempt < 2; attempt++) {
     const meta = await db.get(META_STORE, activityId);
     if (!meta || isExpired(meta) || (ownerId && meta.userId !== ownerId)) return null;
+    // Snapshot lama masih menyimpan baris lengkap. Saat filter baru aktif,
+    // baca baris itu sampai sinkron daring mengisi ulang indeks ringan.
+    const indeksSiap = meta.queryReady && (meta.versiProyeksi === VERSI_PROYEKSI || !perluProyeksiFilterDetail(filters));
     const source = {
       keys: () => db.getAllKeysFromIndex(ASSET_STORE, "by-activity", activityId),
-      queryRows: meta.queryReady ? async ids => {
+      queryRows: indeksSiap ? async ids => {
         if (!ids.length) return [];
         const rows = await db.getAllFromIndex(QUERY_STORE, "by-activity-id",
           IDBKeyRange.bound([activityId, ids[0]], [activityId, ids[ids.length - 1]]));

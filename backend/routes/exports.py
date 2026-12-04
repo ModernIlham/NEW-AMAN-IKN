@@ -28,10 +28,11 @@ from reportlab.pdfgen import canvas
 import xlsxwriter
 from PIL import Image as PILImage
 
+from asset_filter_details import DetailFilterAset, baca_detail_filter_aset, nomor_psp_filter
 from asset_fields import SCALAR_FIELD_NAMES
 from checklist_storage import photo_count as checklist_photo_count, safe_checklist
 from operasional_utils import nama_jenis_operasional
-from routes.assets import build_asset_search_query, array_field
+from routes.assets import build_asset_search_query, array_field, terapkan_filter_psp
 import organisasi_utils as org
 from db import db
 from asset_sorting import ekspresi_harga, harga_float
@@ -492,6 +493,7 @@ async def export_geo(
     beli_dari: str = "",
     beli_sampai: str = "",
     ids: str = "",
+    tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
     _user: dict = Depends(require_user),
 ):
     """Ekspor titik koordinat aset (mengikuti filter aktif) sebagai KML/KMZ/SHP.
@@ -517,10 +519,11 @@ async def export_geo(
         price_min=price_min, price_max=price_max, nomor_spm=nomor_spm,
         perolehan_dari=perolehan_dari, user_filter=user_filter, pengguna_nip=pengguna_nip,
         beli_dari=beli_dari, beli_sampai=beli_sampai,
-        ids=id_list,
+        ids=id_list, tambahan=tambahan,
     )
     await pastikan_akses_kegiatan_id(_user, activity_id)
     query = await scope_query_aset(_user, query)
+    query = await terapkan_filter_psp(_user, query, nomor_psp_filter(tambahan))
     # Streaming cursor (bukan to_list) + photo_count GridFS-first dengan
     # fallback foto inline legacy — konsisten dengan badge kamera di peta.
     pipeline = [
@@ -597,6 +600,7 @@ def filter_aset_ekspor(
     pengguna_nip: str = "",
     beli_dari: str = "",
     beli_sampai: str = "",
+    tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
 ) -> dict:
     """Dependency: potongan query filter aset untuk endpoint EKSPOR BERKAS.
 
@@ -622,7 +626,7 @@ def filter_aset_ekspor(
         price_max=price_max, nomor_spm=nomor_spm,
         perolehan_dari=perolehan_dari, user_filter=user_filter,
         pengguna_nip=pengguna_nip, beli_dari=beli_dari,
-        beli_sampai=beli_sampai)
+        beli_sampai=beli_sampai, tambahan=tambahan)
 
 
 def _query_ekspor(filter_aset: dict, activity_id) -> dict:
@@ -637,11 +641,13 @@ def _query_ekspor(filter_aset: dict, activity_id) -> dict:
 @limiter.limit("5/minute")
 async def export_csv(request: Request, activity_id: Optional[str] = None, base_url: str = "",
                      filter_aset: dict = Depends(filter_aset_ekspor),
+                     tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
                      _user: dict = Depends(require_user)):
     """Export assets to CSV format - streaming for large datasets with document checklist"""
     _tok = _token_media(_user)   # tautan doc-file di CSV berjalan tanpa header
     await pastikan_akses_kegiatan_id(_user, activity_id)
     query = await scope_query_aset(_user, _query_ekspor(filter_aset, activity_id))
+    query = await terapkan_filter_psp(_user, query, nomor_psp_filter(tambahan))
     total = await db.assets.count_documents(query)
     if total == 0:
         raise HTTPException(status_code=404, detail="Tidak ada data untuk diexport")
@@ -730,10 +736,12 @@ async def export_csv(request: Request, activity_id: Optional[str] = None, base_u
 @limiter.limit("3/minute")
 async def export_pdf(request: Request, activity_id: Optional[str] = None,
                      filter_aset: dict = Depends(filter_aset_ekspor),
+                     tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
                      _user: dict = Depends(require_user)):
     """Export assets to professional PDF report with HD photos"""
     await pastikan_akses_kegiatan_id(_user, activity_id)
     query = await scope_query_aset(_user, _query_ekspor(filter_aset, activity_id))
+    query = await terapkan_filter_psp(_user, query, nomor_psp_filter(tambahan))
     total = await db.assets.count_documents(query)
     if total == 0:
         raise HTTPException(status_code=404, detail="Tidak ada data untuk diexport")
@@ -1455,10 +1463,12 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token=""):
 @limiter.limit("3/minute")
 async def export_xlsx(request: Request, activity_id: Optional[str] = None, base_url: str = "",
                       filter_aset: dict = Depends(filter_aset_ekspor),
+                      tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
                       _user: dict = Depends(require_user)):
     """Export assets to Excel format with thumbnails and document checklist - optimized for large datasets"""
     await pastikan_akses_kegiatan_id(_user, activity_id)
     query = await scope_query_aset(_user, _query_ekspor(filter_aset, activity_id))
+    query = await terapkan_filter_psp(_user, query, nomor_psp_filter(tambahan))
     total = await db.assets.count_documents(query)
     if total == 0:
         raise HTTPException(status_code=404, detail="Tidak ada data untuk diexport")
@@ -1493,12 +1503,14 @@ _EKSPOR_SEM = asyncio.Semaphore(2)
 async def export_xlsx_async(request: Request, activity_id: Optional[str] = None,
                             base_url: str = "",
                             filter_aset: dict = Depends(filter_aset_ekspor),
+                            tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
                             _user: dict = Depends(require_user)):
     """Ekspor XLSX sebagai JOB LATAR (submit→poll→unduh) — untuk dataset berfoto
     besar yang bisa melewati batas timeout ~120s pada ekspor sinkron. Kembalikan
     job_id; klien polling GET /api/jobs/{id} lalu unduh /api/jobs/{id}/download."""
     await pastikan_akses_kegiatan_id(_user, activity_id)
     query = await scope_query_aset(_user, _query_ekspor(filter_aset, activity_id))
+    query = await terapkan_filter_psp(_user, query, nomor_psp_filter(tambahan))
     total = await db.assets.count_documents(query)
     if total == 0:
         raise HTTPException(status_code=404, detail="Tidak ada data untuk diexport")

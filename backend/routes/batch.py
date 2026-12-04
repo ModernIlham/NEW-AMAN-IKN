@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from pymongo import UpdateOne, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
+from asset_filter_details import DetailFilterAset, baca_detail_filter_aset, nomor_psp_filter
 from asset_fields import BATCHABLE_FIELD_NAMES
 from jenis_dokumen_pengadaan import (
     kosongkan_nomor_kontrak_non_kontrak, normalisasi_jenis_dokumen_pengadaan,
@@ -760,6 +761,7 @@ async def get_all_asset_ids(
     pengguna_nip: str = "",
     beli_dari: str = "",
     beli_sampai: str = "",
+    tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
     _user: dict = Depends(require_user),
 ):
     """Id seluruh aset yang cocok filter aktif — untuk "pilih semua halaman".
@@ -772,7 +774,7 @@ async def get_all_asset_ids(
     menandai himpunan yang BERBEDA dari yang sedang dilihat pengguna — lalu
     aksi massal (ubah/hapus/cetak) mengenai aset yang tak pernah tampil.
     """
-    from routes.assets import build_asset_search_query
+    from routes.assets import build_asset_search_query, terapkan_filter_psp
     query = build_asset_search_query(
         search=search, category=category, activity_id=activity_id,
         condition=condition, status=status, location=location,
@@ -783,7 +785,7 @@ async def get_all_asset_ids(
         price_min=price_min, price_max=price_max, nomor_spm=nomor_spm,
         perolehan_dari=perolehan_dari, user_filter=user_filter,
         pengguna_nip=pengguna_nip, beli_dari=beli_dari,
-        beli_sampai=beli_sampai)
+        beli_sampai=beli_sampai, tambahan=tambahan)
 
     # Isolasi satker (REVIEW-9 R8): "pilih semua halaman" SEBELUMNYA
     # mengenumerasi id aset SELURUH satker.
@@ -795,6 +797,7 @@ async def get_all_asset_ids(
     from shared_utils import scope_query_aset, pastikan_akses_kegiatan_id
     await pastikan_akses_kegiatan_id(_user, activity_id)
     query = await scope_query_aset(_user, query)
+    query = await terapkan_filter_psp(_user, query, nomor_psp_filter(tambahan))
     ids = []
     async for doc in db.assets.find(query, {"_id": 0, "id": 1}):
         ids.append(doc["id"])
