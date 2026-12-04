@@ -30,12 +30,10 @@ test("reset kategori juga tidak memanggil refreshData sendiri", () => {
   expect(HALAMAN).not.toMatch(/handleCategoryReset\(\);\s*refreshData\(/);
 });
 
-test("efek pemuat ulang memang menyertakan kategori di deps", () => {
-  // Penjaga anti-hampa: menghapus `refreshData(1)` hanya aman selama efeknya
-  // benar-benar memantau `filterCategory`. Tanpa uji ini, dua perubahan yang
-  // masing-masing masuk akal bisa bergabung jadi filter yang tak pernah
-  // memuat ulang apa pun.
-  const efek = HALAMAN.slice(HALAMAN.indexOf("// Re-fetch on filter/search/sort change"));
-  const deps = efek.slice(efek.indexOf("}, ["), efek.indexOf("]);") + 3);
-  expect(deps).toContain("filterCategory");
+test("pemuat ulang memakai kueri efektif yang juga memuat kategori", () => {
+  // useAssetFilters.multi.test.js memeriksa kategori di buildFilterParams.
+  const kueri = HALAMAN.match(/const filterLaporan = useMemo\(([\s\S]*?)\}, \[debouncedSearch, buildFilterParams\]\);/)?.[1];
+  const lingkup = HALAMAN.match(/const lingkupPermintaan = JSON\.stringify\(([^;]+)\);/)?.[1];
+  expect(kueri).toContain("buildFilterParams(p)");
+  expect(lingkup).toMatch(/\bfilterLaporan\b/);
 });

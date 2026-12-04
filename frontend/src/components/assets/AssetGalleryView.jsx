@@ -1,7 +1,7 @@
 import React, { memo, useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from "react";
 import { useJangkarDaftarAset } from "@/hooks/usePosisiDaftarAset";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Loader2 } from "lucide-react";
+import ListLoadingSkeleton from "./ListLoadingSkeleton";
 import AssetGalleryCard from "./AssetGalleryCard";
 import { TooltipProvider } from "../ui/tooltip";
 import Lightbox from "./PhotoLightboxLoader";
@@ -33,7 +33,7 @@ const AssetGalleryView = memo(({
   onLoadMore,
   onLoadPrev,
   hasPrev = false,
-  isLoadingMore = false,
+  loadingPage = null,
   hasMore = true,
   totalItems = 0,
   rowLocks = {},
@@ -133,11 +133,11 @@ const AssetGalleryView = memo(({
     const root = containerRef.current;
     if (!el || !root || !onLoadMore) return undefined;
     const io = new IntersectionObserver((entries) => {
-      if (entries[0]?.isIntersecting && hasMore && !isLoadingMore) onLoadMore();
+      if (entries[0]?.isIntersecting && hasMore && !loadingPage) onLoadMore();
     }, { root, rootMargin: "600px 0px" });
     io.observe(el);
     return () => io.disconnect();
-  }, [onLoadMore, hasMore, isLoadingMore]);
+  }, [onLoadMore, hasMore, loadingPage]);
 
   // Scroll ke ATAS mendekati puncak → muat halaman SEBELUMNYA (dua arah).
   // Rekam geometri scroll dulu agar bisa dijangkar setelah prepend (A4).
@@ -155,11 +155,11 @@ const AssetGalleryView = memo(({
     const root = containerRef.current;
     if (!el || !root || !onLoadPrev) return undefined;
     const io = new IntersectionObserver((entries) => {
-      if (entries[0]?.isIntersecting && hasPrev && !isLoadingMore) handleLoadPrev();
+      if (entries[0]?.isIntersecting && hasPrev && !loadingPage) handleLoadPrev();
     }, { root, rootMargin: "100px 0px" });
     io.observe(el);
     return () => io.disconnect();
-  }, [onLoadPrev, hasPrev, isLoadingMore, handleLoadPrev]);
+  }, [onLoadPrev, hasPrev, loadingPage, handleLoadPrev]);
 
   // Jangkar scroll setelah baris di-PREPEND: pertahankan konten yang sama tetap
   // di tampilan (tanpa "lompat"). Jalan sinkron pra-paint (useLayoutEffect).
@@ -225,6 +225,11 @@ const AssetGalleryView = memo(({
               style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: 1 }}
             />
           )}
+          {loadingPage === "prev" && (
+            <div className="absolute inset-x-0 top-0 z-10">
+              <ListLoadingSkeleton rows={columns} variant="gallery" message="Memuat data sebelumnya..." testId="load-prev-skeleton" />
+            </div>
+          )}
           {virtualizer.getVirtualItems().map((virtualRow) => {
             const row = rows[virtualRow.index];
             return (
@@ -277,12 +282,9 @@ const AssetGalleryView = memo(({
             elemen ini mendekati bawah (rootMargin 600px) — memuat otomatis
             SEBELUM benar-benar sampai ke ujung. */}
         {hasMore && (
-          <div ref={sentinelRef} className="flex items-center justify-center py-4" data-testid="gallery-loadmore-sentinel">
-            {isLoadingMore ? (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Memuat data lanjutan...</span>
-              </div>
+          <div ref={sentinelRef} className="py-4" data-testid="gallery-loadmore-sentinel">
+            {loadingPage === "next" ? (
+              <ListLoadingSkeleton rows={columns} variant="gallery" message="Memuat data lanjutan..." testId="load-more-skeleton" />
             ) : (
               <div className="text-center text-xs text-muted-foreground">
                 Memuat otomatis saat digulir…

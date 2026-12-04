@@ -17,13 +17,10 @@ test("toolbar tidak mendapat callback arrow baru pada tiap render halaman", () =
 });
 
 test("perubahan urutan tetap memuat halaman pertama melalui efek pemilik toolbar", () => {
-  // Penjaga anti-hampa untuk harness interaksi urutTanpaFetchGanda: menghapus
-  // fetch di kontrol hanya benar selama pemilik masih memantau sortBy.
-  const bagian = HALAMAN.slice(HALAMAN.indexOf("// Re-fetch on filter/search/sort change"));
-  const efek = bagian.slice(0, bagian.indexOf("]);") + 3);
-  const deps = efek.slice(efek.indexOf("}, ["));
+  const lingkup = HALAMAN.match(/const lingkupPermintaan = JSON\.stringify\(([^;]+)\);/)?.[1];
+  const efek = HALAMAN.match(/useLayoutEffect\(\(\) => \{([^}]+\{ showLoading: true \}[^}]+)\}, \[lingkupPermintaan, refreshData\]\);/)?.[1];
   expect(efek).toContain("refreshData(1, { showLoading: true });");
-  expect(deps).toMatch(/\bsortBy\b/);
+  expect(lingkup).toMatch(/\bsortBy\b/);
 });
 
 test("penyegaran menerima pembaca data DAN parameter terbaru dari halaman", () => {

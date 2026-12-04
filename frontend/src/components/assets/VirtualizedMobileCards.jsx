@@ -1,7 +1,7 @@
 import React, { memo, useRef, useEffect } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useJangkarDaftarAset } from "@/hooks/usePosisiDaftarAset";
-import { Loader2 } from "lucide-react";
+import ListLoadingSkeleton from "./ListLoadingSkeleton";
 import AssetMobileCard from "./AssetMobileCard";
 
 // ============================================================================
@@ -26,7 +26,7 @@ const VirtualizedMobileCards = memo(({
   onOpenPhoto,
   onOpenMap,
   onLoadMore,
-  isLoadingMore = false,
+  loadingPage = null,
   hasMore = true,
   totalItems = 0,
   rowLocks = {},
@@ -70,13 +70,13 @@ const VirtualizedMobileCards = memo(({
   // menggantikan IntersectionObserver (elemen sentinel kini absolut/virtual).
   const virtualItems = virtualizer.getVirtualItems();
   useEffect(() => {
-    if (isLoadingMore) return;
+    if (loadingPage) return;
     const firstVisible = virtualItems.find(item => item.end > (scrollRef.current?.scrollTop || 0));
     if (onLoadPrev && hasPrev && firstVisible?.index <= 1) { onLoadPrev(); return; }
     if (!onLoadMore || !hasMore) return;
     const last = virtualItems[virtualItems.length - 1];
     if (last && last.index >= assets.length) onLoadMore();
-  }, [virtualItems, onLoadMore, onLoadPrev, hasPrev, hasMore, isLoadingMore, assets.length]);
+  }, [virtualItems, onLoadMore, onLoadPrev, hasPrev, hasMore, loadingPage, assets.length]);
 
   return (
     <div
@@ -86,6 +86,11 @@ const VirtualizedMobileCards = memo(({
       data-testid="mobile-cards-scroll"
     >
       <div style={{ height: `${virtualizer.getTotalSize()}px`, width: "100%", position: "relative" }}>
+        {loadingPage === "prev" && (
+          <div className="absolute inset-x-0 top-0 z-10">
+            <ListLoadingSkeleton rows={1} message="Memuat data sebelumnya..." testId="load-prev-skeleton" />
+          </div>
+        )}
         {/* Posisi virtual hanya untuk awal blok. Kartu di dalam blok mengikuti
             tinggi konten masing-masing saat ResizeObserver memperbarui ukuran. */}
         <div
@@ -102,13 +107,10 @@ const VirtualizedMobileCards = memo(({
                   data-index={vItem.index}
                   className="py-4"
                 >
-                  {isLoadingMore && (
-                    <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Memuat data lanjutan...</span>
-                    </div>
+                  {loadingPage === "next" && (
+                    <ListLoadingSkeleton rows={2} message="Memuat data lanjutan..." testId="load-more-skeleton" />
                   )}
-                  {!isLoadingMore && hasMore && assets.length > 0 && (
+                  {loadingPage !== "next" && hasMore && assets.length > 0 && (
                     <div className="text-center text-xs text-muted-foreground">
                       Scroll ke bawah untuk memuat lebih banyak
                     </div>

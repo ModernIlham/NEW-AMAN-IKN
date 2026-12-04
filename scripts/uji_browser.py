@@ -313,6 +313,7 @@ def run(args):
                 "condition": "Baik", "status": "Aktif", "purchase_price": "1000",
                 "eselon1": "Unit Organisasi untuk Pengujian Daftar Aset",
                 "location": "Gedung Uji Lantai 2", "stiker_ukuran": "S",
+                "garansi_jenis": "Pabrikan" if index == 0 else "Toko",
                 "inventory_status": "Belum Diinventarisasi", "brand": "Sintetis",
                 "photos": [photo], "document_checklist": [{"name": "STNK", "checked": True,
                     "notes": "", "photos": [photo], "documents": []}],
@@ -336,6 +337,16 @@ def run(args):
         browser.input(testid("search-input"), fixture_name)
         browser.wait("document.querySelectorAll('[data-scroll-asset-id]').length===2", 45)
         report["checks"].append("module_activity_list")
+        report["stage"] = "advanced_filter_auto_refresh"
+        browser.click(testid("advanced-filter-btn"))
+        browser.input(testid("filter-jenis-garansi"), "Pabrikan")
+        browser.wait("document.querySelector('[data-testid=advanced-filter-panel]') && "
+            "document.querySelectorAll('[data-scroll-asset-id]').length === 1 && "
+            f"document.querySelector('[data-scroll-asset-id]').dataset.scrollAssetId === {json.dumps(created_ids[0])}")
+        browser.click(testid("filter-done-btn"))
+        browser.click(testid("badge-remove-jenis-garansi"))
+        browser.wait("document.querySelectorAll('[data-scroll-asset-id]').length === 2")
+        report["checks"].append("advanced_filter_auto_refresh_and_clear")
         report["stage"] = "dashboard_viewports"
         for width in (320, 360, 768, 1440):
             browser.call("Emulation.setDeviceMetricsOverride", {"width": width,
