@@ -311,6 +311,8 @@ def run(args):
                 "asset_name": fixture_name + " " + str(index), "NUP": "1",
                 "activity_id": account["activity_id"], "category": category,
                 "condition": "Baik", "status": "Aktif", "purchase_price": "1000",
+                "eselon1": "Unit Organisasi untuk Pengujian Daftar Aset",
+                "location": "Gedung Uji Lantai 2", "stiker_ukuran": "S",
                 "inventory_status": "Belum Diinventarisasi", "brand": "Sintetis",
                 "photos": [photo], "document_checklist": [{"name": "STNK", "checked": True,
                     "notes": "", "photos": [photo], "documents": []}],
@@ -345,10 +347,24 @@ def run(args):
                 browser.js("document.fonts.ready")
                 geometry = browser.js("({viewport:innerWidth,width:document.documentElement.scrollWidth,height:innerHeight})")
                 assert geometry["width"] <= geometry["viewport"] + 1, f"Overflow pada {width}/{theme}"
+                if width < 768:
+                    browser.wait("document.querySelectorAll('[data-testid=mobile-cards-scroll] [data-scroll-asset-id]').length === 2")
+                    assert browser.js("""(() => {
+                        const scroll = document.querySelector('[data-testid=mobile-cards-scroll]');
+                        const rows = [...scroll.querySelectorAll('[data-scroll-asset-id]')];
+                        return rows.every((row, index) => {
+                            const badge = row.querySelector('[data-testid=badge-stiker]');
+                            const next = rows[index + 1] ?? row.nextElementSibling;
+                            return badge?.offsetHeight > 0 && next &&
+                                badge.getBoundingClientRect().bottom <= row.getBoundingClientRect().bottom &&
+                                row.getBoundingClientRect().bottom <= next.getBoundingClientRect().top + 1;
+                        });
+                    })()"""), f"Kartu aset bertumpuk pada {width}/{theme}"
                 report["viewports"].append({"width": width, "theme": theme,
                     "horizontal_overflow": False})
                 browser.wait_images('[data-scroll-asset-id] img')
                 browser.screenshot(output / f"dashboard-{width}-{theme}.png")
+        report["checks"].append("mobile_asset_cards_stack_after_resize")
         browser.call("Emulation.setDeviceMetricsOverride", {"width": 1440,
             "height": 1000, "deviceScaleFactor": 1, "mobile": False})
         browser.js("document.documentElement.classList.remove('dark')")

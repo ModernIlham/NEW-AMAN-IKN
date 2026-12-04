@@ -49,33 +49,9 @@ const VirtualizedMobileCards = memo(({
     overscan: 6,
     // Kunci ukuran terukur ke IDENTITAS aset (bukan indeks slot) supaya tinggi
     // baris tak "tertukar" antar-aset saat daftar berubah (mis. setelah filter).
-    getItemKey: (index) => assets[index]?.id ?? `row-${index}`,
+    getItemKey: (index) => assets[index]?.id ?? "load-more",
   });
   useJangkarDaftarAset({ daftarkan: daftarkanGulir, nama: "mobile", assets, virtualizer, onVisibleAssets, tinggiDinamis: true });
-
-  // Re-measure HANYA saat LEBAR container berubah (rotasi HP / resize), BUKAN
-  // tiap `assets` berubah. Sebelumnya `virtualizer.measure()` dipanggil blanket
-  // pada tiap perubahan data — itu me-RESET seluruh cache tinggi baris ke
-  // estimasi, lalu ResizeObserver per-baris menyusun ulang satu per satu; di
-  // jendela race itu sebagian baris memakai posisi translateY berbasis estimasi
-  // usang → TUMPANG TINDIH sebagian (paling terasa di HP saat refresh). Dengan
-  // getItemKey ber-identitas + measureElement per-baris, perubahan data sudah
-  // ditangani otomatis tanpa reset paksa (praktik resmi @tanstack/react-virtual).
-  const lastWidthRef = useRef(0);
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return undefined;
-    lastWidthRef.current = el.clientWidth;
-    const ro = new ResizeObserver((entries) => {
-      const w = Math.round(entries[0]?.contentRect?.width || 0);
-      if (w && w !== lastWidthRef.current) {
-        lastWidthRef.current = w;
-        virtualizer.measure(); // reflow massal hanya saat lebar benar-benar berubah
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [virtualizer]);
 
   // Jaga aset terseleksi (yang sedang diedit) selalu terlihat: saat editId
   // berubah (mis. auto-lanjut setelah simpan), gulir kartunya ke tengah layar.
@@ -110,70 +86,75 @@ const VirtualizedMobileCards = memo(({
       data-testid="mobile-cards-scroll"
     >
       <div style={{ height: `${virtualizer.getTotalSize()}px`, width: "100%", position: "relative" }}>
-        {virtualItems.map((vItem) => {
-          // Baris sentinel: indikator memuat / ringkasan jumlah
-          if (vItem.index === assets.length) {
+        {/* Posisi virtual hanya untuk awal blok. Kartu di dalam blok mengikuti
+            tinggi konten masing-masing saat ResizeObserver memperbarui ukuran. */}
+        <div
+          className="absolute inset-x-0 top-0"
+          style={{ transform: `translateY(${virtualItems[0]?.start ?? 0}px)` }}
+        >
+          {virtualItems.map((vItem) => {
+            // Baris sentinel: indikator memuat / ringkasan jumlah
+            if (vItem.index === assets.length) {
+              return (
+                <div
+                  key={vItem.key}
+                  ref={virtualizer.measureElement}
+                  data-index={vItem.index}
+                  className="py-4"
+                >
+                  {isLoadingMore && (
+                    <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Memuat data lanjutan...</span>
+                    </div>
+                  )}
+                  {!isLoadingMore && hasMore && assets.length > 0 && (
+                    <div className="text-center text-xs text-muted-foreground">
+                      Scroll ke bawah untuk memuat lebih banyak
+                    </div>
+                  )}
+                  {!hasMore && assets.length > 0 && (
+                    <div className="text-center py-2">
+                      <span className="text-xs text-muted-foreground bg-muted px-3 py-1 rounded-full">
+                        Menampilkan {assets.length} dari {totalItems} aset
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+            const asset = assets[vItem.index];
+            if (!asset) return null;
+            const lock = rowLocks[asset.id];
+            const isLockedByOther = lock && lock.session_id !== currentSessionId;
             return (
               <div
-                key="load-more"
+                key={vItem.key}
+                data-scroll-asset-id={asset.id}
                 ref={virtualizer.measureElement}
                 data-index={vItem.index}
-                style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vItem.start}px)` }}
-                className="py-4"
               >
-                {isLoadingMore && (
-                  <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Memuat data lanjutan...</span>
-                  </div>
-                )}
-                {!isLoadingMore && hasMore && assets.length > 0 && (
-                  <div className="text-center text-xs text-muted-foreground">
-                    Scroll ke bawah untuk memuat lebih banyak
-                  </div>
-                )}
-                {!hasMore && assets.length > 0 && (
-                  <div className="text-center py-2">
-                    <span className="text-xs text-muted-foreground bg-muted px-3 py-1 rounded-full">
-                      Menampilkan {assets.length} dari {totalItems} aset
-                    </span>
-                  </div>
-                )}
+                <AssetMobileCard
+                  asset={asset}
+                  editId={editId}
+                  onEdit={isLockedByOther ? undefined : onEdit}
+                  onDelete={isLockedByOther ? undefined : onDelete}
+                  onOpenKartu={onOpenKartu}
+                  onViewAudit={onViewAudit}
+                  onPrintCard={onPrintCard}
+                  onOpenPhoto={onOpenPhoto}
+                  onOpenMap={onOpenMap}
+                  lockedBy={isLockedByOther ? lock.user_name : null}
+                  syncStatus={syncStatuses[asset.id]}
+                  onRetrySync={onRetrySync}
+                  onDismissSync={onDismissSync}
+                  selected={selectedAssets?.has(asset.id)}
+                  onToggleSelect={onToggleSelect ? () => onToggleSelect(asset.id) : undefined}
+                />
               </div>
             );
-          }
-          const asset = assets[vItem.index];
-          if (!asset) return null;
-          const lock = rowLocks[asset.id];
-          const isLockedByOther = lock && lock.session_id !== currentSessionId;
-          return (
-            <div
-              key={asset.id}
-              data-scroll-asset-id={asset.id}
-              ref={virtualizer.measureElement}
-              data-index={vItem.index}
-              style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vItem.start}px)` }}
-            >
-              <AssetMobileCard
-                asset={asset}
-                editId={editId}
-                onEdit={isLockedByOther ? undefined : onEdit}
-                onDelete={isLockedByOther ? undefined : onDelete}
-                onOpenKartu={onOpenKartu}
-                onViewAudit={onViewAudit}
-                onPrintCard={onPrintCard}
-                onOpenPhoto={onOpenPhoto}
-                onOpenMap={onOpenMap}
-                lockedBy={isLockedByOther ? lock.user_name : null}
-                syncStatus={syncStatuses[asset.id]}
-                onRetrySync={onRetrySync}
-                onDismissSync={onDismissSync}
-                selected={selectedAssets?.has(asset.id)}
-                onToggleSelect={onToggleSelect ? () => onToggleSelect(asset.id) : undefined}
-              />
-            </div>
-          );
-        })}
+          })}
+        </div>
       </div>
     </div>
   );
