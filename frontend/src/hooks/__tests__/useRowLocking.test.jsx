@@ -34,3 +34,18 @@ test("dua sesi editor memakai kunci berbeda dan hilangnya lease terdeteksi saat 
   await act(async () => { await a.result.current.lockAsset("aset-a", { otomatis: true }); });
   expect(props.wsSend).toHaveBeenCalledTimes(2);
 });
+
+test("reload memakai kembali lease sebelumnya, navigasi baru memakai sesi baru", () => {
+  axios.get.mockResolvedValue({ data: { locks: {} } });
+  sessionStorage.setItem("inv_session_id", "sesi-sebelumnya");
+  const metodeAsli = performance.getEntriesByType;
+  performance.getEntriesByType = jest.fn().mockReturnValueOnce([{ type: "reload" }]).mockReturnValue([{ type: "navigate" }]);
+  try {
+    const props = { activityId: null, user: { id: "u" }, wsSend: jest.fn() };
+    expect(renderHook(() => useRowLocking(props)).result.current.sessionId).toBe("sesi-sebelumnya");
+    expect(renderHook(() => useRowLocking(props)).result.current.sessionId).not.toBe("sesi-sebelumnya");
+  } finally {
+    performance.getEntriesByType = metodeAsli;
+    sessionStorage.removeItem("inv_session_id");
+  }
+});

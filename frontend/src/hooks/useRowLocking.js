@@ -15,9 +15,18 @@ export function useRowLocking({ activityId, user, wsSend }) {
   const [rowLocks, setRowLocks] = useState({});
   const scope = JSON.stringify([activityId, user?.id, String(user?.kode_satker || "").trim() || getSatkerAktif()]);
   const penjaga = usePenjagaPermintaan(scope);
-  // Each mounted tab gets its own session, including tabs cloned by the browser.
   const activeLocksRef = useRef(new Map());
-  const [sessionId] = useState(() => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const [sessionId] = useState(() => {
+    const baru = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    try {
+      // A new tab can inherit sessionStorage from its opener. Reuse a key
+      // only on a reload, so a reload can still renew its own existing lease.
+      const reload = performance.getEntriesByType?.("navigation")[0]?.type === "reload";
+      const sesi = (reload && sessionStorage.getItem("inv_session_id")) || baru;
+      sessionStorage.setItem("inv_session_id", sesi);
+      return sesi;
+    } catch { return baru; }
+  });
 
   const refreshLocks = useCallback(async () => {
     if (!activityId) return;
