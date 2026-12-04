@@ -32,21 +32,18 @@ export function usePenyegaranAset(konteks) {
     if (showLoading) { tampil.current = true; p.setPageLoading(true); }
     // Refresh latar yang menyusul mewarisi skeleton yang masih tampil,
     // sehingga finally permintaan lama tidak mematikannya terlalu cepat.
-    const work = Promise.all([
-      // Refresh latar boleh mempertahankan jendela infinite-scroll HP.
-      refreshWindow
-        ? p.doFetchJendela(pg, p.pageSize, p.debouncedSearch, p.filterCategory, p.sortBy, { latar })
-        : p.doFetch(pg, p.pageSize, p.debouncedSearch, p.filterCategory, p.sortBy, false, preserveMobile),
-      hanyaDaftar ? undefined : p.doFetchStats(p.debouncedSearch),
-    ]);
-    // Kembalikan rantai finally agar kegagalan tetap sampai ke pemanggil,
-    // tanpa menciptakan promise turunan yang ditolak tanpa penanganan.
-    return work.then(hasil => (
-      terpasang.current && tiket === pemilik.current ? hasil : [HASIL_USANG, HASIL_USANG]
-    )).finally(() => {
+    // Refresh latar boleh mempertahankan jendela infinite-scroll HP.
+    const daftar = refreshWindow
+      ? p.doFetchJendela(pg, p.pageSize, p.debouncedSearch, p.filterCategory, p.sortBy, { latar })
+      : p.doFetch(pg, p.pageSize, p.debouncedSearch, p.filterCategory, p.sortBy, false, preserveMobile);
+    const statistik = hanyaDaftar ? undefined : p.doFetchStats(p.debouncedSearch);
+    const daftarSiap = daftar.finally(() => {
       if (!terpasang.current || tiket !== pemilik.current) return;
       if (tampil.current) { tampil.current = false; p.setPageLoading(false); }
-      p.setLoading?.(false);
     });
+    // Ringkasan berjalan paralel. Begitu daftar siap, hasil sudah bisa dipakai.
+    return Promise.all([daftarSiap, statistik]).then(hasil => (
+      terpasang.current && tiket === pemilik.current ? hasil : [HASIL_USANG, HASIL_USANG]
+    ));
   }, []);
 }

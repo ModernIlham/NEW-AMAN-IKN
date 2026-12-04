@@ -120,7 +120,7 @@ export function buatPemuatDaftarAset(konteks) {
     const jendela = !preserveMobile ? penjaga.mulai("jendela", lingkupPermintaan) : null;
     if (!preserveMobile) {
       penjaga.batalkan("mobile");
-      setMobileLoading(false);
+      setMobileLoading(null);
     }
     try {
       // Offline: don't wait for a network timeout — serve the snapshot directly.
@@ -222,7 +222,7 @@ export function buatPemuatDaftarAset(konteks) {
     if (!tiket) return HASIL_USANG;
     const jendela = penjaga.mulai("jendela", lingkupPermintaan);
     penjaga.batalkan("mobile");
-    setMobileLoading(false);
+    setMobileLoading(null);
     try {
       if (!isOnlineRef.current) throw new Error("luring");
       const ambil = async pg => {
@@ -313,7 +313,7 @@ export function buatPemuatDaftarAset(konteks) {
     const tiket = penjaga.mulaiBaca("mobile", lingkupPermintaan, true);
     if (!tiket) return HASIL_USANG;
     if (mobileCurrentPage >= totalPages) { penjaga.selesai(tiket); return null; }
-    setMobileLoading(true);
+    setMobileLoading("next");
     const nextPage = mobileCurrentPage + 1;
     try {
       // Offline: append the next page straight from the snapshot
@@ -345,7 +345,7 @@ export function buatPemuatDaftarAset(konteks) {
         if (!served) toast.error("Gagal memuat data lanjutan");
         return Array.isArray(served) ? served : null;
       }
-    } finally { if (penjaga.selesai(tiket)) setMobileLoading(false); }
+    } finally { if (penjaga.selesai(tiket)) setMobileLoading(null); }
   };
 
   // Muat halaman SEBELUMNYA (scroll ke atas di galeri) — cermin loadMoreMobile,
@@ -357,7 +357,7 @@ export function buatPemuatDaftarAset(konteks) {
     const tiket = penjaga.mulaiBaca("mobile", lingkupPermintaan, true);
     if (!tiket) return HASIL_USANG;
     if (mobileFirstPage <= 1) { penjaga.selesai(tiket); return null; }
-    setMobileLoading(true);
+    setMobileLoading("prev");
     const prevPage = mobileFirstPage - 1;
     try {
       if (!isOnlineRef.current) {
@@ -388,7 +388,7 @@ export function buatPemuatDaftarAset(konteks) {
         if (!served) toast.error("Gagal memuat data sebelumnya");
         return Array.isArray(served) ? served : null;
       }
-    } finally { if (penjaga.selesai(tiket)) setMobileLoading(false); }
+    } finally { if (penjaga.selesai(tiket)) setMobileLoading(null); }
   };
 
   const doFetchStats = async (search) => {

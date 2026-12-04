@@ -3,7 +3,7 @@
 // OPTIMIZED: Virtual scrolling for large datasets (1M+ assets)
 // REFACTORED: Custom hooks extracted to /hooks/ for maintainability
 // ============================================================================
-import React, { useState, useEffect, useRef, useMemo, useCallback, memo, useReducer, lazy, Suspense } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, memo, useReducer, lazy, Suspense } from "react";
 import {
   Package, Plus, X, ChevronDown, ChevronUp, Loader2, Star,
   Users, PanelLeftClose, PanelLeftOpen, Lock, Pen, CheckSquare,
@@ -28,7 +28,6 @@ import { syncSnapshot, upsertSnapshotAsset, removeSnapshotAsset } from "@/lib/of
 
 // Import refactored components
 import {
-  LoadingIndicator,
   VirtualizedAssetTable,
   VirtualizedMobileCards,
   CategoryManagerDialog,
@@ -202,9 +201,8 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   const [assets, setAssets] = useState([]);
   const [mobileAssets, setMobileAssets] = useState([]);
   const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [pageLoading, setPageLoading] = useState(false);
-  const [mobileLoading, setMobileLoading] = useState(false);
+  const [pageLoading, setPageLoading] = useState(true);
+  const [mobileLoading, setMobileLoading] = useState(null);
   const [loadingMessage, setLoadingMessage] = useState("Memuat data...");
   const [currentPage, setCurrentPage] = useState(1);
   const [mobileCurrentPage, setMobileCurrentPage] = useState(1); // halaman TERAKHIR yang dimuat di galeri/kartu
@@ -818,7 +816,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   // they never flash an overlay while someone is working.
   const refreshData = usePenyegaranAset({
     doFetch, doFetchJendela, doFetchStats, debouncedSearch, filterCategory, sortBy,
-    pageSize, currentPage, setPageLoading, setLoading, lingkupPermintaan,
+    pageSize, currentPage, setPageLoading, lingkupPermintaan,
   });
   const refreshDataRef = useRef(refreshData);
   refreshDataRef.current = refreshData;
@@ -868,23 +866,16 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     if (isOnline && offlineServedRef.current) refreshDataRef.current?.(undefined, { refreshWindow: true, latar: true });
   }, [isOnline]);
 
-  // Initial data fetch
-  useEffect(() => {
-    setLoading(true);
+  // Satu permintaan halaman pertama untuk setiap perubahan kueri efektif.
+  useLayoutEffect(() => {
     setLoadingMessage("Memuat data aset...");
-    // Parameter dari render terbaru, bukan default yang mengabaikan filter
-    // yang dipertahankan ketika pengguna berganti kegiatan.
     refreshData(1, { showLoading: true });
+  }, [lingkupPermintaan, refreshData]);
+
+  useEffect(() => {
     doFetchCategories();
     fetchFilterOptions();
-  }, [activity?.id, user?.id, user?.kode_satker, refreshData, fetchFilterOptions]);
-
-  // Re-fetch on filter/search/sort change
-  const isInitialMount = useRef(true);
-  useEffect(() => {
-    if (isInitialMount.current) { isInitialMount.current = false; return; }
-    refreshData(1, { showLoading: true });
-  }, [refreshData, debouncedSearch, filterCategory, sortBy, pageSize, filters.condition, filters.status, filters.location, filters.eselon1, filters.eselon2, filters.eselon3, filters.eselon4, filters.eselon5, filters.stiker, filters.inventoryStatus, filters.priceMin, filters.priceMax, filters.nomorSpm, filters.perolehanDari, filters.dateFrom, filters.dateTo, filters.user, filters.penggunaNip]);
+  }, [fetchFilterOptions]);
 
   const goToPage = async (p) => {
     const np = Math.max(1, Math.min(p, totalPages));
@@ -893,11 +884,6 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   };
   const goToPageRef = useRef(goToPage);
   goToPageRef.current = goToPage;
-
-  const applyFilters = () => {
-    refreshData(1, { showLoading: true });
-    setShowAdvancedFilter(false);
-  };
 
   // Gulir daftar/galeri dan pan/zoom peta tidak boleh menjadi pemicu refresh.
   const { refreshing, onRefreshData } = useMuatUlangManual(refreshData);
@@ -1840,8 +1826,8 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
                   activity={activity} lingkup={shareScope} />
               </Suspense>
             )}
-            {mapOpen ? null : loading ? (
-              <LoadingIndicator message={loadingMessage} totalItems={totalItems} pageSize={pageSize} currentPage={currentPage} />
+            {mapOpen ? null : pageLoading && !assets.length ? (
+              <ListLoadingSkeleton rows={6} message={loadingMessage} variant={viewMode} />
             ) : assets.length === 0 ? (
               (offlineTanpaData && !isOnline) ? (
                 /* Offline dan data kegiatan ini belum tersimpan di perangkat —
@@ -1893,7 +1879,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
                   (previously inset-0 resolved against the viewport because
                   no ancestor was positioned). */}
               {pageLoading && (
-                <ListLoadingSkeleton rows={Math.min(pageSize, 12)} message={loadingMessage} variant={viewMode === 'gallery' ? 'gallery' : 'list'} />
+                <ListLoadingSkeleton rows={Math.min(pageSize, 10)} message={loadingMessage} variant={viewMode} overlay />
               )}
 
               {selectedAssets.size > 0 && (<>
@@ -1924,7 +1910,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
                   lintas kotak select (mouse). */}
               <div ref={daftarContentRef} {...(perms.canEdit ? dragSelectProps : {})}>
               {viewMode === 'gallery' ? (
-                <AssetGalleryView daftarkanGulir={daftarkanGulir} onAssetUpdated={updated => onWsAssetChange("asset_updated", updated)} onVisibleAssets={mobilePageCache.setVisible} assets={mobileAssets} editId={editAssetForForm?.id} onOpenMap={bukaLokasiAset} onEdit={perms.canEdit ? handleEdit : undefined} onDelete={perms.canDelete ? handleDelete : undefined} onPrintCard={handlePrintCard} onLoadMore={loadMoreMobile} onLoadPrev={loadPrevMobile} hasPrev={mobileFirstPage > 1} isLoadingMore={mobileLoading} hasMore={mobileCurrentPage < totalPages} totalItems={totalItems} rowLocks={rowLocks} currentSessionId={sessionId} selectedAssets={selectedAssets} onToggleSelect={perms.canEdit ? toggleSelectAsset : undefined} />
+                <AssetGalleryView daftarkanGulir={daftarkanGulir} onAssetUpdated={updated => onWsAssetChange("asset_updated", updated)} onVisibleAssets={mobilePageCache.setVisible} assets={mobileAssets} editId={editAssetForForm?.id} onOpenMap={bukaLokasiAset} onEdit={perms.canEdit ? handleEdit : undefined} onDelete={perms.canDelete ? handleDelete : undefined} onPrintCard={handlePrintCard} onLoadMore={pageLoading ? undefined : loadMoreMobile} onLoadPrev={pageLoading ? undefined : loadPrevMobile} hasPrev={mobileFirstPage > 1} loadingPage={mobileLoading} hasMore={mobileCurrentPage < totalPages} totalItems={totalItems} rowLocks={rowLocks} currentSessionId={sessionId} selectedAssets={selectedAssets} onToggleSelect={perms.canEdit ? toggleSelectAsset : undefined} />
               ) : (<>
                 <div className="relative hidden lg:block">
                   <TooltipProvider>
@@ -1932,7 +1918,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
                   </TooltipProvider>
                 </div>
                 <div className="lg:hidden">
-                  <VirtualizedMobileCards daftarkanGulir={daftarkanGulir} onVisibleAssets={mobilePageCache.setVisible} onLoadPrev={loadPrevMobile} hasPrev={mobileFirstPage > 1} assets={mobileAssets} editId={editAssetForForm?.id} onOpenMap={bukaLokasiAset} onEdit={perms.canEdit ? handleEdit : undefined} onDelete={perms.canDelete ? handleDelete : undefined} onOpenKartu={handleOpenKartu} onViewAudit={handleViewAssetAudit} onPrintCard={handlePrintCard} onOpenPhoto={setPhotoLightboxAsset} onLoadMore={loadMoreMobile} isLoadingMore={mobileLoading} hasMore={mobileCurrentPage < totalPages} totalItems={totalItems} rowLocks={rowLocks} currentSessionId={sessionId} syncStatuses={syncStatuses} onRetrySync={retrySync} onDismissSync={dismissSync} selectedAssets={selectedAssets} onToggleSelect={perms.canEdit ? toggleSelectAsset : undefined} />
+                  <VirtualizedMobileCards daftarkanGulir={daftarkanGulir} onVisibleAssets={mobilePageCache.setVisible} onLoadPrev={pageLoading ? undefined : loadPrevMobile} hasPrev={mobileFirstPage > 1} assets={mobileAssets} editId={editAssetForForm?.id} onOpenMap={bukaLokasiAset} onEdit={perms.canEdit ? handleEdit : undefined} onDelete={perms.canDelete ? handleDelete : undefined} onOpenKartu={handleOpenKartu} onViewAudit={handleViewAssetAudit} onPrintCard={handlePrintCard} onOpenPhoto={setPhotoLightboxAsset} onLoadMore={pageLoading ? undefined : loadMoreMobile} loadingPage={mobileLoading} hasMore={mobileCurrentPage < totalPages} totalItems={totalItems} rowLocks={rowLocks} currentSessionId={sessionId} syncStatuses={syncStatuses} onRetrySync={retrySync} onDismissSync={dismissSync} selectedAssets={selectedAssets} onToggleSelect={perms.canEdit ? toggleSelectAsset : undefined} />
                 </div>
                 <div className="hidden lg:block">
                   <AssetPagination currentPage={currentPage} totalPages={totalPages} totalItems={totalItems} pageSize={pageSize} setPageSize={setPageSize} goToPage={goToPage} />

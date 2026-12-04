@@ -27,7 +27,7 @@ function layar(tambahan = {}) {
     getPendingItems: jest.fn(() => []), serverHasPendingRow: (a, b) => a.id === b.id,
     filterSnapshotRows: jest.fn(rows => rows), sortSnapshotRows: jest.fn(rows => rows),
     buildFilterParams: jest.fn(p => p.append("condition", "Baik")),
-    mobileLoading: false, mobileCurrentPage: 2, mobileFirstPage: 2,
+    mobileLoading: null, mobileCurrentPage: 2, mobileFirstPage: 2,
     totalPages: 10, pageSize: 2, debouncedSearch: "meja", filterCategory: [], sortBy: "newest",
     penjaga, lingkupPermintaan: "A", ...tambahan,
   };
@@ -177,12 +177,13 @@ test("clamp lama tidak merebut prioritas request baru", async () => {
 test.each(["loadMoreMobile", "loadPrevMobile"])("%s terserial secara sinkron, bukan menunggu setState", async metode => {
   const d = tertunda(); axios.get.mockReturnValue(d.promise);
   const p = layar(); const pertama = p[metode]();
+  expect(p.state.MobileLoading).toBe(metode === "loadMoreMobile" ? "next" : "prev");
   expect(await p.loadMoreMobile()).toBe(HASIL_USANG);
   expect(await p.loadPrevMobile()).toBe(HASIL_USANG);
   expect(axios.get).toHaveBeenCalledTimes(1);
   d.resolve(respons("tambahan")); await pertama;
   expect(p.state.MobileAssets.map(a => a.id)).toEqual(metode === "loadMoreMobile" ? ["awal", "tambahan"] : ["tambahan", "awal"]);
-  expect(p.state.MobileLoading).toBe(false);
+  expect(p.state.MobileLoading).toBeNull();
 });
 
 test.each([false, true])("penggantian daftar membatalkan append/prepend lama termasuk finally; gagal=%s", async gagal => {
@@ -192,15 +193,15 @@ test.each([false, true])("penggantian daftar membatalkan append/prepend lama ter
   expect(await p.loadPrevMobile()).toBe(HASIL_USANG); // jendela sedang diganti
   b.resolve(respons("baru")); await daftar;
   const mobileBaru = p.loadPrevMobile();
-  expect(p.state.MobileLoading).toBe(true);
+  expect(p.state.MobileLoading).toBe("prev");
   if (gagal) a.reject(new Error("lama")); else a.resolve(respons("lama"));
   expect(await lama).toBe(HASIL_USANG);
-  expect(p.state.MobileLoading).toBe(true);
+  expect(p.state.MobileLoading).toBe("prev");
   expect(p.state.MobileAssets).toEqual([{ id: "baru" }]);
   expect(toast.error).not.toHaveBeenCalled();
   c.resolve(respons("sebelumnya")); await mobileBaru;
   expect(p.state.MobileAssets.map(a => a.id)).toEqual(["sebelumnya", "baru"]);
-  expect(p.state.MobileLoading).toBe(false);
+  expect(p.state.MobileLoading).toBeNull();
 });
 
 test("refresh preserveMobile tidak membatalkan append yang sedang berjalan", async () => {

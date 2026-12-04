@@ -70,7 +70,7 @@ test("refresh massal menyegarkan seluruh jendela tanpa reset halaman atau skelet
   expect(p.setPageLoading).not.toHaveBeenCalled();
 });
 
-test("skeleton menunggu KEDUA pekerjaan yang dimulai paralel", async () => {
+test("skeleton selesai saat daftar siap walau statistik masih berjalan", async () => {
   const daftar = tertunda();
   const statistik = tertunda();
   const p = konteks({ doFetch: jest.fn(() => daftar.promise), doFetchStats: jest.fn(() => statistik.promise) });
@@ -81,7 +81,7 @@ test("skeleton menunggu KEDUA pekerjaan yang dimulai paralel", async () => {
   expect(p.setPageLoading.mock.calls).toEqual([[true]]);
   daftar.resolve(["aset"]);
   await daftar.promise;
-  expect(p.setPageLoading.mock.calls).toEqual([[true]]);
+  expect(p.setPageLoading.mock.calls).toEqual([[true], [false]]);
   statistik.resolve("statistik");
   await selesai;
   expect(p.setPageLoading.mock.calls).toEqual([[true], [false]]);
@@ -129,22 +129,20 @@ test("konsumen memo tidak dirender ulang tetapi klik tetap menjalankan closure b
 
 test.each([true, false])("finally lama tidak menutup skeleton pekerjaan pengganti; pengganti terlihat=%s", async showLoading => {
   const a = tertunda(), b = tertunda();
-  const p = konteks({ doFetch: jest.fn().mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise), setLoading: jest.fn() });
+  const p = konteks({ doFetch: jest.fn().mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise) });
   const { result } = renderHook(usePenyegaranAset, { initialProps: p });
   const lama = result.current(1, { showLoading: true });
   const baru = result.current(2, { showLoading });
   a.resolve(["lama"]);
   expect(await lama).toEqual([HASIL_USANG, HASIL_USANG]);
   expect(p.setPageLoading).not.toHaveBeenCalledWith(false);
-  expect(p.setLoading).not.toHaveBeenCalled();
   b.resolve(["baru"]); expect(await baru).toEqual([["baru"], "statistik"]);
   expect(p.setPageLoading).toHaveBeenLastCalledWith(false);
-  expect(p.setLoading).toHaveBeenCalledTimes(1);
 });
 
 test("pergantian lingkup membatalkan hasil dan finally meski belum ada request baru", async () => {
   const a = tertunda();
-  const awal = konteks({ lingkupPermintaan: "A", doFetch: () => a.promise, setLoading: jest.fn() });
+  const awal = konteks({ lingkupPermintaan: "A", doFetch: () => a.promise });
   const { result, rerender } = renderHook(usePenyegaranAset, { initialProps: awal });
   const lama = result.current(1, { showLoading: true });
   const baru = konteks({ lingkupPermintaan: "B" }); rerender(baru);
@@ -152,16 +150,15 @@ test("pergantian lingkup membatalkan hasil dan finally meski belum ada request b
   a.resolve(["lama"]); expect(await lama).toEqual([HASIL_USANG, HASIL_USANG]);
   expect(awal.setPageLoading).not.toHaveBeenCalled();
   expect(baru.setPageLoading).not.toHaveBeenCalled();
-  expect(awal.setLoading).not.toHaveBeenCalled();
 });
 
 test("unmount tidak mengubah state dan callback yang tertinggal tidak memulai jaringan", async () => {
-  const a = tertunda(); const p = konteks({ doFetch: jest.fn(() => a.promise), setLoading: jest.fn() });
+  const a = tertunda(); const p = konteks({ doFetch: jest.fn(() => a.promise) });
   const { result, unmount } = renderHook(usePenyegaranAset, { initialProps: p });
   const refresh = result.current, lama = refresh(1, { showLoading: true });
   unmount(); p.setPageLoading.mockClear();
   a.resolve(["lama"]); expect(await lama).toEqual([HASIL_USANG, HASIL_USANG]);
-  expect(p.setPageLoading).not.toHaveBeenCalled(); expect(p.setLoading).not.toHaveBeenCalled();
+  expect(p.setPageLoading).not.toHaveBeenCalled();
   expect(await refresh()).toEqual([HASIL_USANG, HASIL_USANG]);
   expect(p.doFetch).toHaveBeenCalledTimes(1);
 });
