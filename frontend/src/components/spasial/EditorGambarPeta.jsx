@@ -319,7 +319,7 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
     const pane = map.createPane("labelEditor");
     pane.style.zIndex = "650"; pane.style.pointerEvents = "none";
     const rendererLabel = L.svg({ pane: "labelEditor", padding: 0.3 });
-    labelRef.current = buatLabelPeta(map, { renderer: rendererLabel, paneLabel: "labelEditor", zoomMin: 0 });
+    labelRef.current = buatLabelPeta(map, { renderer: rendererLabel, paneLabel: "labelEditor", zoomMin: awal.label_zoom_min ?? 15 });
     labelRef.current.atur(awal.fitur || []);
 
     map.on("click", () => { if (!alatPetaAktif(map)) pilihRef.current(null); });
@@ -432,6 +432,10 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
       mapRef.current = null; grupRef.current = null; labelRef.current = null; pasangObjekRef.current = null;
     };
   }, [wadahEl, segarkanLabel, mulaiRiwayat, catat, layerById]);
+
+  useEffect(() => {
+    labelRef.current?.setZoomMin(zoomLabel);
+  }, [wadahEl, zoomLabel]);
 
   const ubahPilihan = useCallback((baru, kelompok) => {
     const ly = layerById(baru.id);

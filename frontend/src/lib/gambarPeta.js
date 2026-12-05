@@ -2,8 +2,8 @@
 // peta tampilan (lib/lapisanCitra.js) dan editor (EditorGambarPeta.jsx).
 //
 // Label:
-//   • garis "ikut"  → nama berulang di tengah ruas yang terlihat, bersama
-//     panah arah bila sudah melewati zoom minimum panah.
+//   • garis "ikut"  → nama berulang di tengah ruas yang terlihat. Panah
+//     arah tersebar di ruas dan menyisakan ruang untuk nama.
 //   • garis "tengah"→ teks datar di titik tengah panjang garis.
 //   • area          → teks di tengah area (centroid; bila centroid jatuh di
 //     luar bentuk cekung, dipakai titik tengah potongan terpanjang).
@@ -203,15 +203,13 @@ export function buatLabelPeta(map, { renderer, paneLabel, zoomMin = 0 }) {
     const zoom = map.getZoom();
     const tampil = zoom >= zoomMin;
     const batas = tampil && ikut.length ? batasLayarPeta(map) : null;
-    const tergabung = new Set();
+    const rentangLabel = new Map();
     for (const { fitur, wadah } of ikut) {
       if (!tampil) { wadah.replaceChildren(); continue; }
       const pts = fitur.geometri.coordinates.map((koordinat) => map.latLngToLayerPoint(keLatLng(koordinat)));
-      const mode = zoom >= fitur.arah_zoom_min && fitur.gaya.opasitas > 0 ? fitur.arah : "mati";
-      const terpasang = gambarLabelJalan(wadah, pts, batas, fitur.label, mode);
-      if (terpasang && mode !== "mati") tergabung.add(fitur);
+      rentangLabel.set(fitur, gambarLabelJalan(wadah, pts, batas, fitur.label));
     }
-    arah.segarkan(tergabung, batas);
+    arah.segarkan(rentangLabel, batas);
     for (const m of datar) {
       const el = m.getElement?.();
       if (el) el.style.display = tampil ? "" : "none";

@@ -1,20 +1,10 @@
 import L from "leaflet";
 import { buatLabelPeta } from "../gambarPeta";
-import { bagianLabelJalan, jalurLabelJalan } from "../labelJalanPeta";
+import { jalurLabelJalan } from "../labelJalanPeta";
 
 const batas = L.bounds([0, 0], [700, 300]);
 const titik = (coords) => coords.map(([x, y]) => L.point(x, y));
 const nama = "Jalan Uji";
-const baca = (teks) => teks.replace(/\s+/g, " ");
-const labelJalan = (arah, terbalik) => baca(bagianLabelJalan(nama, arah, terbalik).join(""));
-
-test("panah satu arah mengikuti urutan koordinat meski jalur baca dibalik", () => {
-  expect(labelJalan("maju", false)).toBe("Jalan Uji →");
-  expect(labelJalan("maju", true)).toBe("← Jalan Uji");
-  expect(labelJalan("mundur", true)).toBe("Jalan Uji →");
-  expect(labelJalan("dua", true)).toBe("← Jalan Uji →");
-  expect(labelJalan("mati", true)).toBe(nama);
-});
 
 test("nama berulang pada bagian jalan di layar, berorientasi terbaca dan tidak dipaksa melewati sudut tajam", () => {
   const [panjang] = jalurLabelJalan(titik([[900, 30], [400, 50], [-100, 75]]), batas, 120);
@@ -27,7 +17,7 @@ test("nama berulang pada bagian jalan di layar, berorientasi terbaca dan tidak d
   expect(jalurLabelJalan(titik([[0, 0], [80, 0]]), batas, 120)).toEqual([]);
 });
 
-test("panah bergabung dengan nama jika muat, mengikuti zoom masing-masing dan kembali ke ruas jika nama terlalu panjang", () => {
+test("panah dan nama tampil mandiri sesuai zoom, bahkan jika nama tidak muat", () => {
   let zoom = 15;
   let lebar = 700;
   const map = Object.assign(new L.Evented(), {
@@ -47,8 +37,12 @@ test("panah bergabung dengan nama jika muat, mengikuti zoom masing-masing dan ke
   expect(arah()).toBe("");
   zoom = 16;
   map.fire("zoomend");
-  expect(baca(tulisan())).toBe("← Jalan Uji");
-  expect(arah()).toBe("");
+  expect(tulisan()).toBe(nama);
+  expect(arah().match(/M/g).length).toBeGreaterThan(2);
+  label.setZoomMin(17);
+  expect(tulisan()).toBeUndefined();
+  expect(arah()).toMatch(/^M/);
+  label.setZoomMin(15);
   lebar = 40;
   map.fire("moveend");
   expect(tulisan()).toBeUndefined();

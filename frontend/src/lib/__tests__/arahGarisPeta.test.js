@@ -8,9 +8,20 @@ const titik = (coordinates) => coordinates.map((p) => L.point(...p));
 test("panah mengikuti urutan geometri, termasuk garis ke kiri dan arus dua arah", () => {
   const [posisi] = posisiPanahGaris(titik([[90, 28], [20, 28]]), batas);
   expect(posisi).toEqual({ x: 55, y: 28, dx: -1, dy: 0 });
-  expect(jalurPanah(posisi, "maju")).toBe("M59.0 32.0L51.0 28.0L59.0 24.0");
-  expect(jalurPanah(posisi, "mundur")).toBe("M51.0 24.0L59.0 28.0L51.0 32.0");
-  expect(jalurPanah(posisi, "dua")).toBe("M59.0 38.0L51.0 34.0L59.0 30.0M51.0 18.0L59.0 22.0L51.0 26.0");
+  expect(jalurPanah(posisi, "maju")).toBe("M58.5 31.5L51.5 28.0L58.5 24.5");
+  expect(jalurPanah(posisi, "mundur")).toBe("M51.5 24.5L58.5 28.0L51.5 31.5");
+  expect(jalurPanah(posisi, "dua")).toBe("M50.5 31.5L43.5 28.0L50.5 24.5M59.5 24.5L66.5 28.0L59.5 31.5");
+});
+
+test("sebaran merata dari tepi ke tepi dan menyisakan ruang untuk label", () => {
+  const jalan = titik([[0, 40], [400, 40]]);
+  expect(posisiPanahGaris(jalan, batas).map(p => p.x)).toEqual([50, 150, 250, 350]);
+  expect(posisiPanahGaris(jalan, batas, {
+    label: [{ mulai: 120, selesai: 180 }, { mulai: 248, selesai: 252 }],
+  }).map(p => p.x)).toEqual([50, 350]);
+  expect(posisiPanahGaris(titik([[0, 40], [100, 40]]), batas, {
+    label: [{ mulai: 35, selesai: 65 }],
+  }).map(p => p.x)).toEqual([17.5]);
 });
 
 test("panah tetap terlihat di viewport walau kedua ujung jalan jauh di luar layar", () => {
@@ -37,14 +48,14 @@ test("panah mengikuti tikungan, tunduk pada zoom fitur, dan hilang saat dinonakt
     geometri: { type: "LineString", coordinates: [[10, 10], [100, 10], [100, 230]] } });
   expect(posisiPanahGaris(titik(garis.geometri.coordinates), batas).some((p) => p.dx === 0 && p.dy === 1)).toBe(true);
   manager.atur([garis]);
-  manager.segarkan(new Set());
+  manager.segarkan(new Map());
   expect(akar.querySelector("path").getAttribute("d")).toBe("");
   zoom = 14;
-  manager.segarkan(new Set());
+  manager.segarkan(new Map());
   const d = akar.querySelector("path").getAttribute("d");
   expect((d.match(/M/g) || []).length).toBeGreaterThanOrEqual(2);
   zoom = 16;
-  manager.segarkan(new Set());
+  manager.segarkan(new Map());
   expect(akar.querySelector("path").getAttribute("d")).not.toBe(d);
   manager.atur([{ ...garis, arah: "mati" }]);
   expect(akar.querySelector(".aman-arah-garis")).toBeNull();
