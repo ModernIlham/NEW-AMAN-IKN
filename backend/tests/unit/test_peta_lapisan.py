@@ -144,10 +144,11 @@ def test_gambar_dibaca_bersama_ditulis_terjaga(database):
     asyncio.run(run())
 
 
-def test_arah_dan_zoom_garis_bertahan_saat_simpan_dan_nonaktifkan(database):
+@pytest.mark.parametrize("bentuk", ["segitiga", "panah_ruas", "panah_ramping", "chevron_ganda"])
+def test_arah_dan_zoom_garis_bertahan_saat_simpan_dan_nonaktifkan(database, bentuk):
     async def run():
         gaya_panah = {
-            "bentuk": "segitiga", "warna": "#156e77", "ukuran": 14,
+            "bentuk": bentuk, "warna": "#156e77", "ukuran": 14,
             "outline_warna": "#101010", "outline_tebal": 2,
         }
         tampil = {**GARIS, "arah": "dua", "arah_zoom_min": 10, "gaya_panah": gaya_panah,
