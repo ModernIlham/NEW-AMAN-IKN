@@ -16,7 +16,7 @@
 import L from "leaflet";
 import axios from "axios";
 import { ZOOM_MAKS_PETA } from "./petaDasar";
-import { batasFitur, buatLabelPeta, buatLayerFitur } from "./gambarPeta";
+import { batasFitur, buatLabelPeta, buatLayerFitur, pasangSkalaGaris } from "./gambarPeta";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -186,6 +186,7 @@ export function buatPengelolaCitra(map) {
     const it = layer.get(id);
     if (!it) return;
     try { it.label?.lepas(); } catch { /* peta dilepas */ }
+    it.lepasSkalaGaris?.();
     map.removeLayer(it.ly);
     it.renderer?.remove();
     it.rendererLabel?.remove();
@@ -206,10 +207,11 @@ export function buatPengelolaCitra(map) {
         } else if (!ada) {
           const renderer = L.svg({ pane: PANE_GAMBAR, padding: 0.3 });
           const grup = L.featureGroup(l.fitur.map((f) => buatLayerFitur(f, { renderer, pane: PANE_GAMBAR }))).addTo(map);
+          const lepasSkalaGaris = pasangSkalaGaris(map, grup);
           const rendererLabel = L.svg({ pane: PANE_LABEL, padding: 0.3 });
           const label = buatLabelPeta(map, { renderer: rendererLabel, paneLabel: PANE_LABEL, zoomMin: l.label_zoom_min ?? 15 });
           label.atur(l.fitur);
-          layer.set(id, { jenis: "gambar", versi: l.version, ly: grup, label, renderer, rendererLabel, urutan: Number(l.urutan) || 0 });
+          layer.set(id, { jenis: "gambar", versi: l.version, ly: grup, label, renderer, rendererLabel, lepasSkalaGaris, urutan: Number(l.urutan) || 0 });
         }
       }
       // Urutan tumpukan gambar: bawah → atas sesuai `urutan` admin.

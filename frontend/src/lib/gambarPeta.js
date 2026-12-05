@@ -10,7 +10,7 @@
 //   • titik         → di atas/kanan/bawah/kiri penanda.
 // Teks SELALU dirender sebagai teks (textContent), tak pernah sebagai HTML.
 import L from "leaflet";
-import { ARAH_GARIS, ZOOM_MIN_ARAH_BAWAAN, batasLayarPeta, buatArahPeta } from "./arahGarisPeta";
+import { ARAH_GARIS, GAYA_PANAH_BAWAAN, ZOOM_MIN_ARAH_BAWAAN, batasLayarPeta, buatArahPeta } from "./arahGarisPeta";
 import { gambarLabelJalan } from "./labelJalanPeta";
 
 export const GAYA_BAWAAN = {
@@ -18,6 +18,7 @@ export const GAYA_BAWAAN = {
   putus: false, ukuran: 7,
 };
 export const LABEL_BAWAAN = { teks: "", warna: "#111827", ukuran: 13, tebal: true, halo: "#ffffff" };
+const ZOOM_ACUAN_TEBAL = 17;
 export const POSISI_LABEL = {
   titik: ["atas", "kanan", "bawah", "kiri"],
   garis: ["ikut", "tengah"],
@@ -40,17 +41,31 @@ export function lengkapiFitur(f) {
   if (tipe === "garis") {
     fitur.arah = Object.hasOwn(ARAH_GARIS, f.arah) ? f.arah : "mati";
     fitur.arah_zoom_min = f.arah_zoom_min ?? ZOOM_MIN_ARAH_BAWAAN;
+    fitur.gaya_panah = { ...GAYA_PANAH_BAWAAN, ...f.gaya_panah };
+    gaya.skala_tebal = gaya.skala_tebal === "tetap" ? "tetap" : "adaptif";
+    gaya.tebal_zoom = gaya.tebal_zoom ?? ZOOM_ACUAN_TEBAL;
   }
   return fitur;
 }
 
 /** Opsi path Leaflet dari gaya fitur. */
-export function opsiGaya(f) {
+export function tebalPadaZoom(f, zoom) {
   const g = f.gaya;
+  const acuan = g.tebal_zoom ?? ZOOM_ACUAN_TEBAL;
+  if (f.tipe !== "garis" || g.skala_tebal === "tetap" || zoom == null) return g.tebal;
+  // Lebar piksel berubah bertahap dan berhenti setelah empat tingkat zoom.
+  // Sebagai pembanding, panjang piksel geometri berubah dua kali lipat di tiap tingkat.
+  const selisih = Math.max(-4, Math.min(4, zoom - acuan));
+  return Math.round(Math.max(0.5, Math.min(20, g.tebal * 1.08 ** selisih)) * 10) / 10;
+}
+
+export function opsiGaya(f, zoom) {
+  const g = f.gaya;
+  const tebal = tebalPadaZoom(f, zoom);
   return {
-    color: g.warna, weight: g.tebal, opacity: g.opasitas,
+    color: g.warna, weight: tebal, opacity: g.opasitas,
     fillColor: g.isi_warna, fillOpacity: f.tipe === "area" ? g.isi_opasitas : (f.tipe === "titik" ? g.opasitas : 0),
-    dashArray: g.putus ? `${Math.max(4, g.tebal * 2.5)} ${Math.max(4, g.tebal * 2)}` : null,
+    dashArray: g.putus ? `${Math.max(4, tebal * 2.5)} ${Math.max(4, tebal * 2)}` : null,
     lineCap: g.putus ? "butt" : "round",
     radius: g.ukuran,
   };
@@ -145,6 +160,24 @@ export function buatLayerFitur(fiturMentah, { renderer, pane, interaktif = false
   else layer = L.polygon(f.geometri.coordinates.map((r) => r.slice(0, -1).map(keLatLng)), o);
   layer._fitur = f;
   return layer;
+}
+
+export function pasangSkalaGaris(map, grup) {
+  const atur = (layer) => {
+    const f = layer._fitur;
+    if (f?.tipe !== "garis") return;
+    const zoom = map.getZoom();
+    if (layer.options.weight !== tebalPadaZoom(f, zoom)) layer.setStyle(opsiGaya(f, zoom));
+  };
+  const segarkan = () => grup.eachLayer(atur);
+  const ditambah = (e) => atur(e.layer);
+  grup.on("layeradd", ditambah);
+  map.on("zoomend", segarkan);
+  segarkan();
+  return () => {
+    grup.off("layeradd", ditambah);
+    map.off("zoomend", segarkan);
+  };
 }
 
 /** Geometri GeoJSON (lon,lat) dari layer Leaflet hasil gambar/ubah. */

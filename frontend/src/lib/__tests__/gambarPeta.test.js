@@ -1,7 +1,7 @@
 import L from "leaflet";
 import {
   batasFitur, buatLabelPeta, buatLayerFitur, geometriDariLayer, lengkapiFitur,
-  opsiGaya, titikLabelArea, titikTengahGaris,
+  opsiGaya, pasangSkalaGaris, titikLabelArea, titikTengahGaris,
 } from "../gambarPeta";
 
 const GARIS = { id: "g", geometri: { type: "LineString", coordinates: [[0, 0], [10, 0], [10, 10]] },
@@ -47,6 +47,34 @@ describe("geometri label", () => {
 });
 
 describe("Leaflet", () => {
+  test("tebal adaptif berbasis zoom acuan, dibatasi di ujung, dan diperbarui saat zoom", () => {
+    const layer = buatLayerFitur({ ...GARIS, gaya: { tebal: 10, tebal_zoom: 18, putus: true } });
+    const tetap = buatLayerFitur({ ...GARIS, gaya: { tebal: 10, skala_tebal: "tetap" } });
+    const grup = L.featureGroup([layer, tetap]);
+    let zoom = 18;
+    const map = Object.assign(new L.Evented(), { getZoom: () => zoom });
+    const lepas = pasangSkalaGaris(map, grup);
+    expect(layer.options.weight).toBe(10);
+    zoom = 16;
+    map.fire("zoomend");
+    expect(layer.options.weight).toBe(8.6);
+    expect(layer.options.dashArray).not.toBe("25 20");
+    zoom = 2;
+    map.fire("zoomend");
+    expect(layer.options.weight).toBe(7.4);
+    expect(tetap.options.weight).toBe(10);
+    zoom = 22;
+    map.fire("zoomend");
+    expect(layer.options.weight).toBe(13.6);
+    const baru = buatLayerFitur(GARIS);
+    grup.addLayer(baru);
+    expect(baru.options.weight).toBe(5.4);
+    lepas();
+    zoom = 18;
+    map.fire("zoomend");
+    expect(layer.options.weight).toBe(13.6);
+  });
+
   test("layer & geometri bolak-balik untuk ketiga tipe", () => {
     for (const f of [GARIS, AREA, TITIK]) {
       const ly = buatLayerFitur(f);

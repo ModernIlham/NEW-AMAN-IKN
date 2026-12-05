@@ -146,14 +146,22 @@ def test_gambar_dibaca_bersama_ditulis_terjaga(database):
 
 def test_arah_dan_zoom_garis_bertahan_saat_simpan_dan_nonaktifkan(database):
     async def run():
-        tampil = {**GARIS, "arah": "dua", "arah_zoom_min": 10}
+        gaya_panah = {
+            "bentuk": "segitiga", "warna": "#156e77", "ukuran": 14,
+            "outline_warna": "#101010", "outline_tebal": 2,
+        }
+        tampil = {**GARIS, "arah": "dua", "arah_zoom_min": 10, "gaya_panah": gaya_panah,
+                  "gaya": {**GARIS["gaya"], "skala_tebal": "adaptif", "tebal_zoom": 18}}
         dok = await rp.buat_lapisan(_in(jenis="gambar", nama="Jalan", fitur=[tampil]), user=ADMIN_A)
         fitur = (await rp.daftar_lapisan(user=USER_B))["items"][0]["fitur"][0]
         assert fitur["arah"] == "dua" and fitur["arah_zoom_min"] == 10
+        assert fitur["gaya_panah"] == gaya_panah
+        assert fitur["gaya"]["skala_tebal"] == "adaptif" and fitur["gaya"]["tebal_zoom"] == 18
         for arah in ("mundur", "maju", "mati"):
             dok = await rp.ubah_lapisan(dok["id"], _in(jenis="gambar", nama="Jalan",
                 fitur=[{**tampil, "arah": arah}], version=dok["version"]), user=ADMIN_A)
             assert dok["fitur"][0]["arah"] == arah
+            assert dok["fitur"][0]["gaya_panah"] == gaya_panah
             assert dok["fitur"][0]["geometri"] == GARIS["geometri"]
     asyncio.run(run())
 
