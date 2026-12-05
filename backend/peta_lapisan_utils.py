@@ -346,7 +346,9 @@ def normalisasi_fitur(f: Any, urut: int) -> tuple[dict | None, int, str | None]:
         pm = f.get("gaya_panah") if isinstance(f.get("gaya_panah"), dict) else {}
         bentuk = pm.get("bentuk")
         hasil["gaya_panah"] = {
-            "bentuk": bentuk if bentuk in ("chevron", "panah", "segitiga") else "chevron",
+            "bentuk": bentuk if bentuk in (
+                "chevron", "panah", "segitiga", "panah_ruas", "panah_ramping", "chevron_ganda",
+            ) else "chevron",
             "ukuran": round(_rentang(pm.get("ukuran"), 4, 24, 7), 1),
             "warna": _warna(pm.get("warna"), "#334155"),
             "outline_warna": _warna(pm.get("outline_warna"), "#ffffff"),

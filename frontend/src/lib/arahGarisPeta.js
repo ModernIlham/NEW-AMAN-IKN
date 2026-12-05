@@ -7,7 +7,25 @@ export const ARAH_GARIS = {
   dua: "Dua arah",
 };
 export const ZOOM_MIN_ARAH_BAWAAN = 14;
-export const BENTUK_PANAH = { chevron: "Chevron", panah: "Panah bertangkai", segitiga: "Segitiga" };
+const KEPALA = [[-3.5, -3.5], [3.5, 0], [-3.5, 3.5]];
+const BENTUK = {
+  chevron: { nama: "Chevron", jalur: [KEPALA], panjang: 3.5 },
+  panah: { nama: "Panah bertangkai", jalur: [KEPALA, [[-6, 0], [3.5, 0]]], panjang: 6 },
+  segitiga: { nama: "Segitiga", jalur: [KEPALA], panjang: 3.5, isi: true },
+  panah_ruas: {
+    nama: "Panah ruas (gaya OSM)", panjang: 6, isi: true,
+    jalur: [[[-6, -1.2], [-0.5, -1.2], [-0.5, -3.4], [6, 0], [-0.5, 3.4], [-0.5, 1.2], [-6, 1.2]]],
+  },
+  panah_ramping: {
+    nama: "Panah ramping (gaya Google Maps)", panjang: 8,
+    jalur: [[[0, -2.8], [6, 0], [0, 2.8]], [[-8, 0], [6, 0]]],
+  },
+  chevron_ganda: {
+    nama: "Chevron ganda", panjang: 6,
+    jalur: [[[-6, -3.4], [-1, 0], [-6, 3.4]], [[1, -3.4], [6, 0], [1, 3.4]]],
+  },
+};
+export const BENTUK_PANAH = Object.fromEntries(Object.entries(BENTUK).map(([id, bentuk]) => [id, bentuk.nama]));
 export const GAYA_PANAH_BAWAAN = {
   bentuk: "chevron", ukuran: 7, warna: "#334155", outline_warna: "#ffffff", outline_tebal: 1,
 };
@@ -82,9 +100,14 @@ export function posisiPanahGaris(titik, batas, { jarak = JARAK_PANAH, ruang = 8,
   return posisi;
 }
 
+function geserPasangan(simbol, arah) {
+  return arah === "dua" ? Math.max(8, simbol.panjang + 2) : 0;
+}
+
 export function jalurPanah({ x, y, dx, dy }, arah, { bentuk, ukuran } = GAYA_PANAH_BAWAAN) {
   const skala = ukuran / GAYA_PANAH_BAWAAN.ukuran;
-  const geser = arah === "dua" ? 8 : 0;
+  const simbol = BENTUK[bentuk];
+  const geser = geserPasangan(simbol, arah);
   const tanda = (arah === "dua" ? [1, -1] : [arah === "mundur" ? -1 : 1]).map((sign) => {
     const ux = dx * sign;
     const uy = dy * sign;
@@ -94,10 +117,7 @@ export function jalurPanah({ x, y, dx, dy }, arah, { bentuk, ukuran } = GAYA_PAN
       const silang = samping * skala;
       return `${(x + ux * sepanjang - uy * silang).toFixed(1)} ${(y + uy * sepanjang + ux * silang).toFixed(1)}`;
     };
-    const kepala = `M${titik(-3.5, -3.5)}L${titik(3.5, 0)}L${titik(-3.5, 3.5)}`;
-    if (bentuk === "segitiga") return `${kepala}Z`;
-    if (bentuk === "panah") return `${kepala}M${titik(-6, 0)}L${titik(3.5, 0)}`;
-    return kepala;
+    return simbol.jalur.map((bagian) => `M${bagian.map(([u, v]) => titik(u, v)).join("L")}${simbol.isi ? "Z" : ""}`).join("");
   });
   return tanda.join("");
 }
@@ -114,7 +134,8 @@ export function buatArahPeta(map, renderer) {
       for (const f of fitur) {
         if (zoom < f.arah_zoom_min) continue;
         const titik = f.geometri.coordinates.map(([lon, lat]) => map.latLngToLayerPoint([lat, lon]));
-        const panjang = (gaya.bentuk === "panah" ? 6 : 3.5) + (f.arah === "dua" ? 8 : 0);
+        const simbol = BENTUK[gaya.bentuk];
+        const panjang = simbol.panjang + geserPasangan(simbol, f.arah);
         const ruang = Math.ceil(panjang * gaya.ukuran / 7 + tebal / 2 + gaya.outline_tebal + 2);
         d += posisiPanahGaris(titik, batas, {
           jarak: Math.max(zoom < 16 ? 144 : JARAK_PANAH, ruang * 3),
@@ -155,7 +176,7 @@ export function buatArahPeta(map, renderer) {
         const gaya = f.gaya_panah;
         const kunci = JSON.stringify(gaya);
         if (!kelompok.has(kunci)) {
-          const isi = gaya.bentuk === "segitiga" ? gaya.warna : "none";
+          const isi = BENTUK[gaya.bentuk].isi ? gaya.warna : "none";
           const tebal = isi === "none" ? Math.max(1.2, 1.7 * gaya.ukuran / 7) : 0;
           const jalur = [];
           if (gaya.outline_tebal > 0) jalur.push(buatJalur(gaya.outline_warna, tebal + gaya.outline_tebal * 2));

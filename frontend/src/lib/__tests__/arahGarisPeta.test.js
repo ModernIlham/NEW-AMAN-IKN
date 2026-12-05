@@ -5,6 +5,16 @@ import { lengkapiFitur } from "../gambarPeta";
 const batas = L.bounds([0, 0], [500, 300]);
 const titik = (coordinates) => coordinates.map((p) => L.point(...p));
 
+test.each([
+  ["panah_ruas", "M44.0 18.8L49.5 18.8L49.5 16.6L56.0 20.0L49.5 23.4L49.5 21.2L44.0 21.2Z"],
+  ["panah_ramping", "M50.0 17.2L56.0 20.0L50.0 22.8M42.0 20.0L56.0 20.0"],
+  ["chevron_ganda", "M44.0 16.6L49.0 20.0L44.0 23.4M51.0 16.6L56.0 20.0L51.0 23.4"],
+])("%s memiliki bentuk berbeda dan mengikuti arah ruas", (bentuk, jalur) => {
+  const posisi = { x: 50, y: 20, dx: 1, dy: 0 };
+  expect(jalurPanah(posisi, "maju", { bentuk, ukuran: 7 })).toBe(jalur);
+  expect(jalurPanah(posisi, "mundur", { bentuk, ukuran: 7 })).toContain("L44.0 20.0");
+});
+
 test("panah mengikuti urutan geometri, termasuk garis ke kiri dan arus dua arah", () => {
   const [posisi] = posisiPanahGaris(titik([[90, 28], [20, 28]]), batas);
   expect(posisi).toEqual({ x: 55, y: 28, dx: -1, dy: 0 });

@@ -10,7 +10,7 @@
 //   • titik         → di atas/kanan/bawah/kiri penanda.
 // Teks SELALU dirender sebagai teks (textContent), tak pernah sebagai HTML.
 import L from "leaflet";
-import { ARAH_GARIS, GAYA_PANAH_BAWAAN, ZOOM_MIN_ARAH_BAWAAN, batasLayarPeta, buatArahPeta } from "./arahGarisPeta";
+import { ARAH_GARIS, BENTUK_PANAH, GAYA_PANAH_BAWAAN, ZOOM_MIN_ARAH_BAWAAN, batasLayarPeta, buatArahPeta } from "./arahGarisPeta";
 import { gambarLabelJalan } from "./labelJalanPeta";
 
 export const GAYA_BAWAAN = {
@@ -42,6 +42,7 @@ export function lengkapiFitur(f) {
     fitur.arah = Object.hasOwn(ARAH_GARIS, f.arah) ? f.arah : "mati";
     fitur.arah_zoom_min = f.arah_zoom_min ?? ZOOM_MIN_ARAH_BAWAAN;
     fitur.gaya_panah = { ...GAYA_PANAH_BAWAAN, ...f.gaya_panah };
+    if (!Object.hasOwn(BENTUK_PANAH, fitur.gaya_panah.bentuk)) fitur.gaya_panah.bentuk = GAYA_PANAH_BAWAAN.bentuk;
     gaya.skala_tebal = gaya.skala_tebal === "tetap" ? "tetap" : "adaptif";
     gaya.tebal_zoom = gaya.tebal_zoom ?? ZOOM_ACUAN_TEBAL;
   }
