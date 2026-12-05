@@ -63,3 +63,27 @@ test("panah mengikuti tikungan, tunduk pada zoom fitur, dan hilang saat dinonakt
   manager.lepas();
   expect(akar.children).toHaveLength(0);
 });
+
+test("ruas berbagi renderer dengan ukuran, bentuk, warna dan outline masing-masing", () => {
+  const map = {
+    getZoom: () => 18, getSize: () => L.point(500, 300),
+    containerPointToLayerPoint: L.point, latLngToLayerPoint: ([lat, lon]) => L.point(lon, lat),
+  };
+  const akar = document.createElementNS("http://www.w3.org/2000/svg", "g");
+  const manager = buatArahPeta(map, { _rootGroup: akar });
+  const fitur = (y, gaya_panah) => lengkapiFitur({ arah: "maju", gaya_panah,
+    geometri: { type: "LineString", coordinates: [[0, y], [400, y]] } });
+  manager.atur([
+    fitur(20, { bentuk: "segitiga", ukuran: 14, warna: "#112233", outline_warna: "#ffaa88", outline_tebal: 2 }),
+    fitur(40, { bentuk: "panah", warna: "#443322", outline_tebal: 0 }),
+  ]);
+  manager.segarkan(new Map());
+  const [outline, isi, tangkai] = akar.querySelectorAll("path");
+  expect(akar.querySelectorAll("path")).toHaveLength(3);
+  expect(outline.getAttribute("stroke")).toBe("#ffaa88");
+  expect(outline.getAttribute("stroke-width")).toBe("4");
+  expect(isi.getAttribute("fill")).toBe("#112233");
+  expect(isi.getAttribute("d")).toContain("M43.0 13.0L57.0 20.0L43.0 27.0Z");
+  expect(tangkai.getAttribute("stroke")).toBe("#443322");
+  expect(tangkai.getAttribute("d")).toContain("M44.0 40.0L53.5 40.0");
+});

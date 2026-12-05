@@ -19,7 +19,7 @@ import { pasangPetaDasar } from "@/lib/petaDasar";
 import {
   alatPetaAktif, fiturSetelahPotong, hentikanAlatPeta, OPSI_PETA_EDITOR, pasangNavigasiEditor, sambungKoordinatGaris,
 } from "@/lib/editorPeta";
-import { ARAH_GARIS } from "@/lib/arahGarisPeta";
+import { ARAH_GARIS, BENTUK_PANAH } from "@/lib/arahGarisPeta";
 import { ambilDaftarCitra, buatPengelolaCitra, lupakanDaftarCitra } from "@/lib/lapisanCitra";
 import { idPenggunaAktif } from "@/lib/pemilikAntrean";
 import { getSatkerAktif } from "@/lib/satkerAktif";
@@ -27,7 +27,7 @@ import { operationId } from "@/lib/saveOutbox";
 import { bacaDrafGambar, dataGambar, gabungGambar, tulisDrafGambar } from "@/lib/simpanGambarPeta";
 import {
   GAYA_BAWAAN, LABEL_BAWAAN, POSISI_LABEL, batasFitur, buatLabelPeta, buatLayerFitur,
-  geometriDariLayer, lengkapiFitur, opsiGaya, tipeDariGeometri,
+  geometriDariLayer, lengkapiFitur, opsiGaya, pasangSkalaGaris, tebalPadaZoom, tipeDariGeometri,
 } from "@/lib/gambarPeta";
 import AlatEditorPeta from "./AlatEditorPeta";
 
@@ -88,10 +88,14 @@ function Warna({ nilai, onUbah, testid }) {
 }
 
 /** Panel gaya & label objek terpilih. */
-function PanelObjek({ fitur, onUbah, onHapus, onSambung, nonaktif }) {
+function PanelObjek({ fitur, zoom, onUbah, onHapus, onSambung, nonaktif }) {
   const g = fitur.gaya; const lb = fitur.label;
+  const gp = fitur.gaya_panah;
   const gaya = (k, v) => onUbah({ ...fitur, gaya: { ...g, [k]: v } }, `gaya:${k}`);
   const label = (k, v) => onUbah({ ...fitur, label: { ...lb, [k]: v } }, `label:${k}`);
+  const panah = (k, v) => onUbah({ ...fitur, gaya_panah: { ...gp, [k]: v } }, `panah:${k}`);
+  const ubahTebal = (tebal) => onUbah({ ...fitur, gaya: { ...g, tebal, tebal_zoom: zoom } }, "gaya:tebal");
+  const tebalTampil = tebalPadaZoom(fitur, zoom);
   return (
     <div className="space-y-3" data-testid="editor-panel-objek">
       <div className="flex items-center justify-between">
@@ -109,13 +113,27 @@ function PanelObjek({ fitur, onUbah, onHapus, onSambung, nonaktif }) {
             data-testid="editor-sambung-akhir"><ArrowRightToLine className="mr-1 w-4 h-4" />Sambung akhir</Button>
         </div>
       )}
-      <div className="space-y-2">
+      <fieldset className="min-w-0 space-y-2" disabled={nonaktif}>
         <Baris label={fitur.tipe === "area" ? "Garis tepi" : "Warna"}>
           <Warna nilai={g.warna} onUbah={(v) => gaya("warna", v)} testid="editor-warna" />
         </Baris>
         {fitur.tipe === "titik"
           ? <Baris label="Ukuran"><Geser nilai={g.ukuran} min={2} max={30} onUbah={(v) => gaya("ukuran", v)} testid="editor-ukuran" /></Baris>
-          : <Baris label="Tebal"><Geser nilai={g.tebal} min={0.5} max={20} langkah={0.5} onUbah={(v) => gaya("tebal", v)} testid="editor-tebal" /></Baris>}
+          : <Baris label="Tebal"><Geser nilai={tebalTampil} min={0.5} max={20} langkah={fitur.tipe === "garis" ? 0.1 : 0.5} satuan=" px"
+              onUbah={fitur.tipe === "garis" ? ubahTebal : (v) => gaya("tebal", v)} testid="editor-tebal" /></Baris>}
+        {fitur.tipe === "garis" && (
+          <Baris label="Skala tebal">
+            <select value={g.skala_tebal}
+              onChange={(e) => onUbah({ ...fitur, gaya: { ...g, tebal: tebalTampil, tebal_zoom: zoom, skala_tebal: e.target.value } })}
+              className="h-8 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs" data-testid="editor-skala-tebal">
+              <option value="adaptif">Adaptif terhadap zoom</option>
+              <option value="tetap">Tetap (piksel)</option>
+            </select>
+          </Baris>
+        )}
+        {fitur.tipe === "garis" && g.skala_tebal === "adaptif" && (
+          <p className="text-xs text-muted-foreground">Acuan {g.tebal} px pada zoom {g.tebal_zoom}. Menggeser tebal memakai zoom saat ini.</p>
+        )}
         <Baris label="Opasitas">
           <Geser nilai={Math.round(g.opasitas * 100)} min={0} max={100} satuan="%" onUbah={(v) => gaya("opasitas", v / 100)} testid="editor-opasitas" />
         </Baris>
@@ -135,10 +153,34 @@ function PanelObjek({ fitur, onUbah, onHapus, onSambung, nonaktif }) {
               </select>
             </Baris>
             {fitur.arah !== "mati" && (
-              <Baris label="Zoom min. panah">
-                <Geser nilai={fitur.arah_zoom_min} min={0} max={22}
-                  onUbah={(zoom) => onUbah({ ...fitur, arah_zoom_min: zoom }, "zoom-arah")} testid="editor-zoom-arah" />
-              </Baris>
+              <>
+                <Baris label="Zoom min. panah">
+                  <Geser nilai={fitur.arah_zoom_min} min={0} max={22}
+                    onUbah={(z) => onUbah({ ...fitur, arah_zoom_min: z }, "zoom-arah")} testid="editor-zoom-arah" />
+                </Baris>
+                <details className="rounded-md border border-border px-2.5 py-2">
+                  <summary className="cursor-pointer text-xs font-semibold" data-testid="editor-gaya-panah">Gaya panah</summary>
+                  <div className="mt-2 space-y-2">
+                    <Baris label="Bentuk">
+                      <select value={gp.bentuk} onChange={(e) => panah("bentuk", e.target.value)}
+                        className="h-8 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs" data-testid="editor-bentuk-panah">
+                        {Object.entries(BENTUK_PANAH).map(([bentuk, nama]) => <option key={bentuk} value={bentuk}>{nama}</option>)}
+                      </select>
+                    </Baris>
+                    <Baris label="Ukuran">
+                      <Geser nilai={gp.ukuran} min={4} max={24} satuan=" px" onUbah={(v) => panah("ukuran", v)} testid="editor-ukuran-panah" />
+                    </Baris>
+                    <Baris label="Warna"><Warna nilai={gp.warna} onUbah={(v) => panah("warna", v)} testid="editor-warna-panah" /></Baris>
+                    <Baris label="Warna outline">
+                      <Warna nilai={gp.outline_warna} onUbah={(v) => panah("outline_warna", v)} testid="editor-warna-outline-panah" />
+                    </Baris>
+                    <Baris label="Tebal outline">
+                      <Geser nilai={gp.outline_tebal} min={0} max={4} langkah={0.1} satuan=" px"
+                        onUbah={(v) => panah("outline_tebal", v)} testid="editor-tebal-outline-panah" />
+                    </Baris>
+                  </div>
+                </details>
+              </>
             )}
           </>
         )}
@@ -150,7 +192,7 @@ function PanelObjek({ fitur, onUbah, onHapus, onSambung, nonaktif }) {
             </Baris>
           </>
         )}
-      </div>
+      </fieldset>
       <div className="border-t border-border pt-3 space-y-2">
         <span className="text-sm font-semibold">Label</span>
         <Input value={lb.teks} onChange={(e) => label("teks", e.target.value.slice(0, 120))}
@@ -194,6 +236,7 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
   const [pilihFitur, setPilihFitur] = useState(null);
   const [jumlah, setJumlah] = useState(lapisan.fitur?.length || 0);
   const [peta, setPeta] = useState(null);
+  const [zoomEditor, setZoomEditor] = useState(17);
   const [alatGambar, setAlatGambar] = useState(null);
   const menggambar = alatGambar !== null;
   const [menyimpan, setMenyimpan] = useState(false);
@@ -315,6 +358,10 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
       else map.setView(PUSAT_IKN, 15);
     }
     map.on("movestart", () => { navigasiDimulai = true; });
+    const lepasSkalaGaris = pasangSkalaGaris(map, grup);
+    const bacaZoom = () => setZoomEditor(map.getZoom());
+    map.on("zoomend", bacaZoom);
+    bacaZoom();
 
     const pane = map.createPane("labelEditor");
     pane.style.zIndex = "650"; pane.style.pointerEvents = "none";
@@ -393,7 +440,7 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
         }
         const f = lengkapiFitur({ id: idBaru(), tipe, geometri, gaya: { ...gayaTerakhirRef.current }, label: { ...LABEL_BAWAAN } });
         ly._fitur = f;
-        ly.setStyle?.(opsiGaya(f));
+        ly.setStyle?.(opsiGaya(f, map.getZoom()));
         if (tipe === "titik") ly.setRadius?.(f.gaya.ukuran);
         pasangKlik(ly);
         segarkanLabel();
@@ -425,6 +472,8 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
       jam.forEach(clearTimeout);
       ro?.disconnect();
       try { labelRef.current?.lepas(); } catch { /* abaikan */ }
+      lepasSkalaGaris();
+      map.off("zoomend", bacaZoom);
       navigasi.lepas();
       latar.lepas();
       hentikanAlatPeta(map);
@@ -442,7 +491,7 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
     if (!ly) return;
     const f = lengkapiFitur(baru);
     ly._fitur = f;
-    ly.setStyle?.(opsiGaya(f));
+    ly.setStyle?.(opsiGaya(f, mapRef.current?.getZoom()));
     if (f.tipe === "titik") ly.setRadius?.(f.gaya.ukuran);
     gayaTerakhirRef.current = { ...f.gaya };
     setPilihFitur({ ...f });
@@ -648,7 +697,7 @@ export default function EditorGambarPeta({ lapisan, onClose, onSaved }) {
               Gambar batas bagian yang akan dibuang. Untuk memotong ruas, buat batas melintasi garis. Tekan ✓ untuk selesai.
             </p>
           ) : pilihFitur
-            ? <PanelObjek fitur={pilihFitur} onUbah={ubahPilihan} onHapus={hapusPilihan} onSambung={sambung} nonaktif={menggambar || nonaktif} />
+            ? <PanelObjek fitur={pilihFitur} zoom={zoomEditor} onUbah={ubahPilihan} onHapus={hapusPilihan} onSambung={sambung} nonaktif={menggambar || nonaktif} />
             : <p className="text-xs text-muted-foreground leading-relaxed" data-testid="editor-petunjuk">
                 Pakai tombol di kiri peta untuk menggambar <b>titik</b>, <b>garis</b>, atau <b>area</b>.
                 Ketuk objek untuk mengatur warna, tebal, dan labelnya.

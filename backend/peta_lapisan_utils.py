@@ -341,6 +341,17 @@ def normalisasi_fitur(f: Any, urut: int) -> tuple[dict | None, int, str | None]:
         zoom = _bulat(f.get("arah_zoom_min"))
         hasil["arah"] = arah if arah in ("maju", "mundur", "dua") else "mati"
         hasil["arah_zoom_min"] = zoom if zoom is not None and ZOOM_MIN <= zoom <= ZOOM_MAKS else 14
+        gaya["skala_tebal"] = "tetap" if gm.get("skala_tebal") == "tetap" else "adaptif"
+        gaya["tebal_zoom"] = round(_rentang(gm.get("tebal_zoom"), ZOOM_MIN, ZOOM_MAKS, 17), 2)
+        pm = f.get("gaya_panah") if isinstance(f.get("gaya_panah"), dict) else {}
+        bentuk = pm.get("bentuk")
+        hasil["gaya_panah"] = {
+            "bentuk": bentuk if bentuk in ("chevron", "panah", "segitiga") else "chevron",
+            "ukuran": round(_rentang(pm.get("ukuran"), 4, 24, 7), 1),
+            "warna": _warna(pm.get("warna"), "#334155"),
+            "outline_warna": _warna(pm.get("outline_warna"), "#ffffff"),
+            "outline_tebal": round(_rentang(pm.get("outline_tebal"), 0, 4, 1), 1),
+        }
     return hasil, n, None
 
 
