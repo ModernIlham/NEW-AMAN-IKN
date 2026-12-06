@@ -24,6 +24,7 @@ import { titikSah } from "@/lib/titikDenah";
 import { filterSnapshotRows, sortSnapshotRows } from "@/lib/querySnapshotAset";
 import { useDragSelect } from "@/lib/useDragSelect";
 import { idsCetakKartu, galatPlafonKartu } from "@/lib/cakupanCetak";
+import { kodeRambuTidakBersuar } from "@/lib/markerRambu";
 import { syncSnapshot, upsertSnapshotAsset, removeSnapshotAsset } from "@/lib/offlineSnapshot";
 
 // Import refactored components
@@ -327,6 +328,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   // dipertahankan tanpa refetch dari awal saat bolak-balik mode/seleksi. Data
   // terbaru diambil hanya lewat tombol "Muat Ulang" di peta.
   const [mapEverOpened, setMapEverOpened] = useState(false);
+  const [revisiRambuPeta, setRevisiRambuPeta] = useState(0);
   useEffect(() => {
     if (mapOpen) setMapEverOpened(true);
     else setAsetTujuanPeta(null);
@@ -454,6 +456,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   // Targeted row update after save (no full refresh while editing!)
   const handleRowSynced = useCallback((assetKey, serverData, isEdit) => {
     if (!serverData) return;
+    if (kodeRambuTidakBersuar(serverData.asset_code)) setRevisiRambuPeta(n => n + 1);
     // Keep the offline snapshot fresh with the confirmed server row (no-op
     // when no snapshot exists; heavy fields are stripped before writing).
     if (isEdit) {
@@ -1796,6 +1799,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
                   <AssetMapFullView
                     visible={mapOpen}
                     asetTujuan={asetTujuanPeta}
+                    revisiRambu={revisiRambuPeta}
                     activityId={activity?.id}
                     ownerId={user?.id}
                     activityName={activity?.nama_kegiatan}

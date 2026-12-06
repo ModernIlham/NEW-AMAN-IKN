@@ -314,6 +314,33 @@ aside .overflow-x-auto::-webkit-scrollbar-thumb:hover, .category-dropdown-scroll
 .leaflet-container .leaflet-popup a.leaflet-popup-close-button span { line-height: 1; margin-top: -2px; }
 .leaflet-container .leaflet-popup-content { margin: 14px 18px; }
 
+.peta-rambu-ringkasan {
+  color: #334155;
+  font-size: 11px;
+  font-weight: 700;
+  margin-bottom: 5px;
+}
+
+.peta-rambu-pilih {
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  margin-bottom: 6px;
+  padding: 4px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 11px;
+}
+
+.leaflet-popup-content .peta-rambu-catatan {
+  display: block;
+  margin: 0 0 6px;
+  color: #475569;
+  font-size: 10px;
+}
+
 /* Ikon rute Google Maps di samping NUP. */
 .leaflet-container a.peta-popup-rute {
   display: inline-flex; align-items: center; justify-content: center;

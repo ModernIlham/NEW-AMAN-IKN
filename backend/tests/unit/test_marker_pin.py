@@ -203,3 +203,32 @@ def test_massal_gagal_tidak_mengubah_aset(dbx, jenis):
         assert e.value.status_code == {"satker_lain": 403, "disahkan": 423, "desain_rusak": 422}[jenis]
         assert (await dbx.assets.find_one({"id": "a"}))["version"] == 1
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("tiang", ["tunggal", "f", "kupu", "gawang"])
+def test_desain_rambu_dengan_dua_daun_dapat_disimpan_dan_dibagikan(tiang):
+    from routes.peta_kolaborasi import baris_titik_publik
+
+    desain_rambu = {"v": 1, "mode": "rambu", "tiang": tiang, "lengan": "kiri",
+                    "penyangga": 3, "daun": [{"jenis": "parkir", "papan": "horizontal"},
+                                             {"jenis": "jurusan"}]}
+    kanonik = _standarkan(json.dumps(desain_rambu))
+    assert _standarkan(kanonik) == kanonik
+    publik = baris_titik_publik({"id": "rambu", "asset_code": "3180102001", "marker_pin": kanonik}, -1.2, 116.8)
+    assert json.loads(publik["marker_pin"]) == {
+        **desain_rambu, "lengan": "kiri" if tiang == "f" else "kanan",
+        "penyangga": 3 if tiang == "gawang" else 2,
+        "daun": [{"jenis": "parkir", "papan": "horizontal"}, {"jenis": "jurusan", "papan": ""}],
+    }
+
+
+@pytest.mark.parametrize("patch", [
+    {"tiang": "lain"}, {"lengan": []}, {"penyangga": True}, {"daun": []},
+    {"daun": [{"jenis": "stop"}] * 3}, {"daun": [{"jenis": "tidak_terdaftar"}]},
+    {"daun": [{"jenis": "stop", "papan": "ukuran_lain"}]},
+])
+def test_desain_rambu_membatasi_susunan_pada_pilihan_yang_didukung(patch):
+    with pytest.raises(ValueError):
+        normalisasi_marker_pin(json.dumps({
+            "v": 1, "mode": "rambu", "tiang": "tunggal", "daun": [{"jenis": "stop"}], **patch,
+        }))
