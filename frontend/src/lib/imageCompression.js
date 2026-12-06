@@ -67,6 +67,14 @@ function encodeScaled(source, srcW, srcH, { maxDim, quality, maxBytes }) {
   }
 }
 
+export const MAKS_FOTO_ASET_MB = 15;
+
+export function galatFotoAset(file) {
+  if (!file?.type?.startsWith("image/")) return "Berkas harus berupa gambar";
+  if (file.size > MAKS_FOTO_ASET_MB * 1024 * 1024) return `Ukuran foto maksimal ${MAKS_FOTO_ASET_MB} MB`;
+  return "";
+}
+
 export async function compressImageFile(file, opts = {}) {
   if (!file || !file.type || !file.type.startsWith("image/")) throw new Error("Not an image file");
   const o = { maxDim: 1920, quality: 0.85, maxBytes: 900 * 1024, ...opts };

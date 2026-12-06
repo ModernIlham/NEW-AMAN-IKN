@@ -714,6 +714,10 @@ def run(args):
         assert browser.js("document.querySelector(" + json.dumps(marker_dua)
                           + ").querySelectorAll('[data-rambu-daun]').length") == 2
         assert browser.js("!!document.querySelector('[data-marker-badge=photo] svg')")
+        assert browser.js("(() => {const marker=document.querySelector(" + json.dumps(marker_dua)
+                          + ");const rail=marker.querySelector('[data-rambu-lencana]').getBoundingClientRect();"
+                          "const art=marker.querySelector('[data-rambu-gambar]').getBoundingClientRect();"
+                          "return rail.bottom<=art.top && marker.querySelectorAll('[data-rambu-lencana] [data-marker-badge]').length===2;})()")
         browser.click(marker_dua)
         browser.wait("document.querySelector('.leaflet-popup-content')?.textContent.includes('Khusus bus')")
         browser.js("window.markerRambuUji = document.querySelector(" + json.dumps(marker_dua) + ").closest('.leaflet-marker-icon')")

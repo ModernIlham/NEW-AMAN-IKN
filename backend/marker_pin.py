@@ -129,7 +129,7 @@ def _normalisasi_rambu(raw):
     bersih = []
     for item in daun:
         if not isinstance(item, dict) or set(item) - {
-            "jenis", "bentuk", "papan", "gambar", "gambarPapan", "teksPapan", "hurufPapan"
+            "jenis", "bentuk", "papan", "gambar", "gambarPapan", "teksPapan", "hurufPapan", "outline", "warnaOutline"
         }:
             raise ValueError("Data daun rambu tidak valid")
         jenis, bentuk, papan = item.get("jenis", ""), item.get("bentuk", ""), item.get("papan", "")
@@ -139,7 +139,16 @@ def _normalisasi_rambu(raw):
             raise ValueError("Bentuk daun rambu atau papan tambahan tidak valid")
         if not isinstance(teks, str) or len(teks) > 120 or huruf not in HURUF_PAPAN:
             raise ValueError("Teks papan maksimal 120 karakter dan jenis huruf harus valid")
+        outline, warna_outline = item.get("outline", True), item.get("warnaOutline", "")
+        if type(outline) is not bool or not isinstance(warna_outline, str) or (
+            warna_outline and not re.fullmatch(r"#[0-9a-fA-F]{6}", warna_outline)
+        ):
+            raise ValueError("Pengaturan outline rambu tidak valid")
         hasil = {"jenis": jenis, "papan": papan}
+        if not outline:
+            hasil["outline"] = False
+        if warna_outline:
+            hasil["warnaOutline"] = warna_outline.lower()
         if bentuk:
             hasil["bentuk"] = bentuk
         for k in ("gambar", "gambarPapan"):

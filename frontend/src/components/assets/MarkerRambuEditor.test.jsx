@@ -40,3 +40,31 @@ test("editor otomatis aktif dan menyimpan gambar daun, gambar papan, serta gaya 
   });
   expect(screen.getByTestId("marker-rambu-preview").querySelector('[data-rambu-tiang="f"][data-rambu-jumlah="2"]')).not.toBeNull();
 });
+
+test("foto tersimpan dipilih melalui strip foto aset dan outline bisa diubah", async () => {
+  const gambar = "data:image/png;base64,aGVsbG8=";
+  const foto = new Blob(["foto"], { type: "image/jpeg" });
+  siapkanIkonPin.mockResolvedValue(gambar);
+  const fetchSebelum = global.fetch;
+  global.fetch = jest.fn().mockResolvedValue({ ok: true, blob: () => Promise.resolve(foto) });
+  try {
+    function Form() {
+      const [value, setValue] = useState("");
+      return <MarkerRambuEditor value={value} onChange={setValue} fotoAset={[{ src: "/foto/2", thumbnail: gambar }]} />;
+    }
+    render(<Form />);
+    fireEvent.click(screen.getByText("Pilih dari foto aset"));
+    fireEvent.click(screen.getByRole("button", { name: "Foto aset 1 untuk galeri daun 1" }));
+    await waitFor(() => expect(siapkanIkonPin).toHaveBeenCalledWith(foto, expect.objectContaining({ fotoAset: true })));
+    expect(global.fetch).toHaveBeenCalledWith("/foto/2");
+    const preview = screen.getByTestId("marker-rambu-preview");
+    await waitFor(() => expect(preview.querySelector("image").getAttribute("href")).toBe(gambar));
+    fireEvent.change(screen.getByLabelText("Warna outline daun 1"), { target: { value: "#f43f5e" } });
+    expect(preview.querySelector('[stroke="#f43f5e"]')).not.toBeNull();
+    fireEvent.click(screen.getByLabelText("Outline daun 1"));
+    expect(preview.querySelector('[stroke="#f43f5e"]')).toBeNull();
+    expect(preview.querySelector("image").getAttribute("href")).toBe(gambar);
+  } finally {
+    global.fetch = fetchSebelum;
+  }
+});

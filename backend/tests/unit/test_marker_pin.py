@@ -251,3 +251,16 @@ def test_rambu_galeri_dan_gaya_huruf_papan_tersimpan():
         blob = base64.b64decode(desain["daun"][0][key][len(AWAL_PNG):])
         assert len(blob) <= 5000
         assert b"metadata pribadi" not in blob
+
+def test_outline_rambu_disimpan_tanpa_mengubah_warna_default_lama():
+    desain = {"v": 1, "mode": "rambu", "tiang": "tunggal", "daun": [
+        {"bentuk": "kotak", "outline": False, "warnaOutline": "#AB12EF"},
+        {"jenis": "stop"},
+    ]}
+    hasil = json.loads(_standarkan(json.dumps(desain)))
+    assert hasil["daun"][0]["outline"] is False
+    assert hasil["daun"][0]["warnaOutline"] == "#ab12ef"
+    assert "warnaOutline" not in hasil["daun"][1]
+    desain["daun"][0]["outline"] = "false"
+    with pytest.raises(ValueError):
+        normalisasi_marker_pin(json.dumps(desain))
