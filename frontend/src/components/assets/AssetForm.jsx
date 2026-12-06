@@ -53,7 +53,7 @@ import PemilihUnitOrganisasi from "./PemilihUnitOrganisasi";
 import { fieldLevel, labelLevel, levelAkar, levelRingkas } from "../../lib/eselonSatker";
 import { keIndeksFinal } from "../../lib/indeksFotoLuring";
 import { gabungMediaChecklist } from "../../lib/mediaChecklist";
-import { compressImageFile, compressDataUrl, generateThumbnailFromDataUrl, dataUrlBytes } from "../../lib/imageCompression";
+import { compressImageFile, compressDataUrl, generateThumbnailFromDataUrl, dataUrlBytes, galatFotoAset } from "../../lib/imageCompression";
 import { reserveDummyNup as reserveDummyNupLib } from "../../lib/dummyNup";
 import { KODE_BARANG_BAWAAN } from "../../lib/cariKategori";
 import { statusInventarisasiOtomatis, autoInventarisasiEnabled } from "../../lib/inventoryStatus";
@@ -1849,9 +1849,9 @@ const AssetForm = memo(({
 
     // Filter invalid files upfront
     const validFiles = files.filter(file => {
-      if (file.size > 15 * 1024 * 1024) { toast.error(`${file.name} > 15MB`); return false; }
-      if (!file.type.startsWith('image/')) { toast.error(`${file.name} bukan gambar`); return false; }
-      return true;
+      const galat = galatFotoAset(file);
+      if (galat) toast.error(`${file.name} · ${galat}`);
+      return !galat;
     });
 
     if (isEditing) {
@@ -3395,7 +3395,7 @@ const AssetForm = memo(({
               </div>
               
               {kodeRambuTidakBersuar(formData.asset_code) ? (
-                <MarkerRambuEditor value={formData.marker_pin} onChange={(marker_pin) => setFormData(p => ({ ...p, marker_pin }))}
+                <MarkerRambuEditor fotoAset={photoSources} value={formData.marker_pin} onChange={(marker_pin) => setFormData(p => ({ ...p, marker_pin }))}
                   onBusyChange={setMarkerBusy} scopeKey={editAsset?.id || formData.asset_code} disabled={isSubmitting || isFormLoading} color={STATUS_COLORS[formData.inventory_status]} />
               ) : (
                 <details className="rounded-lg border border-border p-2">
