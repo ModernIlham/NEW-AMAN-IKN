@@ -62,7 +62,7 @@ import { keteranganPsp } from "../../lib/tandaPsp";
 import { normalisasiKoordinat, keteranganLokasiDenah } from "../../lib/koordinatAset";
 import MarkerPinEditor from "./MarkerPinEditor";
 import MarkerRambuEditor from "./MarkerRambuEditor";
-import { kodeRambuTidakBersuar } from "../../lib/markerRambu";
+import { bacaMarkerRambu, kodeRambuTidakBersuar, RAMBU_BAWAAN } from "../../lib/markerRambu";
 import MarkerDesignIcon from "./MarkerDesignIcon";
 import { STATUS_COLORS } from "../../lib/warnaAset";
 import { UKURAN_STIKER } from "../../lib/stikerAset";
@@ -2060,6 +2060,8 @@ const AssetForm = memo(({
     try {
       let payload;
       let usePatch = false;
+      const desainRambuBawaan = kodeRambuTidakBersuar(formData.asset_code) && !bacaMarkerRambu(formData.marker_pin)
+        ? JSON.stringify(RAMBU_BAWAAN) : null;
 
       // Alur kamera beruntun: kompresi lokal saja (tanpa round-trip Tinify per
       // foto) supaya scan/navigasi aset berikutnya tidak menunggu jaringan.
@@ -2153,6 +2155,8 @@ const AssetForm = memo(({
           checklistModified, cleanedChecklist,
         });
 
+        if (desainRambuBawaan) patch.marker_pin = desainRambuBawaan;
+
         // Tanpa perubahan: berhenti — KECUALI ini aksi navigasi Kamera Penuh,
         // supaya surveyor tetap bisa berpindah antar aset tersimpan meski tak
         // ada yang diedit (PATCH kosong = no-op di backend).
@@ -2182,8 +2186,9 @@ const AssetForm = memo(({
           ...formData, inventory_status: autoStatus, photo: coverPhoto, photos: compressedPhotos, document_checklist: cleanedChecklist,
         };
         if (isNonKontrak(payload.jenis_dokumen_pengadaan)) payload.nomor_kontrak = "";
+        if (desainRambuBawaan) payload.marker_pin = desainRambuBawaan;
       }
-      
+
       // Check payload size
       const payloadSizeMB = JSON.stringify(payload).length / 1024 / 1024;
       if (payloadSizeMB > 14) {
@@ -3391,7 +3396,7 @@ const AssetForm = memo(({
               
               {kodeRambuTidakBersuar(formData.asset_code) ? (
                 <MarkerRambuEditor value={formData.marker_pin} onChange={(marker_pin) => setFormData(p => ({ ...p, marker_pin }))}
-                  disabled={isSubmitting || isFormLoading} color={STATUS_COLORS[formData.inventory_status]} />
+                  onBusyChange={setMarkerBusy} scopeKey={editAsset?.id || formData.asset_code} disabled={isSubmitting || isFormLoading} color={STATUS_COLORS[formData.inventory_status]} />
               ) : (
                 <details className="rounded-lg border border-border p-2">
                   <summary className="cursor-pointer text-xs font-semibold min-h-[44px] flex items-center gap-1.5"><MarkerDesignIcon className="w-4 h-4 shrink-0" />Desain marker pin</summary>

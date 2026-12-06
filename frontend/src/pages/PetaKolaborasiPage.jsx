@@ -29,7 +29,7 @@ import {
 import { perluLaciAlat, ringkasAlatAktif } from "@/lib/alatPeta";
 import { JARAK_DARI_MARKER, kotakLabel, pasangLebarLabel, pilihLabelTampil } from "@/lib/petaLabel";
 import { opsiPinDesain } from "../lib/markerPin";
-import { BATAS_DAUN_RAMBU, opsiMarkerRambu, ringkasanMarkerRambu, susunMarkerRambu } from "../lib/markerRambu";
+import { BATAS_DAUN_RAMBU, opsiMarkerRambu, papanRambuAset, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../lib/markerRambu";
 import { pasangLokasiSaya } from "../lib/lokasiSayaPeta";
 import {
   Popover, PopoverContent, PopoverTrigger,
@@ -616,6 +616,7 @@ export default function PetaKolaborasiPage() {
     const p = entry.point;
     if (entry.rambu) return L.divIcon(opsiMarkerRambu(entry.rambu, {
       color: entry.color, badge: entry.badge, selected: entry.selected,
+      offset: entry.offset,
       hasPhoto: entry.rambu.anggota.some(aset => Number(aset.jumlah_foto) > 0),
     }));
     if (markerStyle === "photo" && entry.jenis === "aset" && (Number(p?.jumlah_foto) || 0) > 0) {
@@ -647,14 +648,17 @@ export default function PetaKolaborasiPage() {
       const usePhoto = markerStyle === "photo" && jenis === "aset" && (Number(point?.jumlah_foto) || 0) > 0;
       const bersama = (rambu?.anggota.length ?? 0) > 1;
       const fotoRambu = rambu?.anggota.some(aset => Number(aset.jumlah_foto) > 0);
-      const desain = rambu ? `r${rambu.iconKey}|${fotoRambu}`
+      const offset = !clusterOn ? (rambu?.posisiSejajar || 0) : 0;
+      const desain = rambu ? `r${rambu.iconKey}|${fotoRambu}|${offset}`
         : usePhoto ? `p${point.thumbnail_index || 0}` : `n${point.marker_pin || ""}`;
       const iconKey = `${color}|${badge}|${desain}`;
       const mauGeser = jenis === "aset" && geserAktifRef.current && !bersama;
       const existing = markersRef.current.get(key);
+      const title = rambu ? `Rambu Tidak Bersuar · ${rambu.jumlahDaun} daun` : "";
       if (existing) {
         existing.point = point;
         existing.rambu = rambu;
+        existing.offset = offset;
         if (!jarakPinRef.current?.sedangDigeser(key) && (existing.lat !== latlng[0] || existing.lng !== latlng[1])) {
           existing.marker.setLatLng(latlng);
           layer.refreshClusters?.(existing.marker);
@@ -663,6 +667,10 @@ export default function PetaKolaborasiPage() {
         if (existing.iconKey !== iconKey) {
           existing.color = color; existing.badge = badge; existing.iconKey = iconKey;
           existing.marker.setIcon(buildIcon(existing));
+        }
+        if (existing.marker.options.title !== title && title) {
+          existing.marker.options.title = title;
+          existing.marker.getElement()?.setAttribute("title", title);
         }
         // options.draggable WAJIB ikut diperbarui, bukan hanya enable/disable:
         // marker yang sempat tersembunyi di dalam cluster dibangun ulang
@@ -676,16 +684,16 @@ export default function PetaKolaborasiPage() {
         }
         return;
       }
-      const entry = { marker: null, point, rambu, iconKey, color, badge, selected: false, lat: latlng[0], lng: latlng[1], jenis, draggable: mauGeser };
+      const entry = { marker: null, point, rambu, offset, iconKey, color, badge, selected: false, lat: latlng[0], lng: latlng[1], jenis, draggable: mauGeser };
       const m = L.marker(latlng, { icon: buildIcon(entry), draggable: mauGeser,
-        ...(rambu ? { title: `Rambu Tidak Bersuar · ${rambu.jumlahDaun} daun` } : {}) });
+        ...(title ? { title } : {}) });
       entry.marker = m;
       m.on("click", () => {
         const adaPengukuran = jarakPinRef.current?.pilih(key);
-        if (!adaPengukuran || (jenis === "titik" && moderasiRef.current && bolehModerasiRef.current)) klik(entry);
+        if (!adaPengukuran || entry.rambu || (jenis === "titik" && moderasiRef.current && bolehModerasiRef.current)) klik(entry);
         else setDipilih(null);
       });
-      if (jenis === "aset" && !bersama) {
+      if (jenis === "aset") {
         m.on("dragstart", () => {
           if (!jarakPinRef.current) return;
           setDipilih(null);
@@ -693,6 +701,11 @@ export default function PetaKolaborasiPage() {
         });
         m.on("drag", () => jarakPinRef.current?.saatGeser(key));
         m.on("dragend", () => {
+          if (entry.rambu?.anggota.length > 1) {
+            m.setLatLng([entry.lat, entry.lng]);
+            jarakPinRef.current?.selesaiGeser(key);
+            return;
+          }
           const ll = m.getLatLng();
           // Marker asli SELALU kembali ke tempatnya: yang tersimpan cuma
           // USULAN. Membiarkannya di posisi baru membuat layar berbohong —
@@ -711,7 +724,7 @@ export default function PetaKolaborasiPage() {
     };
 
     markerAsetTampil.forEach(({ row, rambu }) => {
-      const key = rambu?.anggota.length > 1 ? rambu.key : row.id;
+      const key = rambu?.key ?? row.id;
       const jumlahKomentar = (rambu?.anggota || [row]).reduce((n, aset) => n + (komentarCount[`aset:${aset.id}`] || 0), 0);
       pasang(`aset:${key}`, row, [row.lat, row.lng], STATUS_COLORS[row.status] || STATUS_DEFAULT,
         jumlahKomentar, (entry) => bukaDetailAset(entry.point), rambu);
@@ -731,7 +744,7 @@ export default function PetaKolaborasiPage() {
       try { map.fitBounds(L.latLngBounds(bounds), { padding: [40, 40], maxZoom: 18 }); } catch { /* noop */ }
       fitOnceRef.current = true;
     }
-  }, [data, markerAsetTampil, komentarCount, bukaDetailAset, bukaDetailTitik, toggleTerpilih, buildIcon, markerStyle, geserAktif, jarakPinRef]);
+  }, [data, markerAsetTampil, komentarCount, bukaDetailAset, bukaDetailTitik, toggleTerpilih, buildIcon, markerStyle, geserAktif, jarakPinRef, clusterOn]);
 
   // ── Bayangan usulan geser: garis PUTUS-PUTUS + marker TRANSPARAN ──────
   // Mandat pemilik: "berikan garis putus putus tempat marker asli peta dengan
@@ -1603,8 +1616,14 @@ export default function PetaKolaborasiPage() {
                       }}>
                       {rambuDipilih.anggota.map(aset => <option key={aset.id} value={aset.id}>{aset.nama || aset.kode}{aset.nup ? ` · NUP ${aset.nup}` : ""}</option>)}
                     </select>}
-                    {(rambuDipilih.konflik || rambuDipilih.jumlahDaun > BATAS_DAUN_RAMBU) &&
-                      <p className="text-[11px] text-muted-foreground">Periksa pembagian daun dan tiang pada koordinat ini.</p>}
+                    {rambuDipilih.jumlahDaun > BATAS_DAUN_RAMBU &&
+                      <p className="text-[11px] text-muted-foreground">Marker menampilkan dua daun. Pilih aset untuk melihat catatan lainnya.</p>}
+                    {papanRambuAset(rambuDipilih.anggota.find(aset => aset.id === dipilih.id)).map(papan =>
+                      <div key={papan.nomor} className="text-xs">
+                        <p className="font-semibold">Papan tambahan daun {papan.nomor}</p>
+                        {papan.teksPapan && <p className="whitespace-pre-wrap break-words" style={tataHurufPapan(papan.hurufPapan)}>{papan.teksPapan}</p>}
+                        {papan.gambarPapan && <img className="h-8 w-12 object-contain" src={papan.gambarPapan} alt="Gambar papan tambahan" />}
+                      </div>)}
                   </div>}
                   <div className="flex flex-wrap gap-1 mt-1.5">
                     {dipilih.status && (

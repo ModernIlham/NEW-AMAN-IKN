@@ -685,36 +685,69 @@ def run(args):
         report["checks"].append("offline_conflict_exposed_without_overwriting_server")
         report["stage"] = "non_luminous_road_signs"
         nama_rambu = fixture_name + " rambu"
-        rambu_ids = []
-        for index, jenis in enumerate(("parkir", "jurusan")):
-            desain_rambu = {"v": 1, "mode": "rambu", "tiang": "f", "daun": [{"jenis": jenis}]}
+        def buat_rambu(index, tiang, daun, susunan="standar"):
+            desain_rambu = {"v": 1, "mode": "rambu", "tiang": tiang, "susunan": susunan, "daun": daun}
             response = HTTP.post(backend + "/api/assets", headers=headers, json={
                 "asset_code": "3180102" + str(index + 1).zfill(3),
                 "asset_name": f"{nama_rambu} {index}", "NUP": str(index + 1),
                 "category": category, "activity_id": account["activity_id"],
                 "location": "Ruas uji", "koordinat_latitude": "-1.235", "koordinat_longitude": "116.8",
-                "marker_pin": json.dumps(desain_rambu),
+                "marker_pin": json.dumps(desain_rambu), "photos": [photo] if index == 0 else [],
             }, timeout=30)
             assert response.status_code == 200, "Pembuatan fixture rambu gagal"
-            rambu_ids.append(response.json()["id"])
-            created_ids.append(rambu_ids[-1])
+            created_ids.append(response.json()["id"])
+            return created_ids[-1]
+
+        buffer_rambu = BytesIO()
+        Image.new("RGBA", (64, 64), (30, 91, 170, 255)).save(buffer_rambu, "PNG")
+        photo64 = "data:image/png;base64," + base64.b64encode(buffer_rambu.getvalue()).decode()
+        buat_rambu(0, "f", [
+            {"bentuk": "kotak", "gambar": photo64, "papan": "horizontal", "gambarPapan": photo64,
+             "teksPapan": "Khusus bus", "hurufPapan": "tebal"},
+            {"jenis": "jurusan"},
+        ], "kupu")
         browser.input(testid("search-input"), nama_rambu)
-        browser.wait("document.querySelectorAll('[data-scroll-asset-id]').length===2")
+        browser.wait("document.querySelectorAll('[data-scroll-asset-id]').length===1")
         browser.click(testid("map-open-btn"))
-        marker_rambu = '[data-rambu-tiang="f"][data-rambu-jumlah="2"]'
-        browser.wait("document.querySelectorAll(" + json.dumps(marker_rambu) + ").length===1", 45)
-        assert browser.js("document.querySelector(" + json.dumps(marker_rambu)
+        marker_dua = '[data-rambu-tiang="f"][data-rambu-jumlah="2"]'
+        browser.wait("document.querySelectorAll(" + json.dumps(marker_dua) + ").length===1", 45)
+        assert browser.js("document.querySelector(" + json.dumps(marker_dua)
                           + ").querySelectorAll('[data-rambu-daun]').length") == 2
-        browser.click(marker_rambu)
+        assert browser.js("!!document.querySelector('[data-marker-badge=photo] svg')")
+        browser.click(marker_dua)
+        browser.wait("document.querySelector('.leaflet-popup-content')?.textContent.includes('Khusus bus')")
+        browser.js("window.markerRambuUji = document.querySelector(" + json.dumps(marker_dua) + ").closest('.leaflet-marker-icon')")
+        aset_kedua = buat_rambu(1, "f", [{"jenis": "stop"}])
+        browser.click(testid("asset-map-refresh"))
+        marker_tiga = '[data-rambu-tiang="f"][data-rambu-jumlah="3"]'
         pilih_rambu = testid("map-rambu-anggota")
-        browser.wait("document.querySelector(" + json.dumps(pilih_rambu) + ")?.options.length===2")
+        browser.wait("document.querySelector(" + json.dumps(pilih_rambu) + ")?.options.length===2", 45)
+        assert browser.js("document.querySelector(" + json.dumps(marker_tiga)
+                          + ").closest('.leaflet-marker-icon') === window.markerRambuUji")
         browser.js("(() => {const el=document.querySelector(" + json.dumps(pilih_rambu) + ");"
-                   "el.value=" + json.dumps(rambu_ids[1]) + ";"
+                   "el.value=" + json.dumps(aset_kedua) + ";"
                    "el.dispatchEvent(new Event('change',{bubbles:true}));})()")
         browser.wait("document.querySelector('[data-testid=map-rambu-detail]')?.textContent.includes("
                      + json.dumps(nama_rambu + " 1") + ")")
-        browser.screenshot(output / "rambu-gabungan.png")
-        report["checks"].append("same_coordinate_road_signs_share_a_pole_and_keep_separate_assets")
+        browser.click(testid("asset-map-drag-lock"))
+        browser.click(marker_tiga)
+        browser.wait("document.querySelector(" + json.dumps(pilih_rambu) + ")?.options.length===2")
+        browser.screenshot(output / "rambu-tiga-daun.png")
+        report["checks"].append("third_road_sign_keeps_marker_popup_and_distinct_assets")
+
+        buat_rambu(2, "tunggal", [{"bentuk": "segi-enam"}])
+        browser.click(testid("asset-map-cluster-toggle"))
+        browser.click(testid("asset-map-refresh"))
+        marker_tunggal = '[data-rambu-tiang="tunggal"][data-rambu-jumlah="1"]'
+        browser.wait("!!document.querySelector(" + json.dumps(marker_tiga)
+                     + ") && !!document.querySelector(" + json.dumps(marker_tunggal) + ")", 45)
+        assert browser.js("(() => {const f=document.querySelector(" + json.dumps(marker_tiga)
+                          + ").getBoundingClientRect();const t=document.querySelector(" + json.dumps(marker_tunggal)
+                          + ").getBoundingClientRect();return f.right<=t.left||t.right<=f.left;})()")
+        browser.click(marker_tunggal)
+        browser.wait("document.querySelector('[data-testid=map-rambu-detail]')?.textContent.includes("
+                     + json.dumps(nama_rambu + " 2") + ")")
+        report["checks"].append("different_pole_types_at_same_coordinate_remain_separate")
         report["seconds"] = round(time.monotonic() - started, 2)
         report["ok"] = True
         report["stage"] = "completed"

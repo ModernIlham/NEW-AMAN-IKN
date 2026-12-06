@@ -534,23 +534,41 @@ export function opsiPinDesain(value, { color = "#64748b", selected = false, comp
     </div>` };
 }
 
-export async function siapkanIkonPin(file) {
+export async function siapkanIkonPin(file, { maksByte = 10000, maksInputMB = 2, maksDimensi = 4096 } = {}) {
   if (!file || !["image/png", "image/jpeg", "image/webp"].includes(file.type)) throw new Error("Pilih gambar PNG, JPEG, atau WebP (bukan SVG/GIF).");
-  if (file.size > 2 * 1024 * 1024) throw new Error("Ukuran ikon maksimal 2 MB.");
+  if (file.size > maksInputMB * 1024 * 1024) throw new Error(`Ukuran ikon maksimal ${maksInputMB} MB.`);
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((resolve, reject) => {
       const el = new Image(); el.onload = () => resolve(el); el.onerror = () => reject(new Error("Gambar ikon tidak dapat dibaca.")); el.src = url;
     });
-    if (!img.naturalWidth || !img.naturalHeight || img.naturalWidth > 4096 || img.naturalHeight > 4096) throw new Error("Dimensi ikon maksimal 4096×4096 piksel.");
+    if (!img.naturalWidth || !img.naturalHeight || img.naturalWidth > maksDimensi || img.naturalHeight > maksDimensi) {
+      throw new Error(`Dimensi ikon maksimal ${maksDimensi}×${maksDimensi} piksel.`);
+    }
     const canvas = document.createElement("canvas"); canvas.width = 64; canvas.height = 64;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Peramban tidak dapat menyiapkan ikon.");
     const skala = 56 / Math.max(img.naturalWidth, img.naturalHeight);
     const w = img.naturalWidth * skala, h = img.naturalHeight * skala;
     ctx.drawImage(img, (64 - w) / 2, (64 - h) / 2, w, h);
-    const data = canvas.toDataURL("image/png");
-    if (!gambarAman(data)) throw new Error("Ikon terlalu rinci. Pilih gambar/logo sederhana (hasil maksimal 10 KB).");
+    let data = canvas.toDataURL("image/png");
+    const cukupKecil = v => gambarAman(v) && v.length <= 22 + 4 * Math.floor(maksByte / 3);
+    if (maksByte < 10000 && !cukupKecil(data)) {
+      const kecil = document.createElement("canvas");
+      // Gambar rambu dibaca pada ukuran kecil. Simpan detail yang terlihat
+      // pada marker dengan menurunkan resolusi sebelum membesarkan kanvas PNG.
+      for (const ukuran of [36, 24, 16]) {
+        kecil.width = ukuran; kecil.height = ukuran;
+        kecil.getContext("2d").drawImage(img, (64 - w) * ukuran / 128, (64 - h) * ukuran / 128,
+          w * ukuran / 64, h * ukuran / 64);
+        ctx.clearRect(0, 0, 64, 64);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(kecil, 0, 0, 64, 64);
+        data = canvas.toDataURL("image/png");
+        if (cukupKecil(data)) break;
+      }
+    }
+    if (!cukupKecil(data)) throw new Error(`Ikon terlalu rinci. Pilih gambar sederhana (maksimal ${maksByte / 1000} KB).`);
     return data;
   } finally { URL.revokeObjectURL(url); }
 }

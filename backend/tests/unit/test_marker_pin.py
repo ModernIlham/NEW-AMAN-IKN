@@ -216,7 +216,9 @@ def test_desain_rambu_dengan_dua_daun_dapat_disimpan_dan_dibagikan(tiang):
     assert _standarkan(kanonik) == kanonik
     publik = baris_titik_publik({"id": "rambu", "asset_code": "3180102001", "marker_pin": kanonik}, -1.2, 116.8)
     assert json.loads(publik["marker_pin"]) == {
-        **desain_rambu, "lengan": "kiri" if tiang == "f" else "kanan",
+        **desain_rambu, "tiang": "tunggal" if tiang == "kupu" else tiang,
+        **({"susunan": "kupu"} if tiang == "kupu" else {}),
+        "lengan": "kiri" if tiang in ("f", "kupu") else "kanan",
         "penyangga": 3 if tiang == "gawang" else 2,
         "daun": [{"jenis": "parkir", "papan": "horizontal"}, {"jenis": "jurusan", "papan": ""}],
     }
@@ -232,3 +234,20 @@ def test_desain_rambu_membatasi_susunan_pada_pilihan_yang_didukung(patch):
         normalisasi_marker_pin(json.dumps({
             "v": 1, "mode": "rambu", "tiang": "tunggal", "daun": [{"jenis": "stop"}], **patch,
         }))
+
+
+def test_rambu_galeri_dan_gaya_huruf_papan_tersimpan():
+    raw = {"v": 1, "mode": "rambu", "tiang": "f", "susunan": "kupu",
+           "daun": [{"bentuk": "segi-enam", "gambar": png(metadata=True),
+                     "papan": "vertikal", "gambarPapan": png(metadata=True),
+                     "teksPapan": "Khusus Bus ± 5 m", "hurufPapan": "tebal"}]}
+    nilai = _standarkan(json.dumps(raw))
+    assert _standarkan(nilai) == nilai
+    desain = json.loads(nilai)
+    assert desain["daun"][0]["teksPapan"] == "Khusus Bus ± 5 m"
+    assert desain["daun"][0]["hurufPapan"] == "tebal"
+    assert desain["susunan"] == "kupu"
+    for key in ("gambar", "gambarPapan"):
+        blob = base64.b64decode(desain["daun"][0][key][len(AWAL_PNG):])
+        assert len(blob) <= 5000
+        assert b"metadata pribadi" not in blob
