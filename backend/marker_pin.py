@@ -84,6 +84,42 @@ BAWAAN = {"v": 1, "mode": "icon", "icon": "package", "text": "A", "image": "",
           "strokeWidth": 1, "iconColor": "#0f172a"}
 
 
+TIANG_RAMBU = ("tunggal", "f", "kupu", "gawang")
+DAUN_RAMBU = (
+    "bahaya", "stop", "prioritas", "masuk", "parkir_larangan", "kecepatan_40",
+    "lurus", "parkir", "fasilitas", "jurusan", "nama_jalan", "wisata",
+)
+
+
+def _normalisasi_rambu(raw):
+    if set(raw) - {"v", "mode", "tiang", "lengan", "penyangga", "daun"}:
+        raise ValueError("Properti marker rambu tidak dikenal")
+    tiang = raw.get("tiang")
+    lengan = raw.get("lengan", "kanan")
+    penyangga = raw.get("penyangga", 2)
+    if type(raw.get("v")) is not int or raw["v"] != 1 or tiang not in TIANG_RAMBU:
+        raise ValueError("Jenis tiang rambu tidak valid")
+    if lengan not in ("kiri", "kanan") or type(penyangga) is not int or penyangga not in (2, 3, 4):
+        raise ValueError("Susunan tiang rambu tidak valid")
+    daun = raw.get("daun")
+    if not isinstance(daun, list) or not 1 <= len(daun) <= 2:
+        raise ValueError("Catat satu atau dua daun rambu per tiang")
+    bersih = []
+    for item in daun:
+        if not isinstance(item, dict) or set(item) - {"jenis", "papan"}:
+            raise ValueError("Data daun rambu tidak valid")
+        jenis, papan = item.get("jenis"), item.get("papan", "")
+        if jenis not in DAUN_RAMBU or papan not in ("", "horizontal", "vertikal"):
+            raise ValueError("Bentuk daun rambu atau papan tambahan tidak valid")
+        bersih.append({"jenis": jenis, "papan": papan})
+    return json.dumps({
+        "v": 1, "mode": "rambu", "tiang": tiang,
+        "lengan": lengan if tiang == "f" else "kanan",
+        "penyangga": penyangga if tiang == "gawang" else 2,
+        "daun": bersih,
+    }, separators=(",", ":"))
+
+
 def normalisasi_marker_pin(value):
     """Validasi ringan tanpa I/O/Pillow; juga dipakai model Pydantic."""
     if value is None or value == "":
@@ -94,6 +130,8 @@ def normalisasi_marker_pin(value):
         raw = json.loads(value)
     except (ValueError, RecursionError) as exc:
         raise ValueError("Desain marker tidak valid") from exc
+    if isinstance(raw, dict) and raw.get("mode") == "rambu":
+        return _normalisasi_rambu(raw)
     if not isinstance(raw, dict) or set(raw) - set(BAWAAN):
         raise ValueError("Properti desain marker tidak dikenal")
     d = {**BAWAAN, **raw}

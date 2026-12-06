@@ -434,7 +434,10 @@ def run(args):
             assert time.monotonic() < deadline, "Form save tidak terkonfirmasi"
             time.sleep(.2)
         report["checks"].append("form_edit_save_readback")
-        browser.click('[data-scroll-asset-id="' + ids[0] + '"]')
+        baris_disimpan = '[data-scroll-asset-id="' + ids[0] + '"]'
+        browser.wait("document.querySelector(" + json.dumps(baris_disimpan)
+                     + ")?.textContent.includes('Browser smoke')")
+        browser.click(baris_disimpan)
         report["stage"] = "document_edit"
         browser.wait("document.querySelector('input[name=brand]')?.value==='Browser smoke'")
         browser.js("Array.from(document.querySelectorAll('aside button')).find(el=>el.textContent.trim()==='Dokumen').click()")
@@ -680,6 +683,38 @@ def run(args):
         assert current_conflict["brand"] == remote_brand and current_conflict["version"] == synced["version"] + 1
         assert current_conflict["photo_gridfs_ids"] == synced["photo_gridfs_ids"]
         report["checks"].append("offline_conflict_exposed_without_overwriting_server")
+        report["stage"] = "non_luminous_road_signs"
+        nama_rambu = fixture_name + " rambu"
+        rambu_ids = []
+        for index, jenis in enumerate(("parkir", "jurusan")):
+            desain_rambu = {"v": 1, "mode": "rambu", "tiang": "f", "daun": [{"jenis": jenis}]}
+            response = HTTP.post(backend + "/api/assets", headers=headers, json={
+                "asset_code": "3180102" + str(index + 1).zfill(3),
+                "asset_name": f"{nama_rambu} {index}", "NUP": str(index + 1),
+                "category": category, "activity_id": account["activity_id"],
+                "location": "Ruas uji", "koordinat_latitude": "-1.235", "koordinat_longitude": "116.8",
+                "marker_pin": json.dumps(desain_rambu),
+            }, timeout=30)
+            assert response.status_code == 200, "Pembuatan fixture rambu gagal"
+            rambu_ids.append(response.json()["id"])
+            created_ids.append(rambu_ids[-1])
+        browser.input(testid("search-input"), nama_rambu)
+        browser.wait("document.querySelectorAll('[data-scroll-asset-id]').length===2")
+        browser.click(testid("map-open-btn"))
+        marker_rambu = '[data-rambu-tiang="f"][data-rambu-jumlah="2"]'
+        browser.wait("document.querySelectorAll(" + json.dumps(marker_rambu) + ").length===1", 45)
+        assert browser.js("document.querySelector(" + json.dumps(marker_rambu)
+                          + ").querySelectorAll('[data-rambu-daun]').length") == 2
+        browser.click(marker_rambu)
+        pilih_rambu = testid("map-rambu-anggota")
+        browser.wait("document.querySelector(" + json.dumps(pilih_rambu) + ")?.options.length===2")
+        browser.js("(() => {const el=document.querySelector(" + json.dumps(pilih_rambu) + ");"
+                   "el.value=" + json.dumps(rambu_ids[1]) + ";"
+                   "el.dispatchEvent(new Event('change',{bubbles:true}));})()")
+        browser.wait("document.querySelector('[data-testid=map-rambu-detail]')?.textContent.includes("
+                     + json.dumps(nama_rambu + " 1") + ")")
+        browser.screenshot(output / "rambu-gabungan.png")
+        report["checks"].append("same_coordinate_road_signs_share_a_pole_and_keep_separate_assets")
         report["seconds"] = round(time.monotonic() - started, 2)
         report["ok"] = True
         report["stage"] = "completed"
