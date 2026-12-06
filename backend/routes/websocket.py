@@ -8,13 +8,13 @@ import asyncio
 import logging
 from typing import Dict, Optional
 from datetime import datetime, timezone
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 import jwt
 from cachetools import TTLCache
 
 import event_bus
 from db import db
-from auth_utils import JWT_SECRET, JWT_ALGORITHM
+from auth_utils import JWT_SECRET, JWT_ALGORITHM, pastikan_akun_dapat_masuk
 
 logger = logging.getLogger(__name__)
 ws_router = APIRouter()
@@ -323,14 +323,20 @@ async def _ws_satker_allowed(user_id: str, activity_id: str) -> bool:
     Gagal-baca DB ditutup (fail-closed) agar tak jadi celah senyap.
     """
     try:
-        u = await db.users.find_one({"id": user_id}, {"_id": 0, "kode_satker": 1})
-        kode = str((u or {}).get("kode_satker") or "").strip()
+        u = await db.users.find_one(
+            {"id": user_id}, {"_id": 0, "kode_satker": 1, "role": 1, "is_active": 1})
+        if not u:
+            return False
+        pastikan_akun_dapat_masuk(u)
+        kode = str(u.get("kode_satker") or "").strip()
         if not kode:
             return True
         act = await db.inventory_activities.find_one(
             {"id": activity_id}, {"_id": 0, "kode_satker": 1})
         milik = str((act or {}).get("kode_satker") or "").strip()
         return (not milik) or milik == kode
+    except HTTPException:
+        return False
     except Exception:
         logger.exception("WS satker check gagal")
         return False

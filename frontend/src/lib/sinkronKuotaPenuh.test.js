@@ -32,7 +32,7 @@ let mockAmbil = 0;
 jest.mock("axios", () => ({ get: (...args) => globalThis.__ambilHalaman(...args) }));
 import { syncSnapshot as syncReal, snapshotMeta, isSnapshotExpired, SNAPSHOT_TTL_MS } from "./offlineSnapshot";
 async function syncSnapshot(...args) {
-  const db = await openDB("aman_offline_snapshot", 3, { upgrade(db) {
+  const db = await openDB("aman_offline_snapshot", 4, { upgrade(db) {
     db.createObjectStore("assets", { keyPath: "id" }).createIndex("by-activity", "activity_id");
     db.createObjectStore("meta", { keyPath: "activityId" });
     db.createObjectStore("query_rows", { keyPath: "id" }).createIndex("by-activity-id", ["activity_id", "id"]);
@@ -69,6 +69,7 @@ function halaman({ ids, serverTime, nextCursor = "", total }) {
 }
 
 beforeEach(async () => {
+  localStorage.setItem("user", JSON.stringify({ id: "u1" }));
   await deleteDB("aman_offline_snapshot");
   mockSimpanan.meta.clear();
   mockSimpanan.assets.clear();
@@ -79,7 +80,7 @@ beforeEach(async () => {
   globalThis.__ambilHalaman = async () => {
     const h = mockHalaman[mockAmbil];
     mockAmbil += 1;
-    return h ?? halaman({ ids: [], serverTime: "2026-08-08T00:00:00Z", total: 0 });
+    return h ?? halaman({ ids: [], serverTime: "2026-08-08T10:00:00Z", total: 0 });
   };
 });
 
@@ -90,6 +91,7 @@ beforeEach(async () => {
 // diuji: putusnya penulisan, bukan mekanisme pagingnya.
 describe("kursor delta berhenti saat kuota perangkat penuh", () => {
   test("sinkron massal yang terlambat tidak menurunkan versi hasil upsert", async () => {
+    mockSimpanan.meta.set("keg1", { activityId: "keg1", userId: "u1", lastSync: new Date().toISOString() });
     mockSimpanan.assets.set("a1", { id: "a1", activity_id: "keg1", version: 8, asset_name: "Terbaru" });
     const jawaban = halaman({ ids: ["a1"], serverTime: new Date().toISOString(), total: 1 });
     Object.assign(jawaban.data.items[0], { version: 7, asset_name: "Lama" });
@@ -170,7 +172,7 @@ describe("kursor delta berhenti saat kuota perangkat penuh", () => {
     });
     mockSimpanan.putSebelumPenuh = 1; // satu baris masuk, sisanya ditolak
     mockHalaman.push(halaman({
-      ids: ["d1", "d2"], serverTime: "2026-08-08T10:00:00Z", total: 2,
+      ids: ["d1", "d2"], serverTime: new Date().toISOString(), total: 2,
     }));
 
     await syncSnapshot("keg1", "u1");

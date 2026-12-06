@@ -12,18 +12,22 @@ jest.mock("idb", () => ({
   openDB: async () => ({
     get: async (store, key) => mockSimpanan[store].get(key),
     getAll: async store => [...mockSimpanan[store].values()],
-    getAllKeysFromIndex: async (store, _index, activityId) => {
-      mockSimpanan.keyReads++;
-      return [...mockSimpanan[store].values()].filter(r => r.activity_id === activityId).map(r => r.id).sort();
-    },
-    getAllFromIndex: async (store, _index, range) => [...mockSimpanan[store].values()]
-      .filter(r => range.includes([r.activity_id, r.id])).sort((a, b) => a.id.localeCompare(b.id)),
     transaction: store => {
       const objectStore = name => ({
-        get: async id => { if (name === "assets") mockSimpanan.assetReads++; return mockSimpanan[name].get(id); },
+        get: async id => { if (name === "assets") mockSimpanan.assetReads++; const row = mockSimpanan[name].get(id); return row && { ...row }; },
         put: async row => mockSimpanan[name].set(name === "meta" ? row.activityId : row.id, row),
         delete: async id => mockSimpanan[name].delete(id),
         clear: async () => mockSimpanan[name].clear(),
+        index: index => {
+          const rows = activityId => [...mockSimpanan[name].values()]
+            .filter(r => index === "by-activity" ? r.activity_id === activityId : activityId.includes([r.activity_id, r.id]))
+            .sort((a, b) => a.id.localeCompare(b.id));
+          return {
+            getAllKeys: async key => { mockSimpanan.keyReads++; return rows(key).map(r => r.id); },
+            getAll: async key => rows(key),
+            count: async key => rows(key).length,
+          };
+        },
       });
       return { store: typeof store === "string" ? objectStore(store) : undefined, objectStore, done: Promise.resolve() };
     },
@@ -36,53 +40,54 @@ import { upsertSnapshotAsset, removeSnapshotAsset, getSnapshotPage, syncSnapshot
 import axios from "axios";
 
 beforeEach(() => {
+  localStorage.setItem("user", JSON.stringify({ id: "u" }));
   mockSimpanan.assetReads = 0; mockSimpanan.keyReads = 0;
   mockSimpanan.meta.clear();
   mockSimpanan.assets.clear();
   mockSimpanan.query_rows.clear();
-  mockSimpanan.meta.set("keg1", { activityId: "keg1", lastSync: Date.now() });
+  mockSimpanan.meta.set("keg1", { activityId: "keg1", userId: "u", lastSync: Date.now() });
 });
 
 describe("upsertSnapshotAsset — baca-gabung-tulis", () => {
   test("jenis dokumen pengadaan bertahan saat PATCH luring parsial", async () => {
     await upsertSnapshotAsset("keg1", { id: "pengadaan", version: 1,
-      jenis_dokumen_pengadaan: "Non Kontrak BLU", nomor_kontrak: "K-arsip" });
-    await upsertSnapshotAsset("keg1", { id: "pengadaan", version: 2, notes: "Diperiksa" });
+      jenis_dokumen_pengadaan: "Non Kontrak BLU", nomor_kontrak: "K-arsip" }, "u");
+    await upsertSnapshotAsset("keg1", { id: "pengadaan", version: 2, notes: "Diperiksa" }, "u");
     expect(mockSimpanan.assets.get("pengadaan")).toMatchObject({
       jenis_dokumen_pengadaan: "Non Kontrak BLU", nomor_kontrak: "K-arsip", notes: "Diperiksa",
     });
   });
   test("nilai barang bersejarah dan pengosongan tersimpan pada snapshot", async () => {
-    await upsertSnapshotAsset("keg1", { id: "sejarah", version: 1, barang_bersejarah: "Ya" });
+    await upsertSnapshotAsset("keg1", { id: "sejarah", version: 1, barang_bersejarah: "Ya" }, "u");
     expect(mockSimpanan.assets.get("sejarah").barang_bersejarah).toBe("Ya");
-    await upsertSnapshotAsset("keg1", { id: "sejarah", version: 2, barang_bersejarah: "" });
+    await upsertSnapshotAsset("keg1", { id: "sejarah", version: 2, barang_bersejarah: "" }, "u");
     expect(mockSimpanan.assets.get("sejarah").barang_bersejarah).toBe("");
   });
   test("referensi BAST terapan tersimpan dan tidak mundur setelah revisi", async () => {
-    await upsertSnapshotAsset("keg1", { id: "a1", version: 4, bast_terakhir: { id: "lama" }, amanah_bast: { bast_id: "lama" } });
-    await upsertSnapshotAsset("keg1", { id: "a1", version: 5, bast_terakhir: { id: "baru" }, amanah_bast: { bast_id: "baru" } });
-    await upsertSnapshotAsset("keg1", { id: "a1", version: 4, amanah_bast: { bast_id: "lama" } });
+    await upsertSnapshotAsset("keg1", { id: "a1", version: 4, bast_terakhir: { id: "lama" }, amanah_bast: { bast_id: "lama" } }, "u");
+    await upsertSnapshotAsset("keg1", { id: "a1", version: 5, bast_terakhir: { id: "baru" }, amanah_bast: { bast_id: "baru" } }, "u");
+    await upsertSnapshotAsset("keg1", { id: "a1", version: 4, amanah_bast: { bast_id: "lama" } }, "u");
     expect(mockSimpanan.assets.get("a1")).toMatchObject({ bast_terakhir: { id: "baru" }, amanah_bast: { bast_id: "baru" } });
   });
   test("respons versi lama tidak memundurkan snapshot hasil simpan terbaru", async () => {
-    await upsertSnapshotAsset("keg1", { id: "a1", version: 8, asset_name: "Baru" });
-    await upsertSnapshotAsset("keg1", { id: "a1", version: 7, asset_name: "Lama" });
+    await upsertSnapshotAsset("keg1", { id: "a1", version: 8, asset_name: "Baru" }, "u");
+    await upsertSnapshotAsset("keg1", { id: "a1", version: 7, asset_name: "Lama" }, "u");
     expect(mockSimpanan.assets.get("a1")).toMatchObject({ version: 8, asset_name: "Baru" });
   });
   test("desain marker tersimpan offline dan tidak hilang oleh patch field lain", async () => {
     const marker_pin = '{"v":1,"mode":"text","text":"A1"}';
-    await upsertSnapshotAsset("keg1", { id: "a1", marker_pin });
-    await upsertSnapshotAsset("keg1", { id: "a1", location: "Ruang" });
+    await upsertSnapshotAsset("keg1", { id: "a1", marker_pin }, "u");
+    await upsertSnapshotAsset("keg1", { id: "a1", location: "Ruang" }, "u");
     expect(mockSimpanan.assets.get("a1").marker_pin).toBe(marker_pin);
-    await upsertSnapshotAsset("keg1", { id: "a1", marker_pin: "" });
+    await upsertSnapshotAsset("keg1", { id: "a1", marker_pin: "" }, "u");
     expect(mockSimpanan.assets.get("a1").marker_pin).toBe("");
   });
   test("ringkasan denah masuk cache dan pencabutan membersihkan penempatan sebelumnya", async () => {
     await upsertSnapshotAsset("keg1", { id: "a1", location: "Manual", di_denah: true,
-      denah_nama: "Ruang", denah_jalur: "Gedung / Ruang", denah_titik: [116.9, -1.5] });
+      denah_nama: "Ruang", denah_jalur: "Gedung / Ruang", denah_titik: [116.9, -1.5] }, "u");
     expect(mockSimpanan.assets.get("a1").denah_jalur).toBe("Gedung / Ruang");
     await upsertSnapshotAsset("keg1", { id: "a1", di_denah: false,
-      denah_nama: "", denah_jalur: "", denah_titik: null });
+      denah_nama: "", denah_jalur: "", denah_titik: null }, "u");
     const baris = mockSimpanan.assets.get("a1");
     expect(baris.location).toBe("Manual");
     expect(baris.denah_titik).toBeNull();
@@ -96,7 +101,7 @@ describe("upsertSnapshotAsset — baca-gabung-tulis", () => {
     });
     // Edit luring atas aset yang tak ketemu di daftar state: pemanggil hanya
     // membawa potongan patch. Dulu ini MENGGANTI seluruh baris.
-    await upsertSnapshotAsset("keg1", { id: "a1", condition: "Rusak Ringan" });
+    await upsertSnapshotAsset("keg1", { id: "a1", condition: "Rusak Ringan" }, "u");
     const baris = mockSimpanan.assets.get("a1");
     expect(baris.condition).toBe("Rusak Ringan");   // perubahan masuk
     expect(baris.asset_name).toBe("Meja Rapat");    // yang lain SELAMAT
@@ -112,7 +117,7 @@ describe("upsertSnapshotAsset — baca-gabung-tulis", () => {
     // AssetResponse tak memuat doc_total/doc_checked/doc_summary/siman.
     await upsertSnapshotAsset("keg1", {
       id: "a1", asset_name: "Meja Kayu", version: 7,
-    });
+    }, "u");
     const baris = mockSimpanan.assets.get("a1");
     expect(baris.asset_name).toBe("Meja Kayu");
     expect(baris.version).toBe(7);
@@ -127,7 +132,7 @@ describe("upsertSnapshotAsset — baca-gabung-tulis", () => {
       psp: { no_psp: "SK-SATKER-LAMA" }, doc_total: 4,
     });
 
-    await upsertSnapshotAsset("keg1", { id: "a1", version: 8, siman: null, psp: null });
+    await upsertSnapshotAsset("keg1", { id: "a1", version: 8, siman: null, psp: null }, "u");
 
     expect(mockSimpanan.assets.get("a1")).toMatchObject({
       id: "a1", version: 8, asset_name: "Meja", doc_total: 4,
@@ -142,7 +147,7 @@ describe("upsertSnapshotAsset — baca-gabung-tulis", () => {
       id: "a1", activity_id: "keg1", version: 7, asset_name: "Meja", siman, psp,
     });
 
-    await upsertSnapshotAsset("keg1", { id: "a1", version: 8, asset_name: "Meja Kayu" });
+    await upsertSnapshotAsset("keg1", { id: "a1", version: 8, asset_name: "Meja Kayu" }, "u");
 
     expect(mockSimpanan.assets.get("a1")).toMatchObject({
       version: 8, asset_name: "Meja Kayu", siman, psp,
@@ -150,19 +155,19 @@ describe("upsertSnapshotAsset — baca-gabung-tulis", () => {
   });
 
   test("baris baru (belum ada di snapshot) tetap tertulis", async () => {
-    await upsertSnapshotAsset("keg1", { id: "b2", asset_name: "Kursi", condition: "Baik" });
+    await upsertSnapshotAsset("keg1", { id: "b2", asset_name: "Kursi", condition: "Baik" }, "u");
     expect(mockSimpanan.assets.get("b2").asset_name).toBe("Kursi");
   });
 
   test("tanpa meta kegiatan → tidak menulis apa pun (snapshot tak ada)", async () => {
-    await upsertSnapshotAsset("keg-lain", { id: "c3", asset_name: "Lemari" });
+    await upsertSnapshotAsset("keg-lain", { id: "c3", asset_name: "Lemari" }, "u");
     expect(mockSimpanan.assets.has("c3")).toBe(false);
   });
 
   test("field di luar proyeksi (foto besar) tetap disaring", async () => {
     await upsertSnapshotAsset("keg1", {
       id: "d4", asset_name: "Printer", photos: ["data:image/jpeg;base64,BESAR"],
-    });
+    }, "u");
     const baris = mockSimpanan.assets.get("d4");
     expect(baris.asset_name).toBe("Printer");
     expect(baris.photos).toBeUndefined();            // blob tak boleh masuk snapshot
@@ -184,10 +189,10 @@ test("paged IDB: halaman berikutnya membaca hanya halaman, upsert/delete/fullsyn
   const second = await getSnapshotPage(activityId, { ownerId: "u", sort: "price_asc", page: 2 });
   expect(second.timing.scanned).toBe(0); expect(mockSimpanan.assetReads - reads).toBe(50);
   expect(mockSimpanan.keyReads).toBe(1);
-  await upsertSnapshotAsset(activityId, { id: "q-999", purchase_price: "-1" });
+  await upsertSnapshotAsset(activityId, { id: "q-999", purchase_price: "-1" }, "u");
   const changed = await getSnapshotPage(activityId, { ownerId: "u", sort: "price_asc" });
   expect(changed.items[0].id).toBe("q-999"); expect(mockSimpanan.keyReads).toBe(2);
-  await removeSnapshotAsset(activityId, "q-999");
+  await removeSnapshotAsset(activityId, "q-999", "u");
   expect((await getSnapshotPage(activityId, { ownerId: "u" })).total).toBe(999);
   expect(await getSnapshotPage(activityId, { ownerId: "other" })).toBeNull();
   axios.get.mockResolvedValue({ data: { items: [{ id: "only", activity_id: activityId, asset_name: "Hasil full sync" }], total: 1,

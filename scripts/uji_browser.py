@@ -336,6 +336,24 @@ def run(args):
         browser.click(testid("submit-button"))
         browser.wait("!document.querySelector('[data-testid=login-form]')", 45)
         report["checks"].append("login_ui")
+        report["stage"] = "budget_draft_back"
+        browser.call("Emulation.setDeviceMetricsOverride", {"width": 390,
+            "height": 860, "deviceScaleFactor": 1, "mobile": True})
+        browser.click(testid("module-card-penganggaran"))
+        browser.click(testid("penganggaran-tambah"))
+        browser.input(testid("penganggaran-uraian"), "Draf uji browser")
+        browser.js("history.back()")
+        browser.wait("Boolean(document.querySelector('[role=alertdialog]'))")
+        browser.press(testid("confirm-dialog-cancel"), "Enter", "Enter", 13)
+        browser.wait("!document.querySelector('[role=alertdialog]')")
+        assert browser.js("document.querySelector('[data-testid=penganggaran-uraian]')?.value") == "Draf uji browser"
+        browser.js("history.back()")
+        browser.click(testid("confirm-dialog-confirm"))
+        browser.wait("!document.querySelector('[role=dialog]') && Boolean(document.querySelector('[data-testid=penganggaran-page]'))")
+        browser.click(testid("penganggaran-back"))
+        report["checks"].append("budget_draft_back_enter_cancel_and_discard")
+        browser.call("Emulation.setDeviceMetricsOverride", {"width": 1440,
+            "height": 1000, "deviceScaleFactor": 1, "mobile": False})
         # Login screenshots are intentionally never captured.
         browser.click(testid("module-card-inventarisasi-aset"))
         browser.click(testid("activity-card-" + account["activity_id"]))

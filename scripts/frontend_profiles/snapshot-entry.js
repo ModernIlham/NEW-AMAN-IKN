@@ -1,16 +1,17 @@
 import { queryRow } from '../../frontend/src/lib/cacheQuerySnapshot.js';
 import * as outbox from '../../frontend/src/lib/saveOutbox.js';
 window.outbox = outbox;
-import { getSnapshotPage } from '../../frontend/src/lib/offlineSnapshot.js';
+import { getSnapshotPage, SNAPSHOT_DB_VERSION } from '../../frontend/src/lib/offlineSnapshot.js';
 function openDatabase() {
   return new Promise((resolve,reject) => {
-    const request=indexedDB.open('aman_offline_snapshot',3);
+    const request=indexedDB.open('aman_offline_snapshot',SNAPSHOT_DB_VERSION);
     request.onupgradeneeded=()=>{const db=request.result;const store=db.createObjectStore('assets',{keyPath:'id'});store.createIndex('by-activity','activity_id');db.createObjectStore('meta',{keyPath:'activityId'});db.createObjectStore('query_rows',{keyPath:'id'}).createIndex('by-activity-id',['activity_id','id']);};
     request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
   });
 }
 function done(tx){return new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});}
 window.runSnapshotBench=async(count)=>{
+  localStorage.setItem('user', JSON.stringify({id:'synthetic-owner'}));
   const activityId='benchmark-'+count, db=await openDatabase();
   for(let i=0;i<count;i+=512){const tx=db.transaction(['assets','query_rows'],'readwrite');for(let j=i;j<Math.min(i+512,count);j++){const row={id:`${activityId}-${String(j).padStart(7,'0')}`,activity_id:activityId,
     asset_name:`Kursi ${j}`,purchase_price:`${100+j%20}.01`,created_at:'2026-10-15',purchase_date:'2026-09-15',

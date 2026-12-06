@@ -117,10 +117,10 @@ def test_kelola_akun_super_admin_tak_boleh_disentuh_admin_satker():
 
 def test_kelola_akun_pendaftar_baru_boleh_di_onboard():
     """Registrasi mandiri menghasilkan akun viewer nonaktif TANPA ikatan —
-    admin satker tetap harus bisa mengaktifkan lalu mengikatnya."""
+    admin satker tetap harus bisa mengikatnya dan mengaktifkannya."""
     _kelola({"role": "admin", "kode_satker": "111"},
-            {"role": "viewer", "kode_satker": ""})
-    _kelola({"role": "admin", "kode_satker": "111"}, {"role": "viewer"})
+            {"role": "viewer", "is_active": False, "kode_satker": ""})
+    _kelola({"role": "admin", "kode_satker": "111"}, {"role": "viewer", "is_active": False})
 
 
 def test_kelola_akun_admin_tanpa_satker_bukan_admin_role_ditolak():

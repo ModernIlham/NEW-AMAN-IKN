@@ -1,10 +1,11 @@
 import axios from "axios";
 import { toast } from "sonner";
-import { getSnapshotAssets, getSnapshotPage, snapshotMeta, isSnapshotExpired } from "@/lib/offlineSnapshot";
+import { clearSnapshot, getSnapshotAssets, getSnapshotPage, snapshotMeta, isSnapshotExpired } from "@/lib/offlineSnapshot";
 import { statistikUntukKartu } from "@/lib/statistikAset";
 import { HASIL_USANG } from "@/hooks/usePenjagaPermintaan";
 import { rekonsiliasiDaftar } from "./rekonsiliasiBaris";
 import { revisiAntreanSnapshot } from "./cacheQuerySnapshot";
+import { JENIS, jenisGalat } from "./muatAndal";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -23,6 +24,21 @@ export function buatPemuatDaftarAset(konteks) {
     // agar layar tidak menampilkan "Belum ada aset" yang menyesatkan.
     setOfflineTanpaData = () => {},
   } = konteks;
+  const tanganiPenolakanAkses = error => {
+    if (jenisGalat(error) !== JENIS.IZIN) return false;
+    void clearSnapshot(activity?.id, ownerId);
+    mobilePageCache?.replaceWindow([]);
+    setAssets([]);
+    setMobileAssets([]);
+    setTotalItems(0);
+    setTotalPages(1);
+    setStats(statistikUntukKartu([]));
+    setOfflineServed(false);
+    const pesan = "Akses ke data kegiatan ini ditolak";
+    setLoadingMessage(pesan);
+    toast.error(pesan, { id: "akses-aset-ditolak" });
+    return true;
+  };
   const commitMobilePage = (page, rows, replace = false) => {
     if (!mobilePageCache) return false;
     sebelumGantiJendela?.();
@@ -51,11 +67,11 @@ export function buatPemuatDaftarAset(konteks) {
         pendingRevision: revisiAntreanSnapshot(getPendingItems()), signal: tiket.signal,
       }) : null;
       if (!penjaga.berlaku(tiket)) return HASIL_USANG;
-      const rows = pagedSnapshot ? snapshotPage?.items : await getSnapshotAssets(activity.id);
+      const rows = pagedSnapshot ? snapshotPage?.items : await getSnapshotAssets(activity.id, ownerId);
       if (!penjaga.berlaku(tiket)) return HASIL_USANG;
       // Seluruh await SEBELUM commit layar: metadata lambat tidak boleh
       // meninggalkan daftar separuh baru dan banner dari permintaan lama.
-      const meta = snapshotPage?.meta || await snapshotMeta(activity.id);
+      const meta = snapshotPage?.meta || await snapshotMeta(activity.id, ownerId);
       if (!penjaga.berlaku(tiket)) return HASIL_USANG;
       if (!rows) {
         if (isSnapshotExpired(meta)) {
@@ -187,14 +203,15 @@ export function buatPemuatDaftarAset(konteks) {
         // Kembalikan baris halaman ini agar pemanggil (goToPage → alur simpan-
         // lanjut lintas halaman mode list/tabel) bisa membuka aset pertamanya.
         return merged;
-      } catch {
+      } catch (error) {
         if (!penjaga.berlaku(tiket)) return HASIL_USANG;
+        if (tanganiPenolakanAkses(error)) return null;
         // Network failed (offline / server unreachable) → fall back to snapshot
         const served = await serveFromSnapshot(tiket, page, size, search, category, sort, appendMobile, false, preserveMobile);
         if (!penjaga.berlaku(tiket)) return HASIL_USANG;
         if (served) return Array.isArray(served) ? served : null;
         if (!served) {
-          const meta = await snapshotMeta(activity?.id);
+          const meta = await snapshotMeta(activity?.id, ownerId);
           if (!penjaga.berlaku(tiket)) return HASIL_USANG;
           if (isSnapshotExpired(meta)) {
             // serveFromSnapshot already toasted "Data offline kedaluwarsa…"
@@ -295,8 +312,9 @@ export function buatPemuatDaftarAset(konteks) {
       setOfflineServed(false);
       setOfflineTanpaData(false);
       return desktop;
-    } catch {
+    } catch (error) {
       if (!penjaga.berlaku(tiket)) return HASIL_USANG;
+      if (tanganiPenolakanAkses(error)) return null;
       // Penyegaran LATAR (event rekan / tersambung ulang) tidak didahului
       // simpanan pengguna: pesan "Perubahan tersimpan" menyesatkan. Tampilan
       // dibiarkan apa adanya; event atau penyegaran berikutnya menyusul.
@@ -338,8 +356,9 @@ export function buatPemuatDaftarAset(konteks) {
           setMobileCurrentPage(nextPage);
         }
         return items;
-      } catch {
+      } catch (error) {
         if (!penjaga.berlaku(tiket)) return HASIL_USANG;
+        if (tanganiPenolakanAkses(error)) return null;
         const served = await serveFromSnapshot(tiket, nextPage, pageSize, debouncedSearch, filterCategory, sortBy, true);
         if (!penjaga.berlaku(tiket)) return HASIL_USANG;
         if (!served) toast.error("Gagal memuat data lanjutan");
@@ -381,8 +400,9 @@ export function buatPemuatDaftarAset(konteks) {
           setMobileFirstPage(prevPage);
         }
         return items;
-      } catch {
+      } catch (error) {
         if (!penjaga.berlaku(tiket)) return HASIL_USANG;
+        if (tanganiPenolakanAkses(error)) return null;
         const served = await serveFromSnapshot(tiket, prevPage, pageSize, debouncedSearch, filterCategory, sortBy, false, true);
         if (!penjaga.berlaku(tiket)) return HASIL_USANG;
         if (!served) toast.error("Gagal memuat data sebelumnya");

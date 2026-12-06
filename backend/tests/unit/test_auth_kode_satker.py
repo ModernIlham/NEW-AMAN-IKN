@@ -47,3 +47,26 @@ def test_auth_me_mengirim_kode_satker(monkeypatch):
     r = _jalan(ra.get_me(authorization="Bearer x"))
     assert r.kode_satker == "990000"
     assert r.model_dump()["kode_satker"] == "990000"
+
+
+def test_sesi_aktif_memerlukan_satker_untuk_operator(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import auth_utils as au
+    import pytest
+    from fastapi import HTTPException
+
+    ambil = AsyncMock(return_value={**DASAR, "role": "operator", "kode_satker": "  "})
+    monkeypatch.setattr(au, "db", SimpleNamespace(users=SimpleNamespace(find_one=ambil)))
+    bearer = "Bearer " + au.create_token("u1", "admin.a")
+
+    with pytest.raises(HTTPException) as err:
+        _jalan(au.get_current_user(bearer))
+    assert err.value.status_code == 403
+
+    ambil.return_value = {**DASAR, "role": "operator", "kode_satker": "990000"}
+    assert _jalan(au.get_current_user(bearer))["kode_satker"] == "990000"
+
+    ambil.return_value = DASAR.copy()
+    assert au.is_super_admin(_jalan(au.get_current_user(bearer)))

@@ -21,7 +21,7 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "../ui/select";
-import { getSnapshotAssets } from "../../lib/offlineSnapshot";
+import { clearSnapshot, getSnapshotAssets } from "../../lib/offlineSnapshot";
 import { downloadFileWithProgress } from "../../lib/downloadFile";
 import { authMediaUrl } from "../../lib/mediaUrl";
 import { CONDITION_COLORS, STATUS_COLORS } from "../../lib/warnaAset";
@@ -266,6 +266,7 @@ function buildClusterLayer(map) {
  */
 const AssetMapFullView = memo(function AssetMapFullView({
   activityId,
+  ownerId,
   activityName = "",
   onClose,
   canEdit = false,
@@ -548,9 +549,9 @@ const AssetMapFullView = memo(function AssetMapFullView({
           if (page === 100) hitCap = true;
         }
       } else {
-        const cached = await getSnapshotAssets(activityId);
+        const cached = await getSnapshotAssets(activityId, ownerId);
         if (!fresh()) return;
-        const filtered = clientFilter ? clientFilter(cached) : cached;
+        const filtered = clientFilter ? clientFilter(cached || []) : cached || [];
         for (const it of filtered) { if (it && it.id) byId.set(it.id, it); }
         serverTotal = filtered.length;
       }
@@ -564,11 +565,22 @@ const AssetMapFullView = memo(function AssetMapFullView({
       if (mintaFitRef.current) { mintaFitRef.current = false; didFitRef.current = false; }
       setRows(all.filter((a) => parseCoord(a.koordinat_latitude) !== null && parseCoord(a.koordinat_longitude) !== null));
       setLoadedOnce(true);
-    } catch {
+    } catch (error) {
+      if (!fresh()) return;
+      if ([401, 403].includes(error?.response?.status)) {
+        void clearSnapshot(activityId, ownerId);
+        setRows([]);
+        setTotal(0);
+        setTruncated(false);
+        setLightboxRow(null);
+        toast.error("Akses ke data peta ditolak");
+        return;
+      }
       // Jaringan gagal di tengah — snapshot lokal (dengan filter yang sama)
       try {
-        const cached = await getSnapshotAssets(activityId);
+        const cached = await getSnapshotAssets(activityId, ownerId);
         if (!fresh()) return;
+        if (!cached) throw new Error("Snapshot peta tidak tersedia untuk akun ini");
         const filtered = clientFilter ? clientFilter(cached) : cached;
         setTotal(filtered.length);
         setTruncated(false);
@@ -582,7 +594,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
     } finally {
       if (fresh()) setLoading(false);
     }
-  }, [activityId, buildParams, clientFilter]);
+  }, [activityId, ownerId, buildParams, clientFilter]);
 
   // Muat data saat lembar peta dibuka & saat filter berubah. Auto-fit HANYA
   // pada muat PERTAMA — reload berikutnya (mis. filter berubah) TIDAK memindah

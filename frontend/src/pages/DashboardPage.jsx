@@ -365,6 +365,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   const refreshLocksRef = useRef(null);
   const pendingItemsRef = useRef(() => []);
   const { terapkanBaris, muatBaris } = useRekonsiliasiBaris({
+    ownerId: user?.id,
     activityId: activity?.id, lingkupPermintaan, penjaga,
     setAssets, setMobileAssets, pendingItemsRef, editAssetRef, wsNeedsRefreshRef, mobilePageCache,
   });
@@ -386,7 +387,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
       mobilePageCache.removeRow(assetInfo.id);
       setMobileAssets(prev => prev.filter(a => a.id !== assetInfo.id));
       setTotalItems(prev => Math.max(0, prev - 1));
-      if (activity?.id) removeSnapshotAsset(activity.id, assetInfo.id);
+      if (activity?.id) removeSnapshotAsset(activity.id, assetInfo.id, user?.id);
       return;
     }
     // Create rekan / reconnect / sync selesai → refetch penuh (ber-debounce).
@@ -417,7 +418,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
         refreshData(undefined, { refreshWindow: true, latar: true });
       }
     }, 2000);
-  }, [activity?.id, muatBaris, penjaga, mobilePageCache]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activity?.id, user?.id, muatBaris, penjaga, mobilePageCache]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (wsRefreshTimerRef.current) clearTimeout(wsRefreshTimerRef.current); }, []);
   const { onlineUsers, connected: wsConnected, sendMessage: wsSend } = useWebSocket({
     activityId: activity?.id, userId: user?.id,
@@ -458,7 +459,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     if (isEdit) {
       terapkanBaris(serverData);
     } else {
-      if (serverData.activity_id) upsertSnapshotAsset(serverData.activity_id, serverData);
+      if (serverData.activity_id) upsertSnapshotAsset(serverData.activity_id, serverData, user?.id);
       // For new items, replace the temp item with the server row — dan pastikan
       // HANYA ADA SATU baris ber-id server. Sebuah refetch yang berlomba (mis.
       // dipicu WebSocket) bisa sudah menyisipkan baris server (id nyata) di
@@ -490,7 +491,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
         setMobileAssets(dedupeReplace);
       }
     }
-  }, [terapkanBaris]);
+  }, [terapkanBaris, user?.id]);
 
   // Latest known row versions — conflict retries and serialized same-asset
   // saves must send the freshest If-Match, not the version captured at submit.
@@ -1032,7 +1033,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
       // checklist) are stripped by the lib; the queue holds the real payload.
       if (!isOnlineRef.current && activity?.id) {
         const cached = assetsStateRef.current.find(a => a.id === editId);
-        upsertSnapshotAsset(activity.id, { ...(cached || {}), ...payload, id: editId });
+        upsertSnapshotAsset(activity.id, { ...(cached || {}), ...payload, id: editId }, user?.id);
       }
       // Row stays locked until save completes (unlocked by onItemSaved callback)
     } else {
@@ -1055,7 +1056,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     setIsSidebarOpen(false);
     toast.info(isEdit ? "Menyimpan perubahan..." : "Menambahkan aset...", { duration: 1500 });
     return assetId; // tempId — dipakai pemanggil (tambah via peta) memantau status
-  }, [enqueueOptimistic, activity?.id, activity?.nama_kegiatan]);
+  }, [enqueueOptimistic, activity?.id, activity?.nama_kegiatan, user?.id]);
 
   // TAMBAH CEPAT dari peta (klik kanan / tekan lama di area peta): aset
   // terbentuk di titik yang dipilih dengan default halaman tambah aset —
@@ -1154,9 +1155,9 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     try { await saving.persisted; } catch (error) { saving.discardUncommitted(); throw error; }
     setAssets(prev => prev.map(a => (a.id === row.id ? { ...a, ...payload } : a)));
     setMobileAssets(prev => prev.map(a => (a.id === row.id ? { ...a, ...payload } : a)));
-    if (activity?.id) upsertSnapshotAsset(activity.id, { ...row, ...payload, id: row.id });
+    if (activity?.id) upsertSnapshotAsset(activity.id, { ...row, ...payload, id: row.id }, user?.id);
     return { confirmation: saving };
-  }, [enqueueOptimistic, activity?.id, rowLocks, sessionId]);
+  }, [enqueueOptimistic, activity?.id, user?.id, rowLocks, sessionId]);
 
   // Save current asset in background + navigate to next/prev row
   const handleSaveAndNavigate = useCallback(async (payload, isEdit, editId, direction, usePatch = false, asalEdit) => {
@@ -1173,7 +1174,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
       // handleOptimisticSubmit for rationale).
       if (!isOnlineRef.current && activity?.id) {
         const cached = assetsStateRef.current.find(a => a.id === editId);
-        upsertSnapshotAsset(activity.id, { ...(cached || {}), ...payload, id: editId });
+        upsertSnapshotAsset(activity.id, { ...(cached || {}), ...payload, id: editId }, user?.id);
       }
     } else {
       const tempAsset = { ...payload, id: assetId, thumbnail: payload.photo || null, created_at: new Date().toISOString() };
@@ -1316,7 +1317,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
       setEditAssetForForm(null);
       setIsSidebarOpen(false);
     }
-  }, [mobileAssets, mobileCurrentPage, currentPage, totalPages, lockAsset, unlockAsset, enqueueOptimistic, rowLocks, sessionId, activity?.id, activity?.nama_kegiatan, setSearchInput]);
+  }, [mobileAssets, mobileCurrentPage, currentPage, totalPages, lockAsset, unlockAsset, enqueueOptimistic, rowLocks, sessionId, activity?.id, activity?.nama_kegiatan, setSearchInput, user?.id]);
 
   // Mode Kamera Penuh — "tinjau aset tersimpan": simpan aset saat ini lalu muat
   // aset yang tersimpan sebelumnya (paling atas daftar) ke form untuk ditinjau/
@@ -1400,7 +1401,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     setSelectedAssets(prev => { if (!prev.has(id)) return prev; const n = new Set(prev); n.delete(id); return n; });
     try {
       await axios.delete(`${API}/assets/${id}`);
-      if (activity?.id) removeSnapshotAsset(activity.id, id);
+      if (activity?.id) removeSnapshotAsset(activity.id, id, user?.id);
       toast.success("Dihapus");
       // Rekonsiliasi jendela yang terlihat (halaman kosong ikut dijepit) —
       // refresh biasa meruntuhkan daftar HP ke satu halaman dan melempar gulir.
@@ -1411,7 +1412,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
       refreshDataRef.current(); // rollback: muat ulang agar baris kembali bila hapus gagal
       return false;
     } finally { setIsDeleting(null); }
-  }, [confirm, activity?.id, dismissSync, mobilePageCache]);
+  }, [confirm, activity?.id, user?.id, dismissSync, mobilePageCache]);
 
   // Kartu Inventarisasi — riwayat pengesahan lintas kegiatan per identitas aset.
   // kode_satker kegiatan aktif ikut dikirim agar riwayat dibatasi pada satuan
@@ -1796,6 +1797,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
                     visible={mapOpen}
                     asetTujuan={asetTujuanPeta}
                     activityId={activity?.id}
+                    ownerId={user?.id}
                     activityName={activity?.nama_kegiatan}
                     onClose={() => setMapOpen(false)}
                     canEdit={perms.canEdit}

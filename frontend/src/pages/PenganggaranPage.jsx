@@ -1,5 +1,5 @@
 import PencarianAset from "@/components/assets/PencarianAset";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { toast } from "sonner";
 import { ArrowLeft, CalendarClock, Loader2, Wallet, Plus, X, Coins, TicketCheck, Trash2, TrendingUp } from "lucide-react";
@@ -47,9 +47,39 @@ export default function PenganggaranPage({ user, onBack }) {
   const [formTahapan, setFormTahapan] = useState(null);
   const [cari, setCari] = useState("");
 
-  const { confirm, confirmDialog } = useConfirm();
+  const { confirm, confirmDialog, confirmOpen, cancelConfirm } = useConfirm();
+  const menutupDraf = useRef(false);
 
-  useBackGuard(useCallback(() => onBack?.(), [onBack]));
+  const tutupDraf = async () => {
+    const draft = trx || formTahapan || form;
+    if (!draft || draft.saving || menutupDraf.current || confirmOpen) return;
+    const dataDraf = draft.fields || draft.data;
+    const berubah = draft.aset?.length > 0
+      || Object.keys(dataDraf).some(k => dataDraf[k] !== draft.awal[k]);
+    if (berubah) {
+      menutupDraf.current = true;
+      try {
+        if (!(await confirm({
+          title: "Buang perubahan draf?",
+          description: "Perubahan pada formulir ini belum disimpan.",
+          confirmLabel: "Buang draf", cancelLabel: "Lanjut mengedit", variant: "danger",
+        }))) return;
+      } finally {
+        menutupDraf.current = false;
+      }
+    }
+    if (trx) setTrx(null);
+    else if (formTahapan) setFormTahapan(null);
+    else setForm(null);
+  };
+
+  const kembali = () => {
+    if (confirmOpen) cancelConfirm();
+    else if (form || formTahapan || trx) void tutupDraf();
+    else onBack?.();
+  };
+
+  useBackGuard(kembali);
 
   const muat = useCallback(() => {
     axios.get(`${API}/penganggaran`)
@@ -164,10 +194,15 @@ export default function PenganggaranPage({ user, onBack }) {
   // Buka dialog usulan/tahapan baru — dipakai tombol header & CTA empty-state
   const bukaFormUsulan = () => {
     setCari("");
-    setForm({ data: { jenis: "pemeliharaan", uraian: "", tahun_anggaran: String(new Date().getFullYear() + 2), nilai_usulan: "", akun: "523", sumber: "", keterangan: "" }, aset: [], saving: false });
+    const awal = { jenis: "pemeliharaan", uraian: "", tahun_anggaran: String(new Date().getFullYear() + 2),
+      nilai_usulan: "", akun: "523", sumber: "", keterangan: "", rkbmn_id: "" };
+    setForm({ data: awal, awal, aset: [], saving: false });
   };
-  const bukaFormTahapan = () =>
-    setFormTahapan({ data: { nama: "", tanggal: "", tahun_anggaran: String(new Date().getFullYear() + 2), keterangan: "" }, saving: false });
+  const bukaFormTahapan = () => {
+    const awal = { nama: "", tanggal: "", tahun_anggaran: String(new Date().getFullYear() + 2), keterangan: "" };
+    setFormTahapan({ data: awal, awal, saving: false });
+  };
+  const bukaTransisi = (usulan, ke, awal) => setTrx({ usulan, ke, fields: awal, awal, saving: false });
   const r = data?.ringkasan;
 
   return (
@@ -175,7 +210,7 @@ export default function PenganggaranPage({ user, onBack }) {
       {/* ── Header ── */}
       <header className={KEPALA_HALAMAN}>
         <div className={`max-w-5xl mx-auto ${BARIS_KEPALA}`}>
-          <button type="button" onClick={onBack} aria-label="Kembali ke Beranda Modul"
+          <button type="button" onClick={kembali} aria-label="Kembali ke Beranda Modul"
             className={TOMBOL_KEPALA}
             data-testid="penganggaran-back">
             <ArrowLeft className="w-4 h-4" />
@@ -199,7 +234,7 @@ export default function PenganggaranPage({ user, onBack }) {
             ekspor={{ url: `${API}/penganggaran/export`, nama: "register_penganggaran.csv",
                       label: "Ekspor Register Penganggaran (CSV)" }}
             booking={{ jenisNaskah: "Laporan", referensi: "Usulan Anggaran" }} />
-          <Button size="sm" onClick={bukaFormUsulan}
+          <Button size="sm" onClick={bukaFormUsulan} aria-label="Catat Usulan"
             className="bg-teal-600 hover:bg-teal-700 text-white flex-shrink-0" data-testid="penganggaran-tambah">
             <Plus className="w-4 h-4 sm:mr-1.5" /><span className="hidden sm:inline">Catat Usulan</span>
           </Button>
@@ -507,21 +542,21 @@ export default function PenganggaranPage({ user, onBack }) {
                         <div className="flex gap-1.5 mt-1.5 flex-wrap">
                           {u.status === "diusulkan" && (
                             <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0"
-                              onClick={() => setTrx({ usulan: u, ke: "disetujui_telaah", saving: false, fields: { nomor_hasil_penelaahan: "", nilai_disetujui: u.nilai_usulan } })}
+                              onClick={() => bukaTransisi(u, "disetujui_telaah", { nomor_hasil_penelaahan: "", nilai_disetujui: u.nilai_usulan })}
                               data-testid={`penganggaran-telaah-${u.id}`}>
                               Disetujui Telaah
                             </Button>
                           )}
                           {u.status === "disetujui_telaah" && (
                             <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0"
-                              onClick={() => setTrx({ usulan: u, ke: "masuk_dipa", saving: false, fields: { nomor_dipa: "", nilai_dipa: u.nilai_disetujui || u.nilai_usulan } })}
+                              onClick={() => bukaTransisi(u, "masuk_dipa", { nomor_dipa: "", nilai_dipa: u.nilai_disetujui || u.nilai_usulan })}
                               data-testid={`penganggaran-dipa-${u.id}`}>
                               Masuk DIPA
                             </Button>
                           )}
                           {u.status === "masuk_dipa" && (
                             <Button size="sm" className="h-7 text-[11px] min-h-0 bg-emerald-600 hover:bg-emerald-700 text-white"
-                              onClick={() => setTrx({ usulan: u, ke: "terealisasi", saving: false, fields: { nilai_realisasi: u.nilai_dipa } })}
+                              onClick={() => bukaTransisi(u, "terealisasi", { nilai_realisasi: u.nilai_dipa })}
                               data-testid={`penganggaran-realisasi-${u.id}`}>
                               Terealisasi
                             </Button>
@@ -546,7 +581,7 @@ export default function PenganggaranPage({ user, onBack }) {
       </main>
 
       {/* ── Dialog tahapan kalender baru ── */}
-      <Dialog open={!!formTahapan} onOpenChange={(o) => { if (!o) setFormTahapan(null); }}>
+      <Dialog open={!!formTahapan} onOpenChange={(o) => { if (!o) void tutupDraf(); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Catat Tahapan Kalender</DialogTitle>
@@ -583,7 +618,7 @@ export default function PenganggaranPage({ user, onBack }) {
                   data-testid="kalender-keterangan" />
               </div>
               <div className="sm:col-span-2 flex justify-end gap-2">
-                <Button variant="outline" size="sm" onClick={() => setFormTahapan(null)}>Batal</Button>
+                <Button variant="outline" size="sm" onClick={tutupDraf}>Batal</Button>
                 <Button size="sm" className="bg-teal-600 hover:bg-teal-700 text-white"
                   disabled={formTahapan.saving || !formTahapan.data.nama.trim() || !formTahapan.data.tanggal}
                   onClick={simpanTahapan} data-testid="kalender-simpan">
@@ -596,7 +631,7 @@ export default function PenganggaranPage({ user, onBack }) {
       </Dialog>
 
       {/* ── Dialog usulan baru ── */}
-      <Dialog open={!!form} onOpenChange={(o) => { if (!o) setForm(null); }}>
+      <Dialog open={!!form} onOpenChange={(o) => { if (!o) void tutupDraf(); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Catat Usulan Penganggaran</DialogTitle>
@@ -702,7 +737,7 @@ export default function PenganggaranPage({ user, onBack }) {
             </div>
           )}
           <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setForm(null)}>Batal</Button>
+            <Button variant="outline" onClick={tutupDraf}>Batal</Button>
             <Button onClick={simpanUsulan} disabled={form?.saving}
               className="bg-teal-600 hover:bg-teal-700 text-white" data-testid="penganggaran-simpan">
               {form?.saving ? <Loader2 className="w-4 h-4 animate-spin mr-1.5" /> : <Wallet className="w-4 h-4 mr-1.5" />}Catat Usulan
@@ -712,7 +747,7 @@ export default function PenganggaranPage({ user, onBack }) {
       </Dialog>
 
       {/* ── Dialog transisi status ── */}
-      <Dialog open={!!trx} onOpenChange={(o) => { if (!o) setTrx(null); }}>
+      <Dialog open={!!trx} onOpenChange={(o) => { if (!o) void tutupDraf(); }}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
             <DialogTitle>{labelStatus[trx?.ke] || trx?.ke}</DialogTitle>
@@ -756,7 +791,7 @@ export default function PenganggaranPage({ user, onBack }) {
             </div>
           )}
           <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setTrx(null)}>Batal</Button>
+            <Button variant="outline" onClick={tutupDraf}>Batal</Button>
             <Button onClick={kirimTransisi} disabled={trx?.saving}
               className="bg-teal-600 hover:bg-teal-700 text-white" data-testid="penganggaran-trx-simpan">
               {trx?.saving ? <Loader2 className="w-4 h-4 animate-spin mr-1.5" /> : <TicketCheck className="w-4 h-4 mr-1.5" />}Simpan

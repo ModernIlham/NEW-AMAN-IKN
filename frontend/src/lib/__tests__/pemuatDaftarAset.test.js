@@ -1,13 +1,13 @@
 import axios from "axios";
 import { toast } from "sonner";
-import { getSnapshotAssets, getSnapshotPage, snapshotMeta, isSnapshotExpired } from "../offlineSnapshot";
+import { clearSnapshot, getSnapshotAssets, getSnapshotPage, snapshotMeta, isSnapshotExpired } from "../offlineSnapshot";
 import { buatPemuatDaftarAset } from "../pemuatDaftarAset";
 import { buatPenjagaPermintaan, HASIL_USANG } from "@/hooks/usePenjagaPermintaan";
 
 jest.mock("axios", () => ({ get: jest.fn() }));
 jest.mock("sonner", () => ({ toast: { error: jest.fn() } }));
 jest.mock("../offlineSnapshot", () => ({
-  getSnapshotPage: jest.fn(), getSnapshotAssets: jest.fn(), snapshotMeta: jest.fn(), isSnapshotExpired: jest.fn(),
+  clearSnapshot: jest.fn(), getSnapshotPage: jest.fn(), getSnapshotAssets: jest.fn(), snapshotMeta: jest.fn(), isSnapshotExpired: jest.fn(),
 }));
 
 function tertunda() {
@@ -455,4 +455,16 @@ test("pemanggil lama tanpa setOfflineTanpaData tetap berjalan", async () => {
   axios.get.mockRejectedValue(new Error("jaringan"));
   await expect(muat(p)).resolves.not.toThrow();
   expect(p.state.LoadingMessage).toContain("data tersimpan belum tersedia");
+});
+
+test("respons 403 mengosongkan tampilan dan tidak memakai salinan luring", async () => {
+  const p = layar({ ownerId: "u" });
+  p.state.Assets = [{ id: "cache" }];
+  axios.get.mockRejectedValue({ response: { status: 403 } });
+  await muat(p);
+
+  expect(clearSnapshot).toHaveBeenCalledWith("kegiatan-a", "u");
+  expect(getSnapshotAssets).not.toHaveBeenCalled();
+  expect(p.state.Assets).toEqual([]);
+  expect(p.state.MobileAssets).toEqual([]);
 });

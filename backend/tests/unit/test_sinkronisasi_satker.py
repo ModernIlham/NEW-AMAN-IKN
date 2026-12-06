@@ -182,3 +182,43 @@ def test_kunci_migrasi_menolak_perubahan_kode_kedua(basis):
         jalan(ganti_kode_satker(basis, "A", "B", "Baru"))
     assert e.value.status_code == 409
     assert jalan(basis.inventory_activities.find_one({"id": "k1"}))["kode_satker"] == "A"
+
+
+def test_aktivasi_pendaftar_menyimpan_satker_dan_status_sekaligus(basis):
+    admin_satker = {"id": "admin-a", "role": "admin", "kode_satker": "A"}
+    jalan(basis.users.insert_one({"id": "baru", "role": "operator", "is_active": False}))
+
+    hasil = jalan(ru.toggle_user_active("baru", _admin=admin_satker))
+
+    target = jalan(basis.users.find_one({"id": "baru"}))
+    assert hasil["kode_satker"] == target["kode_satker"] == "A"
+    assert hasil["is_active"] is target["is_active"] is True
+    au.pastikan_akun_dapat_masuk(target)
+
+
+def test_admin_pusat_memilih_satker_sebelum_aktivasi(basis):
+    siapkan(basis)
+    jalan(basis.users.insert_one({"id": "baru", "role": "viewer", "is_active": False}))
+
+    with pytest.raises(HTTPException) as err:
+        jalan(ru.toggle_user_active("baru", _admin=ADMIN))
+    assert err.value.status_code == 400
+    assert jalan(basis.users.find_one({"id": "baru"}))["is_active"] is False
+
+    jalan(ru.set_user_satker("baru", {"kode_satker": "A"}, ADMIN))
+    assert jalan(ru.toggle_user_active("baru", _admin=ADMIN))["is_active"] is True
+    with pytest.raises(HTTPException) as err:
+        jalan(ru.set_user_satker("baru", {"kode_satker": ""}, ADMIN))
+    assert err.value.status_code == 400
+    au.pastikan_akun_dapat_masuk(ADMIN)
+
+
+def test_ikatan_yang_sudah_berubah_menolak_tulisan_basi(basis):
+    lama = {"id": "baru", "role": "viewer", "is_active": False}
+    jalan(basis.users.insert_one({**lama, "kode_satker": "B", "is_active": True}))
+
+    with pytest.raises(HTTPException) as err:
+        jalan(ru._ubah_akun(lama, {"kode_satker": "A", "is_active": True}))
+
+    assert err.value.status_code == 409
+    assert jalan(basis.users.find_one({"id": "baru"}))["kode_satker"] == "B"

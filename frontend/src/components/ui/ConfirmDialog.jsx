@@ -60,7 +60,7 @@ export function ConfirmDialog({
         className="max-w-md"
         data-testid="confirm-dialog"
         onKeyDown={(e) => {
-          if (e.key === "Enter" && canConfirm && !loading) {
+          if (e.key === "Enter" && e.target === inputRef.current && canConfirm && !loading) {
             e.preventDefault();
             handleConfirm();
           }
@@ -155,7 +155,7 @@ export function useConfirm() {
     />
   );
 
-  return { confirm, confirmDialog };
+  return { confirm, confirmDialog, confirmOpen: state.open, cancelConfirm: () => settle(false) };
 }
 
 export default ConfirmDialog;
