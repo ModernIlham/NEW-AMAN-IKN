@@ -30,7 +30,7 @@ export default function AssetFormSidebar({ isDesktop, panelVisible, isOpen, ...f
     return jadwalSenggang(() => setDipasang(true));
   }, [dipasang, terlihat]);
 
-  return <div data-testid="asset-form-sidebar"
+  return <div data-testid="asset-form-sidebar" inert={!terlihat}
     className={`shrink-0 ${isDesktop ? (panelVisible ? "w-[320px] min-w-[320px]" : "w-0 min-w-0 overflow-hidden") : "w-0"}`}
     style={isDesktop ? { transition: "width 0.3s ease, min-width 0.3s ease", willChange: "width", contain: "layout style" } : undefined}>
     {(dipasang || terlihat) && (

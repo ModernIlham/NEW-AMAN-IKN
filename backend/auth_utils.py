@@ -293,8 +293,7 @@ async def _decode_bearer(authorization: str, allow_media_scope: bool = False,
     # `_terapkan_satker_aktif` — jangan pernah dipercaya dari dokumen DB
     # (backdoor via restore backup pihak luar; temuan tinjauan).
     _buang_efemeral(user)
-    if not user.get("is_active", True):
-        raise HTTPException(status_code=403, detail="Akun Anda telah dinonaktifkan. Hubungi administrator.")
+    pastikan_akun_dapat_masuk(user)
     # Revokasi sesi (AUTH-C): token membawa `sesi_epoch`. Bila lebih kecil dari
     # epoch user (dinaikkan tiap reset/ubah password), token itu sudah DICABUT →
     # tolak. Token lama TANPA klaim dianggap epoch 0 (kompatibel mundur): user
@@ -409,6 +408,14 @@ def is_super_admin(user: dict) -> bool:
             and not str(user.get("kode_satker") or "").strip())
 
 
+def pastikan_akun_dapat_masuk(user: dict) -> None:
+    """Periksa status dan ikatan dari dokumen akun asli."""
+    if not user.get("is_active", True):
+        raise HTTPException(status_code=403, detail="Akun Anda telah dinonaktifkan. Hubungi administrator.")
+    if user.get("role") != "admin" and not str(user.get("kode_satker") or "").strip():
+        raise HTTPException(status_code=403, detail="Akun Anda belum terikat satker. Hubungi administrator.")
+
+
 async def require_super_admin(user: dict = Depends(require_user)) -> dict:
     """Gate SUPER-ADMIN pusat (lintas-satker) untuk operasi seluruh-DB yang
     menyentuh SEMUA satker (backup / restore / reset). Admin yang terikat satu
@@ -436,10 +443,8 @@ def pastikan_kelola_akun(admin: dict, target: dict) -> None:
          Berbeda dari dokumen, di mana kode_satker kosong berarti "era lama,
          terbuka": pada AKUN, kosong + role admin berarti akun PUSAT — justru
          yang paling harus dilindungi (termasuk akun bootstrap pertama).
-      3. Target BELUM terikat satker (pendaftaran baru, non-admin) → boleh.
-         Registrasi mandiri selalu menghasilkan akun nonaktif tanpa ikatan,
-         jadi admin satker tetap dapat mengaktifkan lalu mengikatnya ke
-         satkernya sendiri. Akun ini belum memegang data satker mana pun.
+      3. Target BELUM terikat satker → hanya boleh bila masih nonaktif.
+         Pendaftaran baru diikat ke satker admin saat diaktifkan.
       4. Selain itu, ikatan satker harus cocok PERSIS.
 
     KEAMANAN (temuan tinjauan): `target` selalu dokumen DB MENTAH. Bila dokumen
@@ -462,6 +467,10 @@ def pastikan_kelola_akun(admin: dict, target: dict) -> None:
         raise HTTPException(
             status_code=403,
             detail="Akun super-admin pusat hanya dapat dikelola super-admin")
+    if not milik and (target or {}).get("is_active") is not False:
+        raise HTTPException(
+            status_code=403,
+            detail="Akun aktif tanpa ikatan satker hanya dapat dikelola admin pusat")
     if milik and milik != kode:
         raise HTTPException(
             status_code=403,

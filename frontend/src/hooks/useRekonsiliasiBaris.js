@@ -5,18 +5,18 @@ import { upsertSnapshotAsset } from "../lib/offlineSnapshot";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-export function useRekonsiliasiBaris({ activityId, lingkupPermintaan, penjaga,
+export function useRekonsiliasiBaris({ activityId, ownerId, lingkupPermintaan, penjaga,
   setAssets, setMobileAssets, pendingItemsRef, editAssetRef, wsNeedsRefreshRef, mobilePageCache }) {
   const terapkanBaris = useCallback((fresh) => {
     if (!fresh?.id) return;
     const items = pendingItemsRef.current();
     if (!editTertunda(items, fresh.id)) mobilePageCache?.updateRow(fresh);
     if (fresh.activity_id && !editTertunda(items, fresh.id)) {
-      upsertSnapshotAsset(fresh.activity_id, fresh);
+      upsertSnapshotAsset(fresh.activity_id, fresh, ownerId);
     }
     setAssets(prev => perbaruiBaris(prev, fresh, items));
     setMobileAssets(prev => perbaruiBaris(prev, fresh, items));
-  }, [setAssets, setMobileAssets, pendingItemsRef, mobilePageCache]);
+  }, [setAssets, setMobileAssets, pendingItemsRef, mobilePageCache, ownerId]);
 
   const muatBaris = useCallback(async (id, jagaForm = false) => {
     const tiket = penjaga.mulaiBaca(`baris:${id}`, lingkupPermintaan);

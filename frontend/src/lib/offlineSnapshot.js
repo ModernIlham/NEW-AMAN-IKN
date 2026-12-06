@@ -21,16 +21,18 @@ import { ASSET_SCALAR_FIELDS } from "./assetFields";
 import axios from "axios";
 import { isQuotaExceeded } from "./idbErrors";
 import { TENGGAT_BAKA, muatAndal } from "./muatAndal";
-import { gabungVersiBaris } from "./rekonsiliasiBaris";
+import { gabungVersiBaris, versiBaris } from "./rekonsiliasiBaris";
 import { buatCacheQuerySnapshot, queryHalamanSnapshot, queryRow } from "./cacheQuerySnapshot";
 import { perluProyeksiFilterDetail } from "./querySnapshotAset";
+import { idPenggunaAktif } from "./pemilikAntrean";
+import { operationId } from "./saveOutbox";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 const DB_NAME = "aman_offline_snapshot";
-// v3 adds a lightweight query projection. Existing assets remain readable
-// while the new projection is backfilled in bounded, resumable batches.
-const DB_VERSION = 3;
+// v4 mencegah tab rilis lama membuka ulang DB tanpa pemeriksaan pemilik
+// dan penanda sinkron. Store dan proyeksi lama tetap dapat dibaca rilis ini.
+export const SNAPSHOT_DB_VERSION = 4;
 // Muat ulang proyeksi saat daring tanpa menghapus cache baca/antrean luring.
 // v3 memuat SIMAN/PSP yang telah diverifikasi satkernya. Sanitasi proyeksi
 // tidak mengubah version/updated_at aset, sehingga delta tidak memperbaiki
@@ -58,10 +60,14 @@ function listenForRevisions() {
   window.addEventListener("focus", () => queryCache.clear());
   revisionChannel.unref?.();
 }
-async function bumpRevision(tx, activityId) {
+async function bumpRevision(tx, activityId, localChange) {
   const store = tx.objectStore(META_STORE);
   const meta = await store.get(activityId);
-  if (meta) await store.put({ ...meta, revision: (Number(meta.revision) || 0) + 1 });
+  if (!meta) return;
+  if (localChange && meta.syncId) {
+    meta.syncChanges = { ...meta.syncChanges, [localChange.id]: localChange.type };
+  }
+  await store.put({ ...meta, revision: (Number(meta.revision) || 0) + 1 });
 }
 
 const PAGE_LIMIT = 1000;
@@ -84,7 +90,7 @@ const SNAPSHOT_FIELDS = [
 let databasePromise;
 function getDB() {
   if (databasePromise) return databasePromise;
-  databasePromise = openDB(DB_NAME, DB_VERSION, {
+  databasePromise = openDB(DB_NAME, SNAPSHOT_DB_VERSION, {
     upgrade(db) {
       if (!db.objectStoreNames.contains(ASSET_STORE)) {
         const store = db.createObjectStore(ASSET_STORE, { keyPath: "id" });
@@ -110,6 +116,7 @@ async function ensureQueryIndex(db, activityId) {
   const work = (async () => {
     const meta = await db.get(META_STORE, activityId);
     if (!meta || meta.queryReady) return !!meta?.queryReady;
+    if (!pemilikAktif(meta.userId)) return false;
     const keys = await db.getAllKeysFromIndex(ASSET_STORE, "by-activity", activityId);
     const remaining = keys.filter(id => !meta.queryCursor || id > meta.queryCursor);
     for (let i = 0; i < remaining.length; i += 256) {
@@ -117,7 +124,7 @@ async function ensureQueryIndex(db, activityId) {
       const tx = db.transaction(WRITE_STORES, "readwrite");
       const written = await abortOnFailure(tx, async () => {
         const current = await tx.objectStore(META_STORE).get(activityId);
-        if (!current || current.userId !== meta.userId) { await tx.done; return false; }
+        if (!current || current.userId !== meta.userId || !pemilikAktif(meta.userId)) { await tx.done; return false; }
         for (const id of ids) {
           const row = await tx.objectStore(ASSET_STORE).get(id);
           if (row?.activity_id === activityId) await tx.objectStore(QUERY_STORE).put(projectQuery(row));
@@ -131,7 +138,7 @@ async function ensureQueryIndex(db, activityId) {
     const tx = db.transaction(META_STORE, "readwrite");
     const completed = await abortOnFailure(tx, async () => {
       const current = await tx.store.get(activityId);
-      if (!current || current.userId !== meta.userId) { await tx.done; return false; }
+      if (!current || current.userId !== meta.userId || !pemilikAktif(meta.userId)) { await tx.done; return false; }
       await tx.store.put({ ...current, queryReady: true, queryCursor: null, revision: (Number(current.revision) || 0) + 1 });
       await tx.done;
       return true;
@@ -144,17 +151,27 @@ async function ensureQueryIndex(db, activityId) {
   return work;
 }
 
-async function deleteRows(db, activityId, ids) {
-  const tx = db.transaction(WRITE_STORES, "readwrite");
-  await abortOnFailure(tx, async () => {
-    for (const id of ids) {
-      await tx.objectStore(ASSET_STORE).delete(id);
-      await tx.objectStore(QUERY_STORE).delete(id);
-    }
-    await bumpRevision(tx, activityId);
-    await tx.done;
-  });
-  invalidateQueryCache(activityId);
+async function deleteRows(tx, ids) {
+  for (const id of ids) {
+    await tx.objectStore(ASSET_STORE).delete(id);
+    await tx.objectStore(QUERY_STORE).delete(id);
+  }
+}
+
+function assetIndex(tx) {
+  return tx.objectStore(ASSET_STORE).index("by-activity");
+}
+
+function pemilikAktif(ownerId) {
+  return !!ownerId && ownerId === idPenggunaAktif();
+}
+
+function bolehBaca(meta, ownerId) {
+  return pemilikAktif(ownerId) && meta?.userId === ownerId && !isExpired(meta);
+}
+
+function hentikanSinkron() {
+  return new DOMException("Sinkronisasi digantikan atau akun berubah", "AbortError");
 }
 
 // Ask the browser to protect our IndexedDB from storage-pressure eviction.
@@ -195,10 +212,11 @@ function isExpired(meta) {
 }
 
 /** Raw meta record for an activity ({activityId, userId, lastSync, count}) or null. */
-export async function snapshotMeta(activityId) {
-  if (!activityId) return null;
+export async function snapshotMeta(activityId, ownerId = idPenggunaAktif()) {
+  if (!activityId || !pemilikAktif(ownerId)) return null;
   try {
-    return (await (await getDB()).get(META_STORE, activityId)) || null;
+    const meta = await (await getDB()).get(META_STORE, activityId);
+    return pemilikAktif(ownerId) && meta?.userId === ownerId ? meta : null;
   } catch {
     return null;
   }
@@ -209,44 +227,66 @@ export function isSnapshotExpired(meta) {
   return !!meta && isExpired(meta);
 }
 
-/**
- * Sync the snapshot for one activity. Delta when possible (since=lastSync),
- * full otherwise. onProgress({loaded, total, pct}) fires per page.
- * Returns {count, lastSync}.
- */
-/**
- * Satu sinkron per kegiatan pada satu waktu.
- *
- * `syncSnapshot` tak bisa dibatalkan: cleanup effect pemanggil hanya menyetel
- * penanda `cancelled`, sedangkan permintaan dan tulisan IndexedDB-nya jalan
- * terus. Dengan coba-ulang per halaman, satu jalankan hidup jauh lebih lama —
- * cukup lama untuk bertumpang tindih dengan jalankan berikutnya ketika petugas
- * menyimpulkan macet lalu mematikan-menyalakan mode inventarisasi.
- *
- * Dua jalankan FULL yang tumpang tindih saling merusak: yang selesai belakangan
- * menghitung `stale = existing − fetchedIds` miliknya sendiri, sehingga baris
- * yang baru ditulis jalankan lain (atau oleh `upsertSnapshotAsset`) dianggap
- * usang dan DIHAPUS dari cache luring — aset yang sah lenyap sebelum petugas
- * berangkat ke lapangan. Pemanggil kedua kini menunggu hasil jalankan pertama
- * alih-alih memulai jalankan tandingan.
- */
-const _sinkronBerjalan = new Map();   // activityId -> Promise
+// Web Locks menyeri permintaan lintas tab. Penanda di IndexedDB menjaga
+// setiap commit, termasuk pada WebView tanpa Web Locks atau setelah keluar.
+const sinkronBerjalan = new Map();
 
 export function syncSnapshot(activityId, userId, onProgress, opsi = {}) {
-  const berjalan = _sinkronBerjalan.get(activityId);
+  if (!activityId || !pemilikAktif(userId)) return Promise.reject(hentikanSinkron());
+  const key = JSON.stringify([activityId, userId]);
+  const berjalan = sinkronBerjalan.get(key);
   if (berjalan) return berjalan;
-  const janji = _syncSnapshot(activityId, userId, onProgress, opsi)
-    .finally(() => { _sinkronBerjalan.delete(activityId); });
-  _sinkronBerjalan.set(activityId, janji);
+  const run = async () => {
+    await requestPersistentStorage();
+    const db = await getDB();
+    const syncId = operationId();
+    const tx = db.transaction(WRITE_STORES, "readwrite");
+    const meta = await abortOnFailure(tx, async () => {
+      const store = tx.objectStore(META_STORE);
+      const current = await store.get(activityId);
+      if (!pemilikAktif(userId)) throw hentikanSinkron();
+      // Proyeksi akun berbeda atau baris yatim dari rilis lama dikeluarkan
+      // sebelum sebuah metadata baru bisa menunjuk ke baris kegiatan ini.
+      const sameOwner = current?.userId === userId;
+      if (!sameOwner) await deleteRows(tx, await assetIndex(tx).getAllKeys(activityId));
+      await store.put({ ...(sameOwner ? current : { activityId, userId }), syncId, syncChanges: {} });
+      await tx.done;
+      return sameOwner ? current : null;
+    });
+    try {
+      return await tarikSnapshot({ db, activityId, userId, syncId, meta, onProgress, ...opsi });
+    } finally {
+      // Setelah batal/gagal, jangan terus mengumpulkan perubahan lokal.
+      try {
+        const cleanup = db.transaction(META_STORE, "readwrite");
+        await abortOnFailure(cleanup, async () => {
+          const current = await cleanup.store.get(activityId);
+          if (current?.syncId === syncId) {
+            delete current.syncId;
+            delete current.syncChanges;
+            await cleanup.store.put(current);
+          }
+          await cleanup.done;
+        });
+      } catch { /* Koneksi/kuota IndexedDB berubah. Penanda diganti pada sinkron berikutnya. */ }
+    }
+  };
+  const locks = navigator.locks;
+  const janji = (locks?.request ? locks.request(`aman-snapshot:${activityId}`, run) : run())
+    .finally(() => sinkronBerjalan.delete(key));
+  sinkronBerjalan.set(key, janji);
   return janji;
 }
 
-async function _syncSnapshot(activityId, userId, onProgress, { forceFull = false } = {}) {
-  if (!activityId || !userId) throw new Error("activityId dan userId wajib diisi");
-  await requestPersistentStorage();
+async function pastikanSinkron(tx, activityId, userId, syncId) {
+  const meta = await tx.objectStore(META_STORE).get(activityId);
+  if (!pemilikAktif(userId) || meta?.userId !== userId || meta.syncId !== syncId) {
+    throw hentikanSinkron();
+  }
+  return meta;
+}
 
-  const db = await getDB();
-  const meta = await db.get(META_STORE, activityId);
+async function tarikSnapshot({ db, activityId, userId, syncId, meta, onProgress, forceFull = false }) {
   // Delta only when the snapshot belongs to this user and is still fresh —
   // otherwise resync from scratch (also the different-user defense in depth;
   // the primary guard is ensureSnapshotOwner on login).
@@ -279,29 +319,29 @@ async function _syncSnapshot(activityId, userId, onProgress, { forceFull = false
     // percobaan berarti satu halaman bisa menahan sinkron ~3 menit dan bar
     // progresnya BEKU selama itu — petugas menyimpulkan macet lalu memulai
     // sinkron kedua. 20 dtk menahan paling lama ~63 dtk per halaman.
-    const r = await muatAndal(() => axios.get(
-      `${API}/assets/offline-snapshot?${params.toString()}`,
-      { timeout: TENGGAT_BAKA }));
+    const r = await muatAndal(() => {
+      if (!pemilikAktif(userId)) throw hentikanSinkron();
+      const token = localStorage.getItem("token");
+      return axios.get(`${API}/assets/offline-snapshot?${params.toString()}`, {
+        timeout: TENGGAT_BAKA,
+        ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+      });
+    });
     const { items = [], deleted_ids: deletedIds = [], requires_full_refresh: needsFull,
             next_cursor: nextCursor = "" } = r.data || {};
     total = r.data?.total ?? total;
-    if (lastSyncCursor === null) lastSyncCursor = r.data?.server_time || new Date().toISOString();
+    if (lastSyncCursor === null) {
+      lastSyncCursor = r.data?.server_time || new Date().toISOString();
+      if (Date.parse(lastSyncCursor) < Date.parse(meta?.lastSync)) throw hentikanSinkron();
+    }
 
     // A bulk delete happened since our cursor — tombstones don't carry ids
     // for it, so restart as a full sync (reconciles all deletes).
     if (needsFull && !fullSync) {
-      // Lewat fungsi DALAM, bukan pembungkus ber-penjaga: jalankan ini masih
-      // memegang slotnya sendiri, jadi memanggil pembungkus akan mengembalikan
-      // promise-nya sendiri dan menggantung selamanya.
-      return _syncSnapshot(activityId, userId, onProgress, { forceFull: true });
+      return tarikSnapshot({ db, activityId, userId, syncId, meta, onProgress, forceFull: true });
     }
 
-    // Apply tombstones (first delta page only carries them)
-    if (deletedIds.length) {
-      await deleteRows(db, activityId, deletedIds);
-    }
-
-    if (items.length) {
+    if (items.length || deletedIds.length) {
       const staged = [];
       for (const item of items) {
         const row = toSnapshotRow(item);
@@ -310,8 +350,13 @@ async function _syncSnapshot(activityId, userId, onProgress, { forceFull = false
       try {
         const tx = db.transaction(WRITE_STORES, "readwrite");
         await abortOnFailure(tx, async () => {
+          const latestMeta = await pastikanSinkron(tx, activityId, userId, syncId);
+          const changed = latestMeta.syncChanges;
+          await deleteRows(tx, deletedIds.filter(id => !Object.prototype.hasOwnProperty.call(changed, id)));
           for (const row of staged) {
+            if (changed[row.id] === "delete") continue;
             const lama = await tx.objectStore(ASSET_STORE).get(row.id);
+            if (changed[row.id] === "upsert" && lama && (versiBaris(row) || 0) <= (versiBaris(lama) || 0)) continue;
             const merged = gabungVersiBaris(lama, row);
             await tx.objectStore(ASSET_STORE).put(merged);
             await tx.objectStore(QUERY_STORE).put(projectQuery(merged));
@@ -340,103 +385,84 @@ async function _syncSnapshot(activityId, userId, onProgress, { forceFull = false
     if (!cursor) break;
   }
 
-  // Full sync: reconcile deletes — drop rows of this activity the server no
-  // longer returned (no tombstone log needed for this path). DILEWATI saat
-  // quotaHit: kita berhenti lebih awal, jadi banyak id sah belum masuk
-  // fetchedIds — mereka bukan "stale", menghapusnya justru mengecilkan cache.
-  if (fullSync && fetchedIds && !quotaHit) {
-    const existing = await db.getAllKeysFromIndex(ASSET_STORE, "by-activity", activityId);
-    const stale = existing.filter((id) => !fetchedIds.has(id));
-    if (stale.length) {
-      await deleteRows(db, activityId, stale);
-    }
-  }
-
-  const count = (await db.getAllKeysFromIndex(ASSET_STORE, "by-activity", activityId)).length;
-  // KURSOR DELTA hanya boleh maju bila SELURUH halaman berhasil ditulis.
-  //
-  // `lastSyncCursor` diisi dari `server_time` halaman PERTAMA. Bila kuota
-  // perangkat penuh di halaman ke-7, loop berhenti (`quotaHit`) — tetapi
-  // menuliskan kursor itu tetap berarti "kami sudah menarik semuanya sampai
-  // detik ini". Sinkron berikutnya berangkat sebagai delta `since=kursor`,
-  // sehingga baris yang belum sempat ditarik punya `updated_at < since` dan
-  // TIDAK PERNAH ikut lagi. Lubangnya permanen sampai TTL 7 hari habis —
-  // dan toast "kosongkan ruang lalu sinkron ulang" menyuruh pengguna
-  // melakukan hal yang justru tidak menyembuhkannya.
-  //
-  // Karena itu saat quotaHit kursornya DIPERTAHANKAN apa adanya. Bila belum
-  // pernah ada kursor (sinkron penuh pertama yang kandas), ia tetap kosong →
-  // sinkron berikutnya otomatis full, bukan delta.
-  const newMeta = {
-    activityId, userId, count,
-    versiProyeksi: quotaHit ? meta?.versiProyeksi : VERSI_PROYEKSI,
-    lastSync: quotaHit ? (meta?.lastSync || "") : lastSyncCursor,
-    disegarkanPada: new Date().toISOString(),
-  };
-  let metaTersimpan = newMeta;
+  // Rekonsiliasi dan metadata harus berhasil dalam transaksi yang sama.
+  // Kuota penuh ⇒ pertahankan kursor lama agar halaman yang gagal ditarik ulang.
+  let result = { count: meta?.count ?? 0, lastSync: meta?.lastSync || "", partial: true };
   try {
-    const tx = db.transaction(META_STORE, "readwrite");
-    await abortOnFailure(tx, async () => {
-      const latestMeta = await tx.store.get(activityId);
-      newMeta.revision = (Number(latestMeta?.revision) || 0) + 1;
-      newMeta.queryReady = !!latestMeta?.queryReady || (fullSync && !quotaHit);
-      newMeta.queryCursor = latestMeta?.queryCursor || null;
-      await tx.store.put(newMeta);
+    const tx = db.transaction(WRITE_STORES, "readwrite");
+    result = await abortOnFailure(tx, async () => {
+      const latestMeta = await pastikanSinkron(tx, activityId, userId, syncId);
+      const index = assetIndex(tx);
+      if (fullSync && !quotaHit) {
+        const existing = await index.getAllKeys(activityId);
+        const stale = existing.filter(id => !fetchedIds.has(id) && latestMeta.syncChanges[id] !== "upsert");
+        await deleteRows(tx, stale);
+      }
+      const count = await index.count(activityId);
+      const lastSync = quotaHit ? (meta?.lastSync || "") : lastSyncCursor;
+      await tx.objectStore(META_STORE).put({
+        activityId, userId, count, lastSync,
+        versiProyeksi: quotaHit ? meta?.versiProyeksi : VERSI_PROYEKSI,
+        disegarkanPada: new Date().toISOString(),
+        revision: (Number(latestMeta.revision) || 0) + 1,
+        queryReady: !!latestMeta.queryReady || (fullSync && !quotaHit),
+        queryCursor: latestMeta.queryCursor || null,
+      });
       await tx.done;
+      return { count, lastSync, partial: quotaHit };
     });
     invalidateQueryCache(activityId);
   } catch (e) {
-    // Meta ~beberapa byte; bila ini pun kena kuota, catat tanpa crash. Snapshot
-    // parsial tanpa meta baru akan dilayani berdasarkan meta lama (delta) atau
-    // dianggap absen (full) — tetap konsisten, tak rusak.
     if (!isQuotaExceeded(e)) throw e;
-    quotaHit = true;
-    metaTersimpan = meta || null; // yang benar-benar ada di disk: rekaman LAMA
   }
-  // Kembalikan kursor yang BENAR-BENAR tersimpan, bukan yang sempat dihitung —
-  // bar "Tersinkron pukul …" tidak boleh mengklaim kesegaran yang tak ada.
-  return { count, lastSync: metaTersimpan?.lastSync || "", partial: quotaHit };
+  return result;
 }
 
 /** Paged dashboard reader: cache IDs/statistics, fetch media only for the page. */
 export async function getSnapshotPage(activityId, { ownerId, kodeSatker = "", search = "", category = [],
   filters = {}, sort = "newest", page = 1, size = 50, pendingRevision = "", signal } = {}) {
-  if (!activityId) return null;
+  if (!activityId || !pemilikAktif(ownerId)) return null;
   listenForRevisions();
   const db = await getDB();
   const initialMeta = await db.get(META_STORE, activityId);
-  if (!initialMeta || isExpired(initialMeta) || (ownerId && initialMeta.userId !== ownerId)) return null;
+  if (!bolehBaca(initialMeta, ownerId)) return null;
   await ensureQueryIndex(db, activityId);
   for (let attempt = 0; attempt < 2; attempt++) {
     const meta = await db.get(META_STORE, activityId);
-    if (!meta || isExpired(meta) || (ownerId && meta.userId !== ownerId)) return null;
+    if (!bolehBaca(meta, ownerId)) return null;
     // Snapshot lama masih menyimpan baris lengkap. Saat filter baru aktif,
     // baca baris itu sampai sinkron daring mengisi ulang indeks ringan.
     const indeksSiap = meta.queryReady && (meta.versiProyeksi === VERSI_PROYEKSI || !perluProyeksiFilterDetail(filters));
+    const baca = (storeName, fn) => {
+      const tx = db.transaction([META_STORE, storeName], "readonly");
+      return abortOnFailure(tx, async () => {
+        const current = await tx.objectStore(META_STORE).get(activityId);
+        const result = bolehBaca(current, ownerId) ? await fn(tx.objectStore(storeName)) : [];
+        await tx.done;
+        return result;
+      });
+    };
     const source = {
-      keys: () => db.getAllKeysFromIndex(ASSET_STORE, "by-activity", activityId),
+      keys: () => baca(ASSET_STORE, store => store.index("by-activity").getAllKeys(activityId)),
       queryRows: indeksSiap ? async ids => {
         if (!ids.length) return [];
-        const rows = await db.getAllFromIndex(QUERY_STORE, "by-activity-id",
-          IDBKeyRange.bound([activityId, ids[0]], [activityId, ids[ids.length - 1]]));
+        const rows = await baca(QUERY_STORE, store => store.index("by-activity-id").getAll(
+          IDBKeyRange.bound([activityId, ids[0]], [activityId, ids[ids.length - 1]])));
         const selected = new Set(ids);
         return rows.filter(row => selected.has(row.id));
       } : undefined,
       rows: async ids => {
         if (!ids.length) return [];
-        const tx = db.transaction(ASSET_STORE, "readonly");
-        tx.done.catch(() => {});
-        const rows = await Promise.all(ids.map(id => tx.store.get(id)));
-        await tx.done;
+        const rows = await baca(ASSET_STORE, store => Promise.all(ids.map(id => store.get(id))));
         return rows.filter(row => row?.activity_id === activityId);
       },
     };
     const result = await queryHalamanSnapshot({ source, cache: queryCache,
-      scope: [ownerId || meta.userId, kodeSatker, activityId], meta,
+      scope: [ownerId, kodeSatker, activityId], meta,
       query: { search, category, filters, sort }, page, size, pendingRevision, signal, batchSize: 512 });
     const latestMeta = await db.get(META_STORE, activityId);
-    if (latestMeta?.userId === meta.userId && latestMeta?.revision === meta.revision &&
-      latestMeta?.lastSync === meta.lastSync && !isExpired(latestMeta)) return { ...result, meta: latestMeta };
+    if (bolehBaca(latestMeta, ownerId) && latestMeta.revision === meta.revision &&
+      latestMeta.lastSync === meta.lastSync) return { ...result, meta: latestMeta };
     queryCache.clear();
   }
   throw new Error("Data offline sedang diperbarui. Coba muat ulang daftar setelah sinkron selesai.");
@@ -447,13 +473,18 @@ export async function getSnapshotPage(activityId, { ownerId, kodeSatker = "", se
  * Returns null when no servable snapshot exists (absent OR past the 7-day
  * TTL — check isSnapshotExpired(await snapshotMeta(id)) to tell them apart).
  */
-export async function getSnapshotAssets(activityId) {
-  if (!activityId) return null;
+export async function getSnapshotAssets(activityId, ownerId) {
+  if (!activityId || !pemilikAktif(ownerId)) return null;
   try {
     const db = await getDB();
-    const meta = await db.get(META_STORE, activityId);
-    if (!meta || isExpired(meta)) return null; // TTL: expired = absent
-    const rows = await db.getAllFromIndex(ASSET_STORE, "by-activity", activityId);
+    const tx = db.transaction([META_STORE, ASSET_STORE], "readonly");
+    const rows = await abortOnFailure(tx, async () => {
+      const meta = await tx.objectStore(META_STORE).get(activityId);
+      const items = bolehBaca(meta, ownerId) ? await assetIndex(tx).getAll(activityId) : null;
+      await tx.done;
+      return items;
+    });
+    if (!rows || !pemilikAktif(ownerId)) return null;
     rows.sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
     return rows;
   } catch {
@@ -466,12 +497,10 @@ export async function getSnapshotAssets(activityId) {
  * change. No-ops unless a snapshot already exists for the activity, and
  * always strips non-projection fields (photos etc.) before writing.
  */
-export async function upsertSnapshotAsset(activityId, row) {
-  if (!activityId || !row?.id) return;
+export async function upsertSnapshotAsset(activityId, row, ownerId) {
+  if (!activityId || !row?.id || !pemilikAktif(ownerId)) return;
   try {
     const db = await getDB();
-    const meta = await db.get(META_STORE, activityId);
-    if (!meta) return; // no snapshot for this activity — nothing to keep fresh
     // BACA-GABUNG-TULIS, bukan ganti-buta (temuan audit G3 — tiga cacat
     // berakar di sini): (1) pemanggil sering hanya membawa POTONGAN baris
     // (PATCH edit luring; baris tak ketemu di daftar state karena galeri &
@@ -484,12 +513,14 @@ export async function upsertSnapshotAsset(activityId, row) {
     // yang sama lalu menimpa hasil satu sama lain (termasuk versi lebih baru).
     const tx = db.transaction(WRITE_STORES, "readwrite");
     await abortOnFailure(tx, async () => {
+      const meta = await tx.objectStore(META_STORE).get(activityId);
+      if (meta?.userId !== ownerId || !pemilikAktif(ownerId)) return tx.done;
       const lama = await tx.objectStore(ASSET_STORE).get(row.id);
       const dasar = lama && lama.activity_id === activityId ? lama : {};
       const clean = toSnapshotRow({ ...gabungVersiBaris(dasar, row), activity_id: activityId });
       await tx.objectStore(ASSET_STORE).put(clean);
       await tx.objectStore(QUERY_STORE).put(projectQuery(clean));
-      await bumpRevision(tx, activityId);
+      await bumpRevision(tx, activityId, { id: row.id, type: "upsert" });
       await tx.done;
     });
     invalidateQueryCache(activityId);
@@ -500,32 +531,39 @@ export async function upsertSnapshotAsset(activityId, row) {
 
 /** Hapus SATU baris dari snapshot (setelah aset dihapus) agar reload offline
  *  tidak menampilkan aset yang sudah tidak ada. */
-export async function removeSnapshotAsset(activityId, id) {
-  if (!activityId || !id) return;
+export async function removeSnapshotAsset(activityId, id, ownerId) {
+  if (!activityId || !id || !pemilikAktif(ownerId)) return;
   try {
     const db = await getDB();
-    const meta = await db.get(META_STORE, activityId);
-    if (!meta) return;
-    await deleteRows(db, activityId, [id]);
+    const tx = db.transaction(WRITE_STORES, "readwrite");
+    await abortOnFailure(tx, async () => {
+      const meta = await tx.objectStore(META_STORE).get(activityId);
+      if (meta?.userId !== ownerId || !pemilikAktif(ownerId)) return tx.done;
+      const row = await tx.objectStore(ASSET_STORE).get(id);
+      if (row?.activity_id === activityId) await deleteRows(tx, [id]);
+      // GET yang masih berjalan mungkin sudah membawa id yang belum ada di cache.
+      await bumpRevision(tx, activityId, { id, type: "delete" });
+      await tx.done;
+    });
+    invalidateQueryCache(activityId);
   } catch {
     // best-effort — TTL akan membereskan bila gagal
   }
 }
 
 /** Remove one activity's snapshot (rows + meta). */
-export async function clearSnapshot(activityId) {
-  if (!activityId) return;
+export async function clearSnapshot(activityId, ownerId) {
+  if (!activityId || !pemilikAktif(ownerId)) return;
   invalidateQueryCache(activityId);
   try {
     const db = await getDB();
-    const keys = await db.getAllKeysFromIndex(ASSET_STORE, "by-activity", activityId);
     const tx = db.transaction(WRITE_STORES, "readwrite");
     await abortOnFailure(tx, async () => {
-      for (const id of keys) {
-        tx.objectStore(ASSET_STORE).delete(id);
-        tx.objectStore(QUERY_STORE).delete(id);
-      }
-      tx.objectStore(META_STORE).delete(activityId);
+      const store = tx.objectStore(META_STORE);
+      const meta = await store.get(activityId);
+      if (!pemilikAktif(ownerId) || meta?.userId !== ownerId) return tx.done;
+      await deleteRows(tx, await assetIndex(tx).getAllKeys(activityId));
+      await store.delete(activityId);
       await tx.done;
     });
   } catch {
@@ -556,14 +594,23 @@ export async function clearAllSnapshots() {
  * shared device. Same-user re-login keeps the cache (field data protection).
  */
 export async function ensureSnapshotOwner(userId) {
-  if (!userId) return;
+  if (!pemilikAktif(userId)) return;
   try {
     const db = await getDB();
-    const metas = await db.getAll(META_STORE);
-    if (metas.some((m) => m?.userId && m.userId !== userId)) {
-      await clearAllSnapshots();
-    }
+    const tx = db.transaction(WRITE_STORES, "readwrite");
+    await abortOnFailure(tx, async () => {
+      const store = tx.objectStore(META_STORE);
+      const metas = await store.getAll();
+      if (!pemilikAktif(userId)) return tx.done;
+      for (const meta of metas) {
+        if (meta.userId === userId) continue;
+        await deleteRows(tx, await assetIndex(tx).getAllKeys(meta.activityId));
+        await store.delete(meta.activityId);
+      }
+      await tx.done;
+    });
+    invalidateQueryCache();
   } catch {
-    // ignore
+    // Cache tanpa pemilik yang cocok tetap tertutup bagi pembaca.
   }
 }

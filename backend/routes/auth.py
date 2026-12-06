@@ -9,7 +9,10 @@ from pymongo.errors import DuplicateKeyError
 from db import db
 from models import UserCreate, UserLogin, UserResponse, TokenResponse, OTPRequest, OTPVerify
 from preferensi_kamera import normalkan as normalkan_preferensi_kamera
-from auth_utils import hash_password, verify_password, verify_password_dummy, create_token, create_media_token, get_current_user
+from auth_utils import (
+    hash_password, verify_password, verify_password_dummy, create_token,
+    create_media_token, get_current_user, pastikan_akun_dapat_masuk,
+)
 from bootstrap_state import (COLLECTION_NAME as BOOTSTRAP_STATE_COLLECTION,
                              STATE_ID as BOOTSTRAP_STATE_ID)
 import hmac
@@ -545,8 +548,7 @@ async def login(request: Request, credentials: UserLogin):
         await db.users.update_one({"id": user["id"]}, {"$set": set_fields})
         raise HTTPException(status_code=401, detail="Username atau password salah")
 
-    if not user.get("is_active", True):
-        raise HTTPException(status_code=403, detail="Akun Anda telah dinonaktifkan. Hubungi administrator.")
+    pastikan_akun_dapat_masuk(user)
 
     # Sertakan sesi_epoch user pada token (AUTH-C): reset/ubah password akan
     # menaikkan epoch → token yang diterbitkan kini otomatis gugur. Guard nilai

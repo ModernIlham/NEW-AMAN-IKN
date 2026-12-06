@@ -11,6 +11,18 @@ from shared_utils import kode_satker_user, scope_query_field_satker
 logger = logging.getLogger(__name__)
 users_router = APIRouter()
 
+
+def _keadaan_akun(user: dict) -> dict:
+    # Tolak perubahan berdasarkan otorisasi yang sudah basi, misalnya dua
+    # admin satker sedang mengikat atau mengubah pendaftar yang sama.
+    return {k: user.get(k) for k in ("id", "kode_satker", "role", "is_active")}
+
+
+async def _ubah_akun(user: dict, fields: dict) -> None:
+    res = await db.users.update_one(_keadaan_akun(user), {"$set": fields})
+    if not res.matched_count:
+        raise HTTPException(status_code=409, detail="Akun berubah. Muat ulang daftar pengguna dan coba lagi.")
+
 # ============================================================================
 # USER MANAGEMENT (admin only)
 # ============================================================================
@@ -40,8 +52,10 @@ async def get_all_users(admin_id: str = "", _admin: dict = Depends(require_admin
         # empuk, padahal mengelolanya sudah 403 (pastikan_kelola_akun).
         # Akun BARU tanpa ikatan (role viewer) tetap tampil agar bisa
         # di-onboard.
-        _q = {"$and": [_q, {"$nor": [{"role": "admin",
-                                      "kode_satker": {"$in": ["", None]}}]}]}
+        _q = {"$and": [_q, {"$or": [
+            {"kode_satker": kode_satker_user(_admin)},
+            {"kode_satker": {"$in": ["", None]}, "role": {"$ne": "admin"}, "is_active": False},
+        ]}]}
     users = await db.users.find(_q, {"_id": 0, "password": 0}).to_list(100)
     now = datetime.now(timezone.utc)
     for u in users:
@@ -74,8 +88,16 @@ async def toggle_user_active(user_id: str, admin_id: str = "", _admin: dict = De
     pastikan_kelola_akun(_admin, user)  # isolasi satker (REVIEW-9 R9)
 
     current_active = user.get("is_active", True)
-    await db.users.update_one({"id": user_id}, {"$set": {"is_active": not current_active}})
-    return {"message": f"User {'dinonaktifkan' if current_active else 'diaktifkan'}", "is_active": not current_active}
+    kode = kode_satker_user(user)
+    fields = {"is_active": not current_active}
+    if not current_active and not kode and user.get("role") != "admin":
+        kode = kode_satker_user(_admin)
+        if not kode:
+            raise HTTPException(status_code=400, detail="Pilih satker untuk akun ini sebelum mengaktifkannya.")
+        fields["kode_satker"] = kode
+    await _ubah_akun(user, fields)
+    return {"message": f"User {'dinonaktifkan' if current_active else 'diaktifkan'}",
+            "is_active": not current_active, "kode_satker": kode}
 
 @users_router.put("/users/{user_id}/change-password")
 async def change_user_password(user_id: str, data: dict, _admin: dict = Depends(require_admin)):
@@ -100,7 +122,7 @@ async def change_user_password(user_id: str, data: dict, _admin: dict = Depends(
         epoch_baru = int(user.get("sesi_epoch") or 0) + 1
     except (TypeError, ValueError):
         epoch_baru = 1
-    await db.users.update_one({"id": user_id}, {"$set": {"password": hashed, "sesi_epoch": epoch_baru}})
+    await _ubah_akun(user, {"password": hashed, "sesi_epoch": epoch_baru})
     return {"message": "Password berhasil diubah"}
 
 @users_router.put("/users/{user_id}/update-name")
@@ -115,7 +137,7 @@ async def update_user_name(user_id: str, data: UserUpdate, admin_id: str = "", _
     if not new_name:
         raise HTTPException(status_code=400, detail="Nama tidak boleh kosong")
     
-    await db.users.update_one({"id": user_id}, {"$set": {"name": new_name}})
+    await _ubah_akun(user, {"name": new_name})
     return {"message": "Nama berhasil diubah", "name": new_name}
 
 @users_router.delete("/users/{user_id}")
@@ -129,7 +151,9 @@ async def delete_user(user_id: str, admin_id: str = "", _admin: dict = Depends(r
         raise HTTPException(status_code=404, detail="User tidak ditemukan")
     pastikan_kelola_akun(_admin, user)  # isolasi satker (REVIEW-9 R9)
 
-    await db.users.delete_one({"id": user_id})
+    res = await db.users.delete_one(_keadaan_akun(user))
+    if not res.deleted_count:
+        raise HTTPException(status_code=409, detail="Akun berubah. Muat ulang daftar pengguna dan coba lagi.")
     return {"message": "User berhasil dihapus"}
 
 @users_router.put("/users/{user_id}/satker")
@@ -151,7 +175,7 @@ async def set_user_satker(user_id: str, data: dict, _admin: dict = Depends(requi
     satkernya."""
     kode = str(data.get("kode_satker") or "").strip()
     user = await db.users.find_one(
-        {"id": user_id}, {"_id": 0, "id": 1, "role": 1, "kode_satker": 1})
+        {"id": user_id}, {"_id": 0, "id": 1, "role": 1, "kode_satker": 1, "is_active": 1})
     if not user:
         raise HTTPException(status_code=404, detail="User tidak ditemukan")
     if not is_super_admin(_admin):
@@ -162,6 +186,8 @@ async def set_user_satker(user_id: str, data: dict, _admin: dict = Depends(requi
                 detail=("Admin satker hanya dapat mengikat akun ke satkernya "
                         "sendiri — melepas ikatan (lintas-satker) khusus "
                         "super-admin pusat"))
+    if not kode and user.get("role") != "admin":
+        raise HTTPException(status_code=400, detail="Akun operator dan viewer wajib terikat satker.")
     if kode:
         from auth_utils import _satker_terdaftar
         ada = await _satker_terdaftar(kode, database=db)
@@ -169,7 +195,7 @@ async def set_user_satker(user_id: str, data: dict, _admin: dict = Depends(requi
             raise HTTPException(
                 status_code=400,
                 detail=f"Satker {kode} belum terdaftar di Master Satker — daftarkan dulu")
-    await db.users.update_one({"id": user_id}, {"$set": {"kode_satker": kode}})
+    await _ubah_akun(user, {"kode_satker": kode})
     return {"message": ("User diikat ke satker " + kode) if kode
             else "User dilepas dari ikatan satker (lintas-satker)",
             "kode_satker": kode}
@@ -205,7 +231,10 @@ async def change_user_role(user_id: str, data: dict, _admin: dict = Depends(requ
             status_code=400,
             detail=("Ikat akun ini ke satker Anda dulu sebelum dijadikan admin "
                     "— admin tanpa ikatan satker berarti super-admin pusat"))
+    if (new_role != "admin" and user.get("is_active", True)
+            and not kode_satker_user(user)):
+        raise HTTPException(status_code=400, detail="Ikat akun ini ke satker sebelum mengubah perannya.")
 
-    await db.users.update_one({"id": user_id}, {"$set": {"role": new_role}})
+    await _ubah_akun(user, {"role": new_role})
     return {"message": f"Role user diubah menjadi {new_role}", "role": new_role}
 

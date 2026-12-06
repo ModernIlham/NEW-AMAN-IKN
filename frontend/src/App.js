@@ -94,7 +94,7 @@ const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 // dari super-admin pusat (lihat isSuperAdminPusat). Penyegaran ini juga
 // menangkap perubahan peran/ikatan satker oleh admin sejak login terakhir.
 // Gagal jaringan (offline lapangan) diabaikan: sesi tersimpan tetap dipakai.
-async function segarkanIdentitas(token, setUser) {
+async function segarkanIdentitas(token, setUser, tolakSesi) {
   try {
     const r = await axios.get(`${process.env.REACT_APP_BACKEND_URL}/api/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -115,14 +115,19 @@ async function segarkanIdentitas(token, setUser) {
     // ketika admin satker keliru diberi pemilih itu jangan ikut terkirim.
     if (!isSuperAdminPusat(gabung)) localStorage.removeItem('satker_aktif');
     setUser(gabung);
-  } catch {
-    /* offline / server tak terjangkau — pakai sesi tersimpan */
+  } catch (error) {
+    const status = error?.response?.status;
+    if ((status === 401 || status === 403) && localStorage.getItem("token") === token) {
+      tolakSesi(error?.response?.data?.detail || "Sesi Anda telah berakhir. Silakan login kembali.", status);
+    }
+    // Koneksi yang putus tetap bisa memakai sesi tersimpan.
   }
 }
 
 function InternalApp() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const tokenTab = useRef("");
   const { dark, toggle: toggleDark } = useDarkMode();
 
   // Deteksi versi baru pasca-deploy: pengguna diberi tombol "Muat Ulang"
@@ -143,14 +148,26 @@ function InternalApp() {
   // expired session resumes in the same activity after re-login (the manual
   // Keluar button clears it separately in DashboardPage).
   const forceLogout = useCallback((message) => {
-    const hadSession = !!localStorage.getItem('token');
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-    // Satker Aktif jangan bocor ke sesi berikutnya di peramban bersama.
-    localStorage.removeItem('satker_aktif');
+    const token = tokenTab.current;
+    const milikTab = token && localStorage.getItem('token') === token;
+    if (milikTab) {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      localStorage.removeItem('satker_aktif');
+    }
+    tokenTab.current = "";
     setUser(null);
-    if (hadSession && message) toast.error(message, { duration: 6000 });
+    if (milikTab && message) toast.error(message, { duration: 6000 });
   }, []);
+
+  useEffect(() => {
+    const cekSesiTab = (event) => {
+      if (event.key !== null && event.key !== "token") return;
+      if (tokenTab.current && tokenTab.current !== localStorage.getItem("token")) forceLogout();
+    };
+    window.addEventListener("storage", cekSesiTab);
+    return () => window.removeEventListener("storage", cekSesiTab);
+  }, [forceLogout]);
 
   // Global axios interceptor: auto-attach JWT bearer token to every request.
   // Previously only specific call-sites (heartbeat, login) sent the token,
@@ -172,8 +189,8 @@ function InternalApp() {
     // dan nilai per-request selalu menang atas default ini.
     axios.defaults.timeout = TENGGAT_BAKA;
     const id = axios.interceptors.request.use(config => {
-      const token = localStorage.getItem('token');
-      if (token && !config.headers.Authorization) {
+      const token = tokenTab.current;
+      if (!config.headers.Authorization && token && token === localStorage.getItem('token')) {
         config.headers.Authorization = `Bearer ${token}`;
       }
       // "Satker Aktif" super-admin (act-as): backend menyuntikkan kode ini
@@ -193,7 +210,10 @@ function InternalApp() {
         // /ttd/tandatangan & /ttd/verifikasi dipakai TAMU e-sign (token link,
         // bukan sesi) — 401 di sana berarti link invalid/kedaluwarsa, BUKAN
         // sesi berakhir; jangan paksa logout user yang kebetulan login.
-        if (status === 401 && !url.includes('/auth/')
+        const token = tokenTab.current;
+        if (status === 401 && token && token === localStorage.getItem("token") &&
+            error.config?.headers?.Authorization === `Bearer ${token}`
+            && !url.includes('/auth/')
             && !url.includes('/ttd/tandatangan') && !url.includes('/ttd/verifikasi')
             && !url.includes('/ttd/olah-foto')
             && !url.includes('/peta/kolaborasi')) {
@@ -231,8 +251,8 @@ function InternalApp() {
 
   // Heartbeat for online/offline tracking
   const sendHeartbeat = useCallback(async () => {
-    const token = localStorage.getItem('token');
-    if (!token) return;
+    const token = tokenTab.current;
+    if (!token || token !== localStorage.getItem("token")) return;
     try {
       await axios.post(`${BACKEND_URL}/api/auth/heartbeat`, {}, {
         headers: { Authorization: `Bearer ${token}` }
@@ -260,8 +280,14 @@ function InternalApp() {
     
     if (token && userData) {
       try {
-        setUser(JSON.parse(userData));
-        segarkanIdentitas(token, setUser);
+        const akun = JSON.parse(userData);
+        tokenTab.current = token;
+        setUser(akun);
+        ensureSnapshotOwner(akun?.id);
+        segarkanIdentitas(token, setUser, (message, status) => {
+          forceLogout(message);
+          if (status === 403) clearAllSnapshots();
+        });
       } catch (error) {
         console.error("Error parsing user data:", error);
         localStorage.removeItem('token');
@@ -270,7 +296,7 @@ function InternalApp() {
       }
     }
     setLoading(false);
-  }, []);
+  }, [forceLogout]);
 
   const [showInfo, setShowInfo] = useState(false);
   // "Rumah modul" Siklus BMN: login mendarat di Beranda Modul; masuk ke
@@ -296,9 +322,10 @@ function InternalApp() {
     // previous user's cached offline snapshot — wipe it before the new
     // session starts. Same-user re-login keeps the cache (best-effort async;
     // the snapshot lib also refuses to delta-sync across user ids).
-    ensureSnapshotOwner(userData?.id);
+    tokenTab.current = token;
     localStorage.setItem('token', token);
     localStorage.setItem('user', JSON.stringify(userData));
+    ensureSnapshotOwner(userData?.id);
     // Token media (30 hari) menstabilkan URL <img> antar login sehingga cache
     // foto browser tetap hidup. PERTAHANKAN yang lama bila masih milik user
     // yang sama & masih segar (>7 hari) — mengganti token = URL berubah =
@@ -332,14 +359,15 @@ function InternalApp() {
   // list (field data protection); it stays scoped to their userId and expires
   // via the 7-day TTL anyway.
   const handleLogout = () => {
-    clearAllSnapshots();
     // Logout EKSPLISIT (perangkat berbagi): cabut juga token media agar tidak
     // ada akses baca foto tersisa. Auto-logout (401/idle) sengaja MEMBIARKAN
     // token media hidup supaya cache foto surveyor tak ter-bust tiap hari.
-    localStorage.removeItem('media_token');
+    const milikTab = tokenTab.current && tokenTab.current === localStorage.getItem("token");
+    if (milikTab) localStorage.removeItem('media_token');
     sessionStorage.removeItem('aman_module');
     setModuleChosen(false);
     forceLogout();
+    if (milikTab) clearAllSnapshots();
   };
 
   // Halaman Referensi Kodefikasi (perkakas Penatausahaan dari Beranda Modul)

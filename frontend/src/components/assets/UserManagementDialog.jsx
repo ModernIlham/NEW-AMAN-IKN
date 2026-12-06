@@ -54,7 +54,7 @@ const UserRow = ({ user, isSelf, adminId, onRefresh, onUpdateLocalUser, satkerLi
       await axios.put(`${API}/users/${user.id}/toggle-active?admin_id=${adminId}`);
       toast.success(inactive ? "Diaktifkan" : "Dinonaktifkan");
       onRefresh();
-    } catch { toast.error("Gagal"); }
+    } catch (e) { toast.error(getApiError(e, "Gagal mengubah status akun")); }
     setBusy(false);
   };
 
@@ -64,7 +64,7 @@ const UserRow = ({ user, isSelf, adminId, onRefresh, onUpdateLocalUser, satkerLi
       await axios.put(`${API}/users/${user.id}/change-role`, { new_role: r });
       toast.success(`Role → ${ROLES[r]?.label}`);
       onRefresh();
-    } catch { toast.error("Gagal"); }
+    } catch (e) { toast.error(getApiError(e, "Gagal mengubah peran")); }
   };
 
   const chgSatker = async (kode) => {
@@ -270,7 +270,9 @@ const UserRow = ({ user, isSelf, adminId, onRefresh, onUpdateLocalUser, satkerLi
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__semua__" className="text-xs">Semua satker</SelectItem>
+                  <SelectItem value="__semua__" disabled={role !== "admin"} className="text-xs">
+                    {role === "admin" ? "Semua satker" : "Belum terikat"}
+                  </SelectItem>
                   {satkerList.map(s => (
                     <SelectItem key={s.kode_satker} value={s.kode_satker} className="text-xs">
                       {s.kode_satker} — {s.nama_satker}
