@@ -156,7 +156,12 @@ code, kbd, .font-mono {
 }
 .animate-fade-in { animation: fadeIn 0.2s ease-out; }
 
-/* Login background pattern */
+.login-branding {
+  background-color: #0f172a;
+  background-image: radial-gradient(ellipse at top right, #144346, transparent 70%);
+}
+
+/* Pola latar halaman galat */
 .login-pattern {
   background-image: 
     linear-gradient(30deg, #1e293b 12%, transparent 12.5%, transparent 87%, #1e293b 87.5%, #1e293b),

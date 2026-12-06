@@ -30,7 +30,7 @@ import { HalamanLazy } from "@/components/BatasGalat";
 // LAZY LOADED PAGES - Code Splitting
 // Each page becomes a separate chunk, loaded only when needed
 // ============================================================================
-const LoginPage = lazy(() => import("./pages/LoginPage"));
+const LoginPage = lazy(() => import(/* webpackChunkName: "login-page" */ "./pages/LoginPage"));
 const HalamanGalat = lazy(() => import("./pages/HalamanGalat"));
 const Halaman403Lazy = lazy(() => import("./pages/HalamanGalat").then((m) => ({ default: m.Halaman403 })));
 const DashboardPage = lazy(() => import(/* webpackChunkName: "asset-dashboard" */ "./pages/DashboardPage"));
