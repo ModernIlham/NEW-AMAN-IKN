@@ -1,5 +1,5 @@
 import { useState, useRef } from "react";
-import { Package, Mail, Lock, ArrowRight, Loader2, Eye, EyeOff, User, ShieldCheck, RotateCcw, Layers, MapPinned, WifiOff, PenLine, Building2 } from "lucide-react";
+import { Package, Mail, Lock, ArrowRight, Check, Loader2, Eye, EyeOff, User, ShieldCheck, RotateCcw, Layers, MapPinned, WifiOff, PenLine, Building2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -9,13 +9,6 @@ import { getApiError } from "@/lib/utils";
 import { useTripleClick } from "@/hooks/useTripleClick";
 import { AssistedPasswordConfirmationField } from "@/components/ui/assisted-password-confirmation";
 import { galatPassword, statusSyaratPassword } from "@/lib/passwordRules";
-import { KataBerganti } from "@/components/ui/animated-hero";
-import InteractiveHoverButton from "@/components/ui/interactive-hover-button";
-import { LiquidEffectAnimation } from "@/components/ui/liquid-effect-animation";
-
-// Kata yang bergantian pada judul panel kiri. Semuanya menyifati hal yang sama
-// — pengelolaan BMN — dari sudut berbeda, bukan sekadar sinonim berjajar.
-const SIFAT_JUDUL = ["Terpadu", "Terlacak", "Terhubung", "Tepercaya", "Tuntas"];
 
 // Kemampuan yang BENAR-BENAR ada hari ini. Daftar lama masih menyebut "CRUD
 // lengkap dengan foto" dan "Import data massal via CSV" — deskripsi aplikasi
@@ -271,29 +264,9 @@ export default function LoginPage({ onLogin, onShowInfo }) {
   return (
     <div className="min-h-screen flex" data-testid="login-page">
       {/* Left Panel - Branding */}
-      <div className="hidden lg:flex lg:w-1/2 bg-slate-900 login-pattern relative overflow-hidden">
-        {/* Permukaan air di belakang tulisan. Kanvas LOKAL — lihat catatan
-            panjang di `liquid-effect-animation.jsx` soal kenapa skrip CDN
-            versi contohnya tidak dipakai di layar yang menerima kata sandi. */}
-        <div className="absolute inset-0 z-0">
-          <LiquidEffectAnimation />
-        </div>
-        {/* Peredup. Permukaan logam cair itu memantulkan cahaya terang dan
-            bergerak terus, jadi tanpa lapisan ini kontras tulisan berubah-ubah
-            mengikuti riak — kadang jelas, kadang nyaris hilang. Gradiennya
-            berat di kiri (tempat teks) dan hampir bening di kanan, supaya
-            efeknya tetap terlihat utuh di sisi yang kosong.
-            `pointer-events-none` wajib: lapisan ini menutupi seluruh panel dan
-            tanpa itu ia menadah kursor, sehingga cairannya berhenti bereaksi. */}
-        <div
-          className="pointer-events-none absolute inset-0 z-[1] bg-gradient-to-r from-slate-950/85 via-slate-950/60 to-slate-950/20"
-          aria-hidden="true"
-        />
-        {/* `pointer-events-none` supaya sentuhan/kursor menembus ke kanvas dan
-            melahirkan riak di seluruh panel; hanya logo yang menadah klik
-            (pintu tersembunyi ke halaman Info). */}
-        <div className="pointer-events-none relative z-10 flex flex-col justify-between p-12 w-full">
-          <div className={`pointer-events-auto flex items-center gap-3 w-fit ${onShowInfo ? "cursor-pointer" : ""}`} data-testid="login-logo" {...logoProps}>
+      <div className="hidden lg:flex lg:w-1/2 login-branding" data-testid="login-branding">
+        <div className="flex flex-col justify-between p-12 w-full">
+          <div className={`flex items-center gap-3 w-fit ${onShowInfo ? "cursor-pointer" : ""}`} data-testid="login-logo" {...logoProps}>
             <div className="w-10 h-10 bg-gradient-to-br from-teal-600 to-teal-700 rounded-lg flex items-center justify-center shadow-elev-2">
               <Package className="w-6 h-6 text-white" />
             </div>
@@ -305,9 +278,7 @@ export default function LoginPage({ onLogin, onShowInfo }) {
           <div className="space-y-6 max-w-lg">
             <h1 className="text-4xl xl:text-5xl font-bold text-white leading-tight">
               Pengelolaan BMN yang
-              {/* Tinggi baris dijaga komponennya sendiri (salinan tak terlihat
-                  kata terpanjang), jadi barisnya tak berkedut saat berganti. */}
-              <KataBerganti kata={SIFAT_JUDUL} className="text-teal-300" />
+              <span className="block text-teal-300">Terpadu</span>
             </h1>
             <p className="text-slate-300 text-lg">
               Satu pintu untuk seluruh daur hidup Barang Milik Negara — dari
@@ -437,16 +408,21 @@ export default function LoginPage({ onLogin, onShowInfo }) {
                   tombol: "Berhasil" hanya muncul setelah server benar-benar
                   menjawab, dan itu jendela nyata — `onLogin` masih harus
                   memuat potongan dasbor sebelum halaman berganti. */}
-              <InteractiveHoverButton
+              <Button
                 type="submit"
-                disabled={loading}
-                status={sukses ? "success" : loading ? "loading" : "idle"}
-                text={isLogin ? "Masuk" : "Daftar"}
-                loadingText={isLogin ? "Memeriksa..." : "Mengirim OTP..."}
-                successText={isLogin ? "Berhasil masuk" : "OTP terkirim"}
-                className="h-11"
+                disabled={loading || sukses}
+                aria-busy={loading}
+                className="h-11 w-full rounded-full gap-2 bg-teal-700 text-white hover:bg-teal-800 transition-none"
                 data-testid="submit-button"
-              />
+              >
+                {sukses ? (
+                  <><Check className="h-4 w-4" aria-hidden="true" />{isLogin ? "Berhasil masuk" : "OTP terkirim"}</>
+                ) : loading ? (
+                  isLogin ? "Memeriksa..." : "Mengirim OTP..."
+                ) : (
+                  <>{isLogin ? "Masuk" : "Daftar"}<ArrowRight className="h-4 w-4" aria-hidden="true" /></>
+                )}
+              </Button>
             </form>
 
             {isLogin && !reset && (

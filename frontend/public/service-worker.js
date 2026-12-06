@@ -204,7 +204,7 @@ self.addEventListener('fetch', event => {
       const timeout = setTimeout(() => controller.abort(), 4000);
       let response, failure;
       try {
-        response = await fetch(request, { signal: controller.signal });
+        response = await fetch(request, { signal: controller.signal, cache: 'no-store' });
         if (response.status < 500) {
           if (await validShell(response)) lifetime(event, storePublic('/index.html', response.clone(), true));
           return response;

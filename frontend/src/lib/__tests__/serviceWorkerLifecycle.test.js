@@ -68,6 +68,17 @@ test("HTML rilis baru tidak merusak fallback offline rilis worker yang masih ber
   expect(await (await w.request("/", "navigate")).text()).toContain(b.main);
   e.offline(true); expect(await (await w.request("/", "navigate")).text()).toContain(a.main);
 });
+test("navigasi login melewati cache HTTP dan tetap bisa memakai shell lokal ketika offline", async () => {
+  const e = env(), a = release("aaa"), w = await start(e, a), b = release("bbb");
+  e.serve(b);
+  e.fetch.mockImplementationOnce(async (_request, options) =>
+    (e.network.get(keyOf("/index.html")) && options.cache === "no-store"
+      ? e.network.get(keyOf("/index.html"))
+      : await e.caches.match("/index.html")).clone());
+  expect(await (await w.request("/login", "navigate")).text()).toContain(b.main);
+  e.offline(true);
+  expect(await (await w.request("/login", "navigate")).text()).toContain(a.main);
+});
 test("navigasi memakai shell lokal ketika server mengirim 503 atau tidak menjawab", async () => {
   const e = env(), a = release("aaa"), w = await start(e, a);
   e.network.set(keyOf("/"), new Reply("Maintenance", { status: 503 }));

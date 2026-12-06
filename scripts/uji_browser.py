@@ -324,6 +324,13 @@ def run(args):
             "height": 1000, "deviceScaleFactor": 1, "mobile": False})
         browser.call("Page.navigate", {"url": frontend})
         report["stage"] = "login"
+        browser.wait("Boolean(document.querySelector('[data-testid=login-form]'))")
+        assert browser.js("""(() => {
+            const panel = document.querySelector('[data-testid=login-branding]');
+            return panel && getComputedStyle(panel).backgroundImage.includes('radial-gradient') &&
+                !panel.querySelector('canvas') && panel.getAnimations({subtree:true}).length === 0;
+        })()"""), "Latar dan judul login harus statis"
+        report["checks"].append("login_branding_static")
         browser.input(testid("username-input"), account["username"])
         browser.input(testid("password-input"), account["password"])
         browser.click(testid("submit-button"))

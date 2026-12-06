@@ -16,7 +16,10 @@ function manifestRilis(compilation) {
   const entry = (compilation.entrypoints.get("main")?.getFiles() || []).filter(staticFile).map(file => `/${file}`);
   const main = entry.find(file => /\/main\.[A-Za-z0-9]+\.js$/.test(file));
   if (!main) throw new Error("Entrypoint main untuk rilis luring tidak ditemukan.");
-  const critical = [...new Set([...entry, ...groupFiles(compilation, "asset-dashboard"), ...groupFiles(compilation, "module-home"), ...berkasLightbox(compilation)])].sort();
+  const critical = [...new Set([
+    ...entry, ...groupFiles(compilation, "login-page"), ...groupFiles(compilation, "asset-dashboard"),
+    ...groupFiles(compilation, "module-home"), ...berkasLightbox(compilation),
+  ])].sort();
   if (assets.length > 500 || critical.some(file => !assets.includes(file))) throw new Error("Manifest rilis tidak lengkap atau melebihi 500 berkas.");
   // Hash final assets, bukan waktu build: build identik memakai identitas identik.
   const integrity = Object.fromEntries(assets.map(file => {
