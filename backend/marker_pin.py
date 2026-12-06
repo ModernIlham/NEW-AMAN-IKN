@@ -84,55 +84,99 @@ BAWAAN = {"v": 1, "mode": "icon", "icon": "package", "text": "A", "image": "",
           "strokeWidth": 1, "iconColor": "#0f172a"}
 
 
-TIANG_RAMBU = ("tunggal", "f", "kupu", "gawang")
+TIANG_RAMBU = ("tunggal", "f", "gawang")
+BATAS_JSON_RAMBU = 30000
+BATAS_GAMBAR_RAMBU = 5000
+BENTUK_RAMBU = (
+    "lingkaran", "kotak", "mendatar", "tegak", "wajik", "segitiga", "segitiga-terbalik",
+    "segi-lima", "segi-enam", "segi-delapan", "silang", "panah",
+)
+HURUF_PAPAN = ("standar", "tebal", "sempit", "monospace")
 DAUN_RAMBU = (
     "bahaya", "stop", "prioritas", "masuk", "parkir_larangan", "kecepatan_40",
     "lurus", "parkir", "fasilitas", "jurusan", "nama_jalan", "wisata",
 )
 
 
+def _baca_png(data, batas):
+    if not isinstance(data, str) or not data.startswith(AWAL_PNG):
+        raise ValueError("Gambar marker harus PNG standar 64×64")
+    try:
+        blob = base64.b64decode(data[len(AWAL_PNG):], validate=True)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("Isi gambar marker tidak valid") from exc
+    if len(blob) > batas or not blob.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError(f"Gambar marker harus PNG maksimal {batas // 1000} KB")
+    return blob
+
+
 def _normalisasi_rambu(raw):
-    if set(raw) - {"v", "mode", "tiang", "lengan", "penyangga", "daun"}:
+    if set(raw) - {"v", "mode", "tiang", "susunan", "lengan", "penyangga", "daun"}:
         raise ValueError("Properti marker rambu tidak dikenal")
-    tiang = raw.get("tiang")
+    lama = raw.get("tiang") == "kupu"
+    tiang = "tunggal" if lama else raw.get("tiang")
+    susunan = "kupu" if lama else raw.get("susunan", "standar")
     lengan = raw.get("lengan", "kanan")
     penyangga = raw.get("penyangga", 2)
     if type(raw.get("v")) is not int or raw["v"] != 1 or tiang not in TIANG_RAMBU:
         raise ValueError("Jenis tiang rambu tidak valid")
-    if lengan not in ("kiri", "kanan") or type(penyangga) is not int or penyangga not in (2, 3, 4):
+    if (susunan not in ("standar", "kupu") or lengan not in ("kiri", "kanan")
+            or type(penyangga) is not int or penyangga not in (2, 3, 4)):
         raise ValueError("Susunan tiang rambu tidak valid")
     daun = raw.get("daun")
     if not isinstance(daun, list) or not 1 <= len(daun) <= 2:
-        raise ValueError("Catat satu atau dua daun rambu per tiang")
+        raise ValueError("Catat satu atau dua daun rambu per aset")
     bersih = []
     for item in daun:
-        if not isinstance(item, dict) or set(item) - {"jenis", "papan"}:
+        if not isinstance(item, dict) or set(item) - {
+            "jenis", "bentuk", "papan", "gambar", "gambarPapan", "teksPapan", "hurufPapan"
+        }:
             raise ValueError("Data daun rambu tidak valid")
-        jenis, papan = item.get("jenis"), item.get("papan", "")
-        if jenis not in DAUN_RAMBU or papan not in ("", "horizontal", "vertikal"):
+        jenis, bentuk, papan = item.get("jenis", ""), item.get("bentuk", ""), item.get("papan", "")
+        teks, huruf = item.get("teksPapan", ""), item.get("hurufPapan", "standar")
+        if (jenis not in ("", *DAUN_RAMBU) or bentuk not in ("", *BENTUK_RAMBU)
+                or not (jenis or bentuk) or papan not in ("", "horizontal", "vertikal")):
             raise ValueError("Bentuk daun rambu atau papan tambahan tidak valid")
-        bersih.append({"jenis": jenis, "papan": papan})
-    return json.dumps({
+        if not isinstance(teks, str) or len(teks) > 120 or huruf not in HURUF_PAPAN:
+            raise ValueError("Teks papan maksimal 120 karakter dan jenis huruf harus valid")
+        hasil = {"jenis": jenis, "papan": papan}
+        if bentuk:
+            hasil["bentuk"] = bentuk
+        for k in ("gambar", "gambarPapan"):
+            gambar = item.get(k, "")
+            if gambar != "":
+                _baca_png(gambar, BATAS_GAMBAR_RAMBU)
+                if k == "gambar" or papan:
+                    hasil[k] = gambar
+        if papan and teks:
+            hasil["teksPapan"] = teks
+        if papan and huruf != "standar":
+            hasil["hurufPapan"] = huruf
+        bersih.append(hasil)
+    hasil = {
         "v": 1, "mode": "rambu", "tiang": tiang,
-        "lengan": lengan if tiang == "f" else "kanan",
+        "lengan": lengan if tiang == "f" or (tiang == "tunggal" and susunan == "kupu") else "kanan",
         "penyangga": penyangga if tiang == "gawang" else 2,
         "daun": bersih,
-    }, separators=(",", ":"))
+    }
+    if tiang != "gawang" and susunan == "kupu":
+        hasil["susunan"] = "kupu"
+    return json.dumps(hasil, separators=(",", ":"), ensure_ascii=False)
 
 
 def normalisasi_marker_pin(value):
     """Validasi ringan tanpa I/O/Pillow; juga dipakai model Pydantic."""
     if value is None or value == "":
         return ""
-    if not isinstance(value, str) or len(value) > BATAS_JSON:
-        raise ValueError("Desain marker harus JSON ringkas (maksimal 14.000 karakter)")
+    if not isinstance(value, str) or len(value) > BATAS_JSON_RAMBU:
+        raise ValueError("Desain marker terlalu besar atau formatnya tidak valid")
     try:
         raw = json.loads(value)
     except (ValueError, RecursionError) as exc:
         raise ValueError("Desain marker tidak valid") from exc
     if isinstance(raw, dict) and raw.get("mode") == "rambu":
         return _normalisasi_rambu(raw)
-    if not isinstance(raw, dict) or set(raw) - set(BAWAAN):
+    if len(value) > BATAS_JSON or not isinstance(raw, dict) or set(raw) - set(BAWAAN):
         raise ValueError("Properti desain marker tidak dikenal")
     d = {**BAWAAN, **raw}
     if type(d["v"]) is not int or d["v"] != 1 or d["mode"] not in ("icon", "text", "custom"):
@@ -150,14 +194,7 @@ def normalisasi_marker_pin(value):
             raise ValueError("Warna marker harus kode heksadesimal enam digit")
         d[k] = d[k].lower()
     if d["mode"] == "custom":
-        if not isinstance(d["image"], str) or not d["image"].startswith(AWAL_PNG):
-            raise ValueError("Ikon custom harus PNG standar 64×64")
-        try:
-            blob = base64.b64decode(d["image"][len(AWAL_PNG):], validate=True)
-        except (ValueError, TypeError) as exc:
-            raise ValueError("Isi ikon custom tidak valid") from exc
-        if len(blob) > BATAS_GAMBAR or not blob.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise ValueError("Ikon custom harus PNG maksimal 10 KB")
+        _baca_png(d["image"], BATAS_GAMBAR)
     else:
         d["image"] = ""
     # Hilangkan data tak relevan agar ganti jenis tidak membawa teks/gambar lama.
@@ -168,30 +205,37 @@ def normalisasi_marker_pin(value):
     return json.dumps(d, separators=(",", ":"), ensure_ascii=True)
 
 
+def _standarkan_png(data, batas):
+    blob = _baca_png(data, batas)
+    try:
+        with Image.open(io.BytesIO(blob)) as src:
+            if src.format != "PNG" or src.size != (64, 64) or getattr(src, "n_frames", 1) != 1:
+                raise ValueError("Gambar marker harus PNG statis 64×64")
+            src.load()
+            clean = Image.new("RGBA", (64, 64))
+            clean.paste(src.convert("RGBA"))
+            out = io.BytesIO()
+            clean.save(out, format="PNG", optimize=True)
+        if out.tell() > batas:
+            raise ValueError(f"Gambar marker terlalu rinci (maksimal {batas // 1000} KB)")
+        return AWAL_PNG + base64.b64encode(out.getvalue()).decode("ascii")
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError("Gambar marker rusak atau tidak dapat dibaca") from exc
+
+
 def _standarkan(value):
     value = normalisasi_marker_pin(value)
     if not value:
         return value
     d = json.loads(value)
-    if d["mode"] != "custom":
-        return value
-    try:
-        blob = base64.b64decode(d["image"][len(AWAL_PNG):], validate=True)
-        with Image.open(io.BytesIO(blob)) as src:
-            if src.format != "PNG" or src.size != (64, 64) or getattr(src, "n_frames", 1) != 1:
-                raise ValueError("Ikon custom harus PNG statis 64×64")
-            src.load()
-            # Kanvas baru memastikan metadata/EXIF/chunk tambahan tidak ikut.
-            clean = Image.new("RGBA", (64, 64))
-            clean.paste(src.convert("RGBA"))
-            out = io.BytesIO()
-            clean.save(out, format="PNG", optimize=True)
-        if out.tell() > BATAS_GAMBAR:
-            raise ValueError("Ikon terlalu rinci; gunakan gambar sederhana maksimal 10 KB")
-        d["image"] = AWAL_PNG + base64.b64encode(out.getvalue()).decode("ascii")
-        return json.dumps(d, separators=(",", ":"))
-    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
-        raise ValueError("Ikon custom rusak atau tidak dapat dibaca") from exc
+    if d["mode"] == "custom":
+        d["image"] = _standarkan_png(d["image"], BATAS_GAMBAR)
+    elif d["mode"] == "rambu":
+        for item in d["daun"]:
+            for k in ("gambar", "gambarPapan"):
+                if k in item:
+                    item[k] = _standarkan_png(item[k], BATAS_GAMBAR_RAMBU)
+    return json.dumps(d, separators=(",", ":"), ensure_ascii=False)
 
 
 async def bersihkan_marker_doc(doc):

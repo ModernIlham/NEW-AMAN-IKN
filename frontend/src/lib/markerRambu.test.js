@@ -1,5 +1,6 @@
 import {
-  bacaMarkerRambu, kodeRambuTidakBersuar, opsiMarkerRambu, RAMBU_BAWAAN, susunMarkerRambu, TIANG_RAMBU,
+  bacaMarkerRambu, BENTUK_RAMBU, kodeRambuTidakBersuar, opsiMarkerRambu, papanRambuAset, RAMBU_BAWAAN,
+  susunMarkerRambu, TIANG_RAMBU,
 } from "./markerRambu";
 
 const desain = (tiang, jenis, tambahan = {}) => JSON.stringify({
@@ -18,46 +19,80 @@ test.each(["3180101", "3180101002", "31801021", "3180102000X"])("membatasi marke
   expect(kodeRambuTidakBersuar(kode)).toBe(false);
 });
 
-test("membuat satu marker untuk dua NUP pada koordinat sama, tanpa membulatkan titik terdekat", () => {
+test("hanya menggabungkan koordinat identik dan jenis tiang sama", () => {
   const a = aset("a", "12", desain("f", "jurusan"));
   const b = aset("b", "2", desain("f", "parkir"), { koordinat_latitude: "-1,2350" });
   const c = aset("c", "3", "", { koordinat_latitude: "-1.2350001" });
-  const lain = aset("lain", "4", "", { asset_code: "3180101001" });
-  const hasil = susunMarkerRambu([a, c, lain, b]);
+  const d = aset("d", "4", desain("gawang", "stop"));
+  const lain = aset("lain", "5", "", { asset_code: "3180101001" });
+  const hasil = susunMarkerRambu([a, c, lain, b, d]);
   const { rambu } = hasil.find(g => g.rambu?.anggota.length === 2);
-  expect(hasil).toHaveLength(3);
+  expect(hasil).toHaveLength(4);
   expect(rambu.anggota.map(row => row.id)).toEqual(["b", "a"]);
-  expect(rambu.daun.map(d => d.jenis)).toEqual(["parkir", "jurusan"]);
-  const ikon = opsiMarkerRambu(rambu);
-  expect(ikon.html).toContain('data-rambu-tiang="f"');
-  expect(ikon.html).toContain('data-rambu-daun="parkir"');
-  expect(ikon.html).toContain('data-rambu-daun="jurusan"');
+  expect(rambu.daun.map(daun => daun.jenis)).toEqual(["parkir", "jurusan"]);
+  const gawang = hasil.find(g => g.row.id === "d").rambu;
+  expect(gawang.key).not.toBe(rambu.key);
+  expect(gawang.posisiSejajar).not.toBe(rambu.posisiSejajar);
   expect(hasil.find(g => g.row === lain).rambu).toBeUndefined();
 });
 
-test("kelebihan daun dan jenis berbeda ditandai tanpa menghapus anggota", () => {
-  const hasil = susunMarkerRambu([
-    aset("a", "1", desain("gawang", "jurusan", { daun: [{ jenis: "jurusan" }, { jenis: "stop" }] })),
-    aset("b", "2", desain("kupu", "bahaya")),
-    aset("c", "3", ""),
-  ]);
-  expect(hasil).toHaveLength(1);
-  expect(hasil[0].rambu).toMatchObject({ konfigurasi: null, konflik: true, jumlahDaun: 4 });
-  expect(hasil[0].rambu.anggota).toHaveLength(3);
-  expect(hasil[0].rambu.daun).toHaveLength(2);
+test("identitas marker tetap saat satu aset dua daun bertambah menjadi tiga", () => {
+  const a = aset("a", "1", desain("f", "jurusan", { daun: [{ jenis: "jurusan" }, { jenis: "stop" }] }));
+  const b = aset("b", "2", desain("f", "bahaya"));
+  const awal = susunMarkerRambu([a])[0].rambu;
+  const gabungan = susunMarkerRambu([b, a])[0].rambu;
+  expect(awal.key).toBe(gabungan.key);
+  expect(gabungan.anggota.map(row => row.id)).toEqual(["a", "b"]);
+  expect(gabungan).toMatchObject({ jumlahDaun: 3, konfigurasi: { tiang: "f" } });
+  expect(gabungan.daun).toHaveLength(2);
 });
 
-test("setiap bentuk tiang menghasilkan rangka sendiri dan tetap menempatkan daun dan papan tambahan", () => {
-  const rangka = Object.keys(TIANG_RAMBU).map(tiang => {
-    const konfigurasi = bacaMarkerRambu(desain(tiang, "parkir", {
-      daun: [{ jenis: "parkir", papan: "horizontal" }, { jenis: "prioritas", papan: "vertikal" }],
-    }));
-    const html = opsiMarkerRambu({ konfigurasi, daun: konfigurasi.daun, jumlahDaun: 2 }).html;
-    expect(html).toContain(`data-rambu-tiang="${tiang}"`);
-    expect(html).toContain('data-rambu-daun="prioritas"');
-    expect(html).toContain('y="11" width="20" height="5"');
-    const pertama = html.match(/<path d="([^"]+)"/)[1];
-    return pertama;
+test("tiang kupu-kupu lama menjadi tiang tunggal dengan susunan dua sisi", () => {
+  expect(bacaMarkerRambu(desain("kupu", "stop"))).toMatchObject({ tiang: "tunggal", susunan: "kupu" });
+  expect(TIANG_RAMBU.kupu).toBeUndefined();
+});
+
+test.each(["tunggal", "f", "gawang"])("layout %s menyediakan ruang sesuai papan pada setiap daun", tiang => {
+  const konfigurasi = { ...RAMBU_BAWAAN, tiang };
+  for (const papan1 of ["", "horizontal", "vertikal"]) {
+    for (const papan2 of ["", "horizontal", "vertikal"]) {
+      const daun = [{ bentuk: "kotak", papan: papan1 }, { bentuk: "wajik", papan: papan2 }];
+      const icon = opsiMarkerRambu({ konfigurasi, daun, jumlahDaun: 2 }, { hasPhoto: true, badge: 2 });
+      expect(icon.html.match(/data-rambu-papan/g) || []).toHaveLength(Number(!!papan1) + Number(!!papan2));
+      expect(icon.html).toMatch(/data-marker-badge="photo"[^>]+><svg/);
+      expect(icon.html).toContain('data-marker-badge="comment"');
+      const y = [...icon.html.matchAll(/translate\(\d+ (\d+)\)/g)].map(m => Number(m[1]));
+      if (tiang !== "gawang") expect(y[1] - y[0]).toBeGreaterThan(papan1 ? 37 : 22);
+    }
+  }
+});
+
+test("kupu-kupu menempatkan dua daun di kiri dan kanan untuk tiang tunggal maupun F", () => {
+  const daun = [{ bentuk: "kotak" }, { bentuk: "mendatar" }];
+  const html = ["tunggal", "f"].map(tiang => opsiMarkerRambu({
+    konfigurasi: { ...RAMBU_BAWAAN, tiang, susunan: "kupu" }, daun, jumlahDaun: 2,
+  }).html);
+  html.forEach(h => {
+    expect(h).toContain('translate(23 17)');
+    expect(h).toContain('translate(61 17)');
   });
-  expect(new Set(rangka).size).toBe(4);
+  expect(html[1]).toContain("M7 15H77M7 22H77");
+});
+
+test.each(Object.keys(BENTUK_RAMBU))("bentuk %s memakai gambar galeri dan bingkai", bentuk => {
+  const gambar = "data:image/png;base64,aGVsbG8=";
+  const image = opsiMarkerRambu({
+    konfigurasi: RAMBU_BAWAAN, daun: [{ bentuk, gambar }], jumlahDaun: 1,
+  }).html;
+  expect(image).toContain(`data-rambu-daun="${bentuk}"`);
+  expect(image).toContain(`href="${gambar}"`);
+  expect(image).toContain("clipPath");
+});
+
+test("tulisan dan jenis huruf tersimpan di detail tanpa masuk ke HTML marker", () => {
+  const row = aset("a", "1", desain("f", "bahaya", {
+    daun: [{ bentuk: "wajik", papan: "horizontal", teksPapan: "KECUALI PETUGAS", hurufPapan: "tebal" }],
+  }));
+  expect(papanRambuAset(row)).toEqual([expect.objectContaining({ teksPapan: "KECUALI PETUGAS", hurufPapan: "tebal" })]);
+  expect(opsiMarkerRambu(susunMarkerRambu([row])[0].rambu).html).not.toContain("KECUALI PETUGAS");
 });

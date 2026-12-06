@@ -4,27 +4,36 @@ import { parseKoordinat } from "./koordinatAset";
 export const TIANG_RAMBU = {
   tunggal: "Tiang tunggal",
   f: "Tiang huruf F",
-  kupu: "Tiang kupu-kupu",
   gawang: "Tiang gawang (gantry)",
 };
-export const DAUN_RAMBU = {
-  bahaya: "Peringatan bahaya lainnya",
-  stop: "Berhenti (STOP)",
-  prioritas: "Beri prioritas",
-  masuk: "Dilarang masuk",
-  parkir_larangan: "Dilarang parkir",
-  kecepatan_40: "Batas kecepatan 40 km/jam",
-  lurus: "Wajib berjalan lurus",
-  parkir: "Petunjuk lokasi parkir (kotak biru)",
-  fasilitas: "Petunjuk fasilitas (persegi panjang biru)",
-  jurusan: "Petunjuk jurusan (persegi panjang hijau)",
-  nama_jalan: "Papan nama jalan (persegi panjang hijau)",
-  wisata: "Petunjuk kawasan wisata (persegi panjang cokelat)",
+// Contoh lama tetap dibaca. Pilihan baru memisahkan siluet dan gambar.
+const BENTUK_DARI_PRESET = {
+  bahaya: "wajik", stop: "segi-delapan", prioritas: "segitiga-terbalik",
+  masuk: "lingkaran", parkir_larangan: "lingkaran", kecepatan_40: "lingkaran", lurus: "lingkaran",
+  parkir: "kotak", fasilitas: "mendatar", jurusan: "mendatar", nama_jalan: "mendatar", wisata: "mendatar",
 };
+export const BENTUK_RAMBU = {
+  lingkaran: "Lingkaran", kotak: "Bujur sangkar", mendatar: "Persegi panjang mendatar",
+  tegak: "Persegi panjang tegak", wajik: "Belah ketupat", segitiga: "Segitiga",
+  "segitiga-terbalik": "Segitiga terbalik", "segi-lima": "Segi lima", "segi-enam": "Segi enam",
+  "segi-delapan": "Segi delapan", silang: "Silang", panah: "Papan panah",
+};
+export const HURUF_PAPAN = {
+  standar: "Standar", tebal: "Tebal", sempit: "Sempit", monospace: "Lebar tetap",
+};
+export function tataHurufPapan(huruf) {
+  if (huruf === "tebal") return { fontWeight: 700 };
+  if (huruf === "sempit") return { fontFamily: "Arial Narrow, sans-serif", letterSpacing: "-0.03em" };
+  if (huruf === "monospace") return { fontFamily: "ui-monospace, monospace" };
+  return {};
+}
+export const MAKS_GAMBAR_RAMBU = 5000;
+export const MAKS_JSON_RAMBU = 30000;
 export const PAPAN_RAMBU = { horizontal: "Horizontal", vertikal: "Vertikal" };
+export const DAUN_BAWAAN = { jenis: "", bentuk: "kotak", gambar: "", papan: "", gambarPapan: "", teksPapan: "", hurufPapan: "standar" };
 export const RAMBU_BAWAAN = {
-  v: 1, mode: "rambu", tiang: "tunggal", lengan: "kanan", penyangga: 2,
-  daun: [{ jenis: "bahaya", papan: "" }],
+  v: 1, mode: "rambu", tiang: "tunggal", susunan: "standar", lengan: "kanan", penyangga: 2,
+  daun: [DAUN_BAWAAN],
 };
 export const BATAS_DAUN_RAMBU = 2;
 
@@ -34,71 +43,95 @@ export function kodeRambuTidakBersuar(kode) {
   return /^3180102(?:[0-9]{3})?$/.test(String(kode ?? "").trim().replace(/[.\s-]/g, ""));
 }
 
+const pngAman = value => typeof value === "string" && value.length <= 22 + 4 * Math.ceil(MAKS_GAMBAR_RAMBU / 3)
+  && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : "";
+
 export function bacaMarkerRambu(value) {
-  if (!value || typeof value !== "string" || value.length > 14000) return null;
+  if (!value || typeof value !== "string" || value.length > MAKS_JSON_RAMBU) return null;
   try {
     const r = JSON.parse(value);
-    if (r?.v !== 1 || r.mode !== "rambu" || !memiliki(TIANG_RAMBU, r.tiang)) return null;
+    const tiang = r?.tiang === "kupu" ? "tunggal" : r?.tiang;
+    if (r?.v !== 1 || r.mode !== "rambu" || !memiliki(TIANG_RAMBU, tiang)) return null;
     if (!Array.isArray(r.daun) || !r.daun.length || r.daun.length > BATAS_DAUN_RAMBU
-      || r.daun.some(d => !memiliki(DAUN_RAMBU, d?.jenis) || (d.papan && !memiliki(PAPAN_RAMBU, d.papan)))) return null;
+      || r.daun.some(d => !memiliki(BENTUK_RAMBU, d?.bentuk) && !memiliki(BENTUK_DARI_PRESET, d?.jenis))) return null;
+    const susunan = tiang !== "gawang" && (r.tiang === "kupu" || r.susunan === "kupu") ? "kupu" : "standar";
     return {
-      v: 1, mode: "rambu", tiang: r.tiang, lengan: r.tiang === "f" && r.lengan === "kiri" ? "kiri" : "kanan",
-      penyangga: r.tiang === "gawang" && [2, 3, 4].includes(r.penyangga) ? r.penyangga : 2,
-      daun: r.daun.map(d => ({ jenis: d.jenis, papan: d.papan || "" })),
+      ...RAMBU_BAWAAN, tiang, susunan,
+      lengan: (tiang === "f" || susunan === "kupu") && r.lengan === "kiri" ? "kiri" : "kanan",
+      penyangga: tiang === "gawang" && [2, 3, 4].includes(r.penyangga) ? r.penyangga : 2,
+      daun: r.daun.map(d => ({
+        jenis: memiliki(BENTUK_DARI_PRESET, d.jenis) ? d.jenis : "",
+        bentuk: memiliki(BENTUK_RAMBU, d.bentuk) ? d.bentuk : BENTUK_DARI_PRESET[d.jenis],
+        gambar: pngAman(d.gambar),
+        papan: memiliki(PAPAN_RAMBU, d.papan) ? d.papan : "",
+        gambarPapan: pngAman(d.gambarPapan),
+        teksPapan: typeof d.teksPapan === "string" ? d.teksPapan.slice(0, 120) : "",
+        hurufPapan: memiliki(HURUF_PAPAN, d.hurufPapan) ? d.hurufPapan : "standar",
+      })),
     };
   } catch {
     return null;
   }
 }
 
-// Kelompok dibuat dari hasil filter yang sedang terlihat. Aset dan NUP tetap
-// terpisah, termasuk saat data lama berisi lebih dari dua daun di satu titik.
+export function konfigurasiRambu(value) {
+  return bacaMarkerRambu(value) || RAMBU_BAWAAN;
+}
+
 export function susunMarkerRambu(rows) {
   const hasil = [];
   const perKoordinat = new Map();
   for (const row of rows) {
-    if (!kodeRambuTidakBersuar(row.asset_code ?? row.kode)) {
-      hasil.push({ row });
-      continue;
-    }
     const lat = parseKoordinat(row.koordinat_latitude ?? row.lat);
     const lng = parseKoordinat(row.koordinat_longitude ?? row.lng);
-    if (lat === null || Math.abs(lat) > 90 || lng === null) {
+    if (!kodeRambuTidakBersuar(row.asset_code ?? row.kode) || lat === null || Math.abs(lat) > 90 || lng === null) {
       hasil.push({ row });
       continue;
     }
-    const key = `rambu:${lat},${lng}`;
-    const aset = perKoordinat.get(key);
-    if (aset) aset.push(row);
-    else perKoordinat.set(key, [row]);
+    const desain = konfigurasiRambu(row.marker_pin);
+    const titik = `${lat},${lng}`;
+    if (!perKoordinat.has(titik)) perKoordinat.set(titik, new Map());
+    const perJenis = perKoordinat.get(titik);
+    if (!perJenis.has(desain.tiang)) perJenis.set(desain.tiang, []);
+    perJenis.get(desain.tiang).push({ row, desain });
   }
 
-  for (const [key, anggota] of perKoordinat) {
-    anggota.sort((a, b) => String(a.NUP ?? a.nup ?? "").localeCompare(
-      String(b.NUP ?? b.nup ?? ""), "id", { numeric: true }) || String(a.id).localeCompare(String(b.id)));
-    const desain = anggota.map(row => bacaMarkerRambu(row.marker_pin));
-    const pertama = desain.find(Boolean);
-    const rangka = d => [d.tiang, d.lengan, d.penyangga].join("|");
-    const konflik = !!pertama && desain.some(d => d && rangka(d) !== rangka(pertama));
-    const jumlahDaun = desain.reduce((n, d) => n + (d?.daun.length ?? 1), 0);
-    const daun = [];
-    for (const d of desain) {
-      daun.push(...(d?.daun || [{ jenis: "", papan: "" }]));
-      if (daun.length >= BATAS_DAUN_RAMBU) break;
-    }
-    const rambu = {
-      key, anggota, konfigurasi: konflik ? null : pertama, konflik, jumlahDaun,
-      daun: daun.slice(0, BATAS_DAUN_RAMBU),
-    };
-    rambu.iconKey = JSON.stringify([konflik, rambu.konfigurasi, rambu.daun, jumlahDaun]);
-    hasil.push({ row: anggota[0], rambu });
+  for (const [titik, perJenis] of perKoordinat) {
+    const jenis = [...perJenis.keys()].sort();
+    jenis.forEach((tiang, index) => {
+      const anggota = perJenis.get(tiang).sort((a, b) => String(a.row.NUP ?? a.row.nup ?? "").localeCompare(
+        String(b.row.NUP ?? b.row.nup ?? ""), "id", { numeric: true }) || String(a.row.id).localeCompare(String(b.row.id)));
+      const desain = anggota.map(a => a.desain);
+      const utama = desain[0];
+      const duaSisi = desain.some(d => d.susunan === "kupu" || (tiang === "f" && d.lengan !== utama.lengan));
+      const daun = desain.flatMap(d => d.daun);
+      const gambarTampil = daun.slice(0, BATAS_DAUN_RAMBU);
+      const konfigurasi = { tiang, lengan: utama.lengan, susunan: duaSisi ? "kupu" : utama.susunan,
+        penyangga: desain.reduce((n, d) => Math.max(n, d.penyangga), utama.penyangga) };
+      hasil.push({
+        row: anggota[0].row, rambu: {
+          key: `rambu:${titik}:${tiang}`, anggota: anggota.map(a => a.row), konfigurasi,
+          posisiSejajar: (index - (jenis.length - 1) / 2) * 88,
+          jumlahDaun: daun.length, daun: gambarTampil,
+          iconKey: JSON.stringify([konfigurasi, daun.length, gambarTampil.map(({ jenis, bentuk, gambar, papan, gambarPapan }) =>
+            [jenis, bentuk, gambar, papan, gambarPapan])]),
+        },
+      });
+    });
   }
   return hasil;
 }
 
 export function ringkasanMarkerRambu(rambu) {
-  if (rambu.konflik) return "Jenis tiang berbeda pada koordinat ini";
-  return TIANG_RAMBU[rambu.konfigurasi?.tiang] || "Jenis tiang belum diatur";
+  const d = rambu.konfigurasi;
+  return TIANG_RAMBU[d.tiang] + (d.susunan === "kupu" ? " · kupu-kupu" : "");
+}
+
+export function papanRambuAset(row) {
+  if (!kodeRambuTidakBersuar(row?.asset_code ?? row?.kode)) return [];
+  return konfigurasiRambu(row.marker_pin).daun
+    .map((daun, i) => ({ ...daun, nomor: i + 1 }))
+    .filter(daun => daun.papan && (daun.teksPapan || daun.gambarPapan));
 }
 
 const PUTIH = "#fff";
@@ -127,59 +160,99 @@ const GAMBAR_DAUN = {
   nama_jalan: kotak(garisTeks, HIJAU, 28, 12),
   wisata: kotak(garisTeks + '<path d="m6-3 3 3-3 3" fill="none" stroke="#fff" stroke-width="1.4"/>', COKELAT, 29),
 };
-const BELUM_DIATUR = '<rect x="-8" y="-7" width="16" height="14" rx="2" fill="#f1f5f9" stroke="#64748b" stroke-width="1.4" stroke-dasharray="2 1"/>' + teks("?", HITAM, 10);
+const SILUET = {
+  lingkaran: "M0-10a10 10 0 1 0 0 20a10 10 0 1 0 0-20Z",
+  kotak: "M-10-10H10V10H-10Z",
+  mendatar: "M-14-8H14V8H-14Z",
+  tegak: "M-8-11H8V11H-8Z",
+  wajik: "M0-11 11 0 0 11-11 0Z",
+  segitiga: "M0-11 11 9H-11Z",
+  "segitiga-terbalik": "M-11-9H11L0 11Z",
+  "segi-lima": "M0-11 11-3 7 10H-7L-11-3Z",
+  "segi-enam": "M-6-10H6L12 0 6 10H-6L-12 0Z",
+  "segi-delapan": "M-4-10H4L10-4V4L4 10H-4L-10 4V-4Z",
+  silang: "M-13-10H-8L0-4 8-10H13L5 0 13 10H8L0 4-8 10H-13L-5 0Z",
+  panah: "M-14-8H6L14 0 6 8H-14Z",
+};
 
-function gambarDaun(daun, x, y, skala) {
-  const tambahan = daun.papan === "horizontal"
-    ? '<rect x="-10" y="11" width="20" height="5" fill="#fff" stroke="#17212b"/><path d="M-6 13.5H6" stroke="#17212b"/>'
-    : daun.papan === "vertikal"
-      ? '<rect x="-5" y="11" width="10" height="8" fill="#fff" stroke="#17212b"/><path d="M-3 14H3m-6 2.5H3" stroke="#17212b"/>'
-      : "";
-  return `<g data-rambu-daun="${daun.jenis}" transform="translate(${x} ${y}) scale(${skala})">${GAMBAR_DAUN[daun.jenis] || BELUM_DIATUR}${tambahan}</g>`;
+const KAMERA_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.4"/></svg>';
+const tinggiBawah = daun => daun.papan === "vertikal" ? 26 : daun.papan === "horizontal" ? 22 : 11;
+
+let urutanClip = 0;
+function gambarDaun(daun, x, y) {
+  const bentuk = memiliki(SILUET, daun.bentuk) ? daun.bentuk : BENTUK_DARI_PRESET[daun.jenis] || "kotak";
+  const png = pngAman(daun.gambar);
+  const path = SILUET[bentuk];
+  const clip = `aman-rambu-siluet-${++urutanClip}`;
+  const gambar = png ? `<defs><clipPath id="${clip}"><path d="${path}"/></clipPath></defs>
+    <image href="${png}" x="-14" y="-11" width="28" height="22" preserveAspectRatio="xMidYMid slice" clip-path="url(#${clip})"/>` : "";
+  const bentukDasar = `<path d="${path}" fill="#fff"/>${gambar}
+    <path d="${path}" fill="none" stroke="#1e293b" stroke-width="1.5" stroke-linejoin="round"/>`;
+  const preset = !png && memiliki(GAMBAR_DAUN, daun.jenis) ? GAMBAR_DAUN[daun.jenis] : bentukDasar;
+  let papan = "";
+  if (memiliki(PAPAN_RAMBU, daun.papan)) {
+    const vertikal = daun.papan === "vertikal";
+    const w = vertikal ? 13 : 24, h = vertikal ? 12 : 7;
+    const foto = pngAman(daun.gambarPapan);
+    papan = `<g data-rambu-papan="${daun.papan}"><rect x="${-w/2}" y="14" width="${w}" height="${h}" rx="1" fill="#fff" stroke="#1e293b" stroke-width="1.4"/>`
+      + (foto ? `<image href="${foto}" x="${1-w/2}" y="15" width="${w-2}" height="${h-2}"/>`
+        : `<path d="M${2-w/2} ${14+h/2}h${w-4}" stroke="#1e293b" stroke-width="1.2"/>`) + "</g>";
+  }
+  const tanda = memiliki(BENTUK_DARI_PRESET, daun.jenis) ? daun.jenis : bentuk;
+  return `<g data-rambu-daun="${tanda}" transform="translate(${x} ${y})">${preset}${papan}</g>`;
 }
 
-export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, complete = false, hasPhoto = false, badge = 0 } = {}) {
-  const { konfigurasi, daun, jumlahDaun, konflik } = rambu;
-  const tiang = konfigurasi?.tiang || "";
+function tataRambu(d, daun) {
+  const kupu = d.susunan === "kupu" && d.tiang !== "gawang";
+  const berjajar = kupu || d.tiang === "gawang";
   const dua = daun.length > 1;
-  let rangka = "M42 15V55";
-  let posisi = dua ? [[42, 11], [42, 39]] : [[42, 21]];
-  let lebar = 44;
-  let skala = dua ? 0.79 : 1.08;
-  if (tiang === "f") {
-    const kiri = konfigurasi.lengan === "kiri";
-    rangka = kiri ? "M67 10V55M12 16H67M12 40H67" : "M17 10V55M17 16H72M17 40H72";
-    const x = kiri ? 33 : 51;
-    posisi = dua ? [[x, 11], [x, 39]] : [[x, 19]];
-    lebar = 78;
-  } else if (tiang === "kupu" || tiang === "gawang") {
-    lebar = 84;
-    skala = dua ? 1 : 1.08;
-    posisi = dua ? [[23, 22], [61, 22]] : [[42, 22]];
-    rangka = tiang === "kupu" ? "M42 15V55M8 24H76M42 44L14 24M42 44L70 24"
-      : "M8 18H76V55M8 18V55M8 23H76" + Array.from({ length: konfigurasi.penyangga - 2 }, (_, i) => {
-        const x = 8 + 68 * (i + 1) / (konfigurasi.penyangga - 1);
-        return `M${x} 23V55`;
-      }).join("");
+  const xTiang = d.tiang === "f" && !kupu ? (d.lengan === "kiri" ? 70 : 14) : 42;
+  const xDaun = d.tiang === "f" && !kupu ? (d.lengan === "kiri" ? 31 : 53) : 42;
+  const sisi = kupu && d.lengan === "kanan" ? [61, 23] : [23, 61];
+  const posisi = berjajar ? (dua ? sisi.map(x => [x, 17]) : [[kupu ? sisi[0] : 42, 17]])
+    : (dua ? [[xDaun, 15], [xDaun, 15 + tinggiBawah(daun[0]) + 16]] : [[xDaun, 17]]);
+  const ujung = Math.max(...posisi.map(([, y], i) => y + tinggiBawah(daun[i]))) + 11;
+  const lebar = d.tiang === "tunggal" && !kupu ? 50 : 84;
+  let rangka = `M${xTiang} 16V${ujung}`;
+  if (d.tiang === "gawang") {
+    rangka = `M8 ${ujung}V14H76V${ujung}M8 21H76`;
+    for (let i = 1; i < d.penyangga - 1; i++) {
+      const x = 8 + 68 * i / (d.penyangga - 1);
+      rangka += `M${x} 21V${ujung}`;
+    }
+  } else if (kupu && d.tiang === "f") {
+    rangka += "M7 15H77M7 22H77";
+  } else if (kupu) {
+    rangka += "M8 20H76M13 20L42 34 71 20";
+  } else if (d.tiang === "f") {
+    const ujungLengan = d.lengan === "kiri" ? 9 : 75;
+    posisi.forEach(([, y]) => { rangka += `M${xTiang} ${y-2}H${ujungLengan}M${xTiang} ${y+3}H${ujungLengan}`; });
   }
-  const garisBelumDiatur = tiang ? "" : ' stroke-dasharray="2 3"';
+  return { rangka, posisi, lebar, ujung };
+}
+
+export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, complete = false, hasPhoto = false, badge = 0, offset = 0 } = {}) {
+  const { konfigurasi: d = RAMBU_BAWAAN, daun, jumlahDaun } = rambu;
+  const { rangka, posisi, lebar, ujung } = tataRambu(d, daun);
+  const tinggi = ujung + 9;
   const warna = typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color : "#64748b";
   const tepi = selected ? "#f59e0b" : complete ? "#16a34a" : "#fff";
-  const lencana = (isi, sisi, fill, jenis) => `<span data-marker-badge="${jenis}" style="position:absolute;z-index:1;top:-3px;${sisi}:-3px;border:1px solid #fff;border-radius:8px;padding:0 3px;background:${fill};color:#fff;font:700 10px/15px system-ui;white-space:nowrap">${isi}</span>`;
+  const lencana = (isi, sisi, fill, jenis, atas = 0) => `<span data-marker-badge="${jenis}" style="position:absolute;z-index:1;top:${atas}px;${sisi}:0;border:1px solid #fff;border-radius:9px;min-width:17px;height:17px;display:flex;align-items:center;justify-content:center;padding:0 2px;background:${fill};color:#fff;font:700 10px/1 system-ui">${isi}</span>`;
   const hitungKomentar = Math.max(0, Math.min(99, Number(badge) || 0));
   return {
-    className: "aman-pin-rambu", iconSize: [lebar, 64], iconAnchor: [lebar / 2, 62], popupAnchor: [0, -58],
-    html: `<div data-rambu-tiang="${tiang || "belum-diatur"}" data-rambu-jumlah="${jumlahDaun}" style="position:relative;width:${lebar}px;height:64px;filter:drop-shadow(0 1px 1.5px #0f172a65)">
-      <svg width="${lebar}" height="64" viewBox="${(84-lebar)/2} 0 ${lebar} 64" aria-hidden="true" style="display:block">
+    className: "aman-pin-rambu", iconSize: [lebar, tinggi], iconAnchor: [lebar / 2 - offset, tinggi],
+    popupAnchor: [offset, -tinggi + 4],
+    html: `<div data-rambu-tiang="${d.tiang}" data-rambu-susunan="${d.susunan}" data-rambu-jumlah="${jumlahDaun}" style="position:relative;width:${lebar}px;height:${tinggi}px;filter:drop-shadow(0 1px 1.5px #0f172a65)">
+      <svg width="${lebar}" height="${tinggi}" viewBox="${(84-lebar)/2} 0 ${lebar} ${tinggi}" aria-hidden="true" style="display:block">
         <path d="${rangka}" fill="none" stroke="#fff" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="${rangka}" fill="none" stroke="#475569" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"${garisBelumDiatur}/>
-        ${daun.map((d, i) => gambarDaun(d, ...posisi[i], skala)).join("")}
-        <path d="M42 62l-5-6h10Z" fill="${warna}" stroke="${tepi}" stroke-width="1.5"/>
-        <ellipse cx="42" cy="55" rx="8" ry="3.5" fill="${warna}" stroke="${tepi}" stroke-width="${selected ? 2.5 : 1.5}"/>
+        <path d="${rangka}" fill="none" stroke="#475569" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+        ${daun.map((d, i) => gambarDaun(d, ...posisi[i])).join("")}
+        <path d="M42 ${tinggi - 1}l-5-6h10Z" fill="${warna}" stroke="${tepi}" stroke-width="1.5"/>
+        <ellipse cx="42" cy="${ujung}" rx="7" ry="3" fill="${warna}" stroke="${tepi}" stroke-width="${selected ? 2.5 : 1.5}"/>
       </svg>
-      ${jumlahDaun > 1 || konflik ? lencana(jumlahDaun > 99 ? "99+" : jumlahDaun, "right", jumlahDaun > BATAS_DAUN_RAMBU || konflik ? "#a34813" : "#162637", "daun") : ""}
-      ${hitungKomentar ? lencana(hitungKomentar > 9 ? "9+" : Math.floor(hitungKomentar), "left", "#2563eb", "comment")
-        : hasPhoto ? lencana("▣", "left", "#334155", "photo") : ""}
+      ${jumlahDaun > 1 ? lencana(jumlahDaun > 99 ? "99+" : jumlahDaun, "right", jumlahDaun > BATAS_DAUN_RAMBU ? "#a34813" : "#162637", "daun") : ""}
+      ${hasPhoto ? lencana(KAMERA_SVG, "left", "#334155", "photo") : ""}
+      ${hitungKomentar ? lencana(hitungKomentar > 9 ? "9+" : Math.floor(hitungKomentar), "left", "#2563eb", "comment", hasPhoto ? 19 : 0) : ""}
     </div>`,
   };
 }

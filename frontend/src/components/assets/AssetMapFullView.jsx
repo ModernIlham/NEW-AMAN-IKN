@@ -28,7 +28,7 @@ import { CONDITION_COLORS, STATUS_COLORS } from "../../lib/warnaAset";
 import { JARAK_DARI_MARKER, kotakLabel, pasangLebarLabel, pilihLabelTampil } from "../../lib/petaLabel";
 import { parseKoordinat, punyaKoordinat } from "../../lib/koordinatAset";
 import { opsiPinDesain } from "../../lib/markerPin";
-import { BATAS_DAUN_RAMBU, opsiMarkerRambu, ringkasanMarkerRambu, susunMarkerRambu } from "../../lib/markerRambu";
+import { BATAS_DAUN_RAMBU, opsiMarkerRambu, papanRambuAset, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../../lib/markerRambu";
 import { pasangLokasiSaya } from "../../lib/lokasiSayaPeta";
 import { siapkanTitikAset, arahDerajat, mataAngin, cukupPresisi, AKURASI_TITIK_M, urlGoogleMaps } from "../../lib/asetTerdekat";
 import { jarakMeter as jarakMeterTitik, formatJarak } from "../../lib/ukurPeta";
@@ -183,8 +183,8 @@ function photoMarkerIcon(row, { color, complete = false, selected = false } = {}
 
 // Pilih ikon sesuai gaya marker aktif: "photo" + punya foto → marker foto;
 // selain itu (termasuk aset tanpa foto) → pin berwarna seperti biasa.
-function assetMarkerIcon(row, { color, hasPhoto, complete, selected, style, jmlKomentar = 0, rambu }) {
-  if (rambu) return L.divIcon(opsiMarkerRambu(rambu, { color, hasPhoto, complete, selected, badge: jmlKomentar }));
+function assetMarkerIcon(row, { color, hasPhoto, complete, selected, style, jmlKomentar = 0, rambu, offset }) {
+  if (rambu) return L.divIcon(opsiMarkerRambu(rambu, { color, hasPhoto, complete, selected, badge: jmlKomentar, offset }));
   const desain = opsiPinDesain(row.marker_pin, { color, hasPhoto, complete, selected, badge: jmlKomentar });
   if (desain && !(style === "photo" && hasPhoto)) return L.divIcon(desain);
   const dasar = (style === "photo" && hasPhoto)
@@ -1072,7 +1072,8 @@ const AssetMapFullView = memo(function AssetMapFullView({
       toast.error(`GPS ±${Math.round(saya.accuracy)} m — tunggu ≤ ${AKURASI_TITIK_M} m sebelum menyimpan titik aset`);
       return false;
     }
-    const entry = markersRef.current.get(row.id);
+    const entry = markersRef.current.get(markerIdAsetRef.current.get(row.id) ?? row.id);
+    if (entry?.rambu?.anggota.length > 1) return false;
     const newLat = saya.lat.toFixed(6);
     const newLng = saya.lng.toFixed(6);
     const geser = entry ? jarakMeterTitik(saya, { lat: entry.lat, lng: entry.lng }) : null;
@@ -1160,10 +1161,10 @@ const AssetMapFullView = memo(function AssetMapFullView({
         });
         el.appendChild(pilih);
       }
-      if (rambu.jumlahDaun > BATAS_DAUN_RAMBU || rambu.konflik) {
+      if (rambu.jumlahDaun > BATAS_DAUN_RAMBU) {
         const catatan = document.createElement("p");
         catatan.className = "peta-rambu-catatan";
-        catatan.textContent = "Periksa pembagian daun dan tiang pada koordinat ini.";
+        catatan.textContent = "Marker menampilkan dua daun. Pilih aset untuk melihat catatan lainnya.";
         el.appendChild(catatan);
       }
       if (bersama && onEditRef.current) {
@@ -1325,6 +1326,28 @@ const AssetMapFullView = memo(function AssetMapFullView({
       el.appendChild(info);
     }
 
+    for (const papan of papanRambuAset(row)) {
+      const rincian = document.createElement("div");
+      rincian.className = "peta-rambu-catatan";
+      const label = document.createElement("strong");
+      label.textContent = `Papan tambahan daun ${papan.nomor}`;
+      rincian.appendChild(label);
+      if (papan.teksPapan) {
+        const teks = document.createElement("div");
+        Object.assign(teks.style, tataHurufPapan(papan.hurufPapan));
+        teks.textContent = papan.teksPapan;
+        rincian.appendChild(teks);
+      }
+      if (papan.gambarPapan) {
+        const img = document.createElement("img");
+        img.alt = "Gambar papan tambahan";
+        img.src = papan.gambarPapan;
+        img.style.cssText = "width:48px;height:32px;object-fit:contain;display:block";
+        rincian.appendChild(img);
+      }
+      el.appendChild(rincian);
+    }
+
     // ── Koordinat + tombol Edit ──
     const coords = document.createElement("div");
     coords.style.cssText = "font-family:ui-monospace,SFMono-Regular,monospace;font-size:9.5px;color:#94a3b8;margin-top:6px";
@@ -1360,7 +1383,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
             const ok = await onDeleteRef.current?.(row.id);
             if (!ok) return; // batal / offline / gagal — toast dari handler
             deletedIdsRef.current.add(row.id);
-            if (bersama) {
+            if (rambu) {
               entry.marker.closePopup();
               setRows(prev => prev.filter(aset => aset.id !== row.id));
               return;
@@ -1447,9 +1470,10 @@ const AssetMapFullView = memo(function AssetMapFullView({
       if (lat === null || lng === null) continue;
       const anggota = rambu?.anggota || [row];
       const bersama = anggota.length > 1;
-      const key = bersama ? rambu.key : row.id;
+      const key = rambu?.key ?? row.id;
       const draggable = !!canDrag && !bersama;
-      if (bersama) anggota.forEach(aset => alamat.set(aset.id, key));
+      if (rambu) anggota.forEach(aset => alamat.set(aset.id, key));
+      const offset = !clusterOn ? (rambu?.posisiSejajar || 0) : 0;
       seen.add(key);
       bounds.push([lat, lng]);
 
@@ -1458,12 +1482,13 @@ const AssetMapFullView = memo(function AssetMapFullView({
       const complete = anggota.every(isPenggunaComplete);
       const selected = anggota.some(aset => selectedIds?.has(aset.id));
       const jmlKomentar = anggota.reduce((n, aset) => n + (komentarRef.current[aset.id] || []).length, 0);
-      const iconKey = (rambu ? `rambu|${rambu.iconKey}|${color}|${hasPhoto}|${complete}|${selected}`
+      const iconKey = (rambu ? `rambu|${rambu.iconKey}|${color}|${hasPhoto}|${complete}|${selected}|${offset}`
         : markerStyle === "photo" && hasPhoto
           ? `photo|${color}|${complete}|${selected}|${row.thumbnail_index || 0}|${row.version || 1}`
           : `pin|${color}|${hasPhoto}|${complete}|${selected}|${row.marker_pin || ""}`) + `|k${jmlKomentar}`;
-      const icon = () => assetMarkerIcon(row, { color, hasPhoto, complete, selected, style: markerStyle, jmlKomentar, rambu });
+      const icon = () => assetMarkerIcon(row, { color, hasPhoto, complete, selected, style: markerStyle, jmlKomentar, rambu, offset });
       const existing = markersRef.current.get(key);
+      const title = rambu ? `Rambu Tidak Bersuar · ${rambu.jumlahDaun} daun` : "";
 
       if (existing) {
         const popupBerubah = rambu && (existing.iconKey !== iconKey
@@ -1477,6 +1502,10 @@ const AssetMapFullView = memo(function AssetMapFullView({
         }
         existing.lat = lat; existing.lng = lng;
         if (existing.iconKey !== iconKey) { existing.marker.setIcon(icon()); existing.iconKey = iconKey; }
+        if (existing.marker.options.title !== title && title) {
+          existing.marker.options.title = title;
+          existing.marker.getElement()?.setAttribute("title", title);
+        }
         if (popupBerubah && existing.marker.isPopupOpen()) existing.marker.getPopup()?.update();
         if (existing.draggable !== draggable) {
           existing.marker.options.draggable = draggable;
@@ -1488,7 +1517,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
       }
 
       const marker = L.marker([lat, lng], { icon: icon(), draggable,
-        ...(rambu ? { title: `Rambu Tidak Bersuar · ${rambu.jumlahDaun} daun` } : {}) });
+        ...(title ? { title } : {}) });
       const entry = { marker, row, rambu, lat, lng, iconKey, draggable };
       marker.bindPopup(() => buildPopupEl(entry), {
         autoPanPaddingTopLeft: L.point(56, 64),
@@ -1499,34 +1528,37 @@ const AssetMapFullView = memo(function AssetMapFullView({
         const adaPengukuran = jarakPinRef.current?.pilih(key);
         if (selectModeRef.current && toggleMarkerRef.current) {
           toggleMarkerRef.current(entry.rambu?.anggota.map(aset => aset.id) || [entry.row.id]);
-        } else if (adaPengukuran) marker.closePopup();
+        } else if (adaPengukuran && !entry.rambu) marker.closePopup();
         else marker.openPopup();
       });
 
-      if (!bersama) {
-        marker.on("dragstart", () => jarakPinRef.current?.mulaiGeser(key));
-        marker.on("drag", () => jarakPinRef.current?.saatGeser(key));
-        marker.on("dragend", async () => {
-          const ll = marker.getLatLng();
-          const newLat = ll.lat.toFixed(6);
-          const newLng = ll.lng.toFixed(6);
-          const aset = entry.row;
-          let receipt;
-          try {
-            receipt = await onSaveRef.current?.(aset, newLat, newLng);
-          } catch {
-            marker.setLatLng([entry.lat, entry.lng]);
-            jarakPinRef.current?.selesaiGeser(key);
-            return;
-          }
-          entry.lat = parseFloat(newLat); entry.lng = parseFloat(newLng);
-          jarakPinRef.current?.selesaiGeser(key, true);
-          layerRef.current?.refreshClusters?.(marker);
-          setRows(prev => ubahKoordinatBaris(prev, aset, newLat, newLng));
-          toast.success(`Koordinat "${aset.asset_name || aset.asset_code}" masuk antrean sinkronisasi`);
-          terimaVersiTitik(receipt, aset.id, newLat, newLng);
-        });
-      }
+      marker.on("dragstart", () => jarakPinRef.current?.mulaiGeser(key));
+      marker.on("drag", () => jarakPinRef.current?.saatGeser(key));
+      marker.on("dragend", async () => {
+        if (entry.rambu?.anggota.length > 1) {
+          marker.setLatLng([entry.lat, entry.lng]);
+          jarakPinRef.current?.selesaiGeser(key);
+          return;
+        }
+        const ll = marker.getLatLng();
+        const newLat = ll.lat.toFixed(6);
+        const newLng = ll.lng.toFixed(6);
+        const aset = entry.row;
+        let receipt;
+        try {
+          receipt = await onSaveRef.current?.(aset, newLat, newLng);
+        } catch {
+          marker.setLatLng([entry.lat, entry.lng]);
+          jarakPinRef.current?.selesaiGeser(key);
+          return;
+        }
+        entry.lat = parseFloat(newLat); entry.lng = parseFloat(newLng);
+        jarakPinRef.current?.selesaiGeser(key, true);
+        layerRef.current?.refreshClusters?.(marker);
+        setRows(prev => ubahKoordinatBaris(prev, aset, newLat, newLng));
+        toast.success(`Koordinat "${aset.asset_name || aset.asset_code}" masuk antrean sinkronisasi`);
+        terimaVersiTitik(receipt, aset.id, newLat, newLng);
+      });
 
       marker.addTo(layer);
       markersRef.current.set(key, entry);
@@ -1551,7 +1583,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
       // pengguna dapat memperbesar manual hingga z22 untuk memisahkan pin.
       map.fitBounds(bounds, { padding: [30, 30], maxZoom: 19 });
     }
-  }, [barisMarker, canEdit, canDrag, buildPopupEl, terimaVersiTitik, selectedIds, markerStyle, komentarVersi, jarakPinRef]);
+  }, [barisMarker, canEdit, canDrag, buildPopupEl, terimaVersiTitik, selectedIds, markerStyle, komentarVersi, jarakPinRef, clusterOn]);
 
   useEffect(() => {
     const map = mapRef.current;
