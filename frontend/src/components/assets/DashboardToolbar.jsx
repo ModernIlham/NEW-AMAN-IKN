@@ -78,7 +78,7 @@ const DashboardToolbar = memo(function DashboardToolbar({
   categories, filterCategory, setFilterCategory,
   activeFilterCount, showAdvancedFilter, setShowAdvancedFilter,
   sortBy, setSortBy,
-  exporting, handleExport, handleExportExecutivePDF, handlePreviewExecutive,
+  exporting, handleExport, handlePreviewExecutive,
   perms, openDialog,
   handlePrintBulkCards, onCetakStiker, assetsCount, selectedCount = 0,
   filters, filterOptions, opsiEselon, handleAdvancedFilterChange,
@@ -292,9 +292,6 @@ const DashboardToolbar = memo(function DashboardToolbar({
                 <DropdownMenuItem onClick={() => handleExport('xlsx')} data-testid="export-xlsx-btn"><FileSpreadsheet className="w-4 h-4 mr-2" />Excel</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => handleExport('pdf')} data-testid="export-pdf-aset-btn"><FileText className="w-4 h-4 mr-2" />PDF Data Aset</DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={handleExportExecutivePDF} data-testid="export-executive-pdf">
-                  <Download className="w-4 h-4 mr-2" />Laporan Eksekutif (PDF)
-                </DropdownMenuItem>
                 <DropdownMenuItem onClick={handlePreviewExecutive} data-testid="preview-executive-html">
                   <Eye className="w-4 h-4 mr-2" />Preview Laporan Eksekutif
                 </DropdownMenuItem>
@@ -401,9 +398,6 @@ const DashboardToolbar = memo(function DashboardToolbar({
                 <FileText className="w-4 h-4 mr-2" />PDF Data Aset
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={handleExportExecutivePDF} disabled={exporting} data-testid="mobile-export-executive-pdf">
-                <Download className="w-4 h-4 mr-2" />Lap. Eksekutif PDF
-              </DropdownMenuItem>
               <DropdownMenuItem onClick={handlePreviewExecutive} data-testid="mobile-preview-executive-html">
                 <Eye className="w-4 h-4 mr-2" />Preview Eksekutif
               </DropdownMenuItem>

@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <title>Data Detail Per Aset</title>
+    <title>{{ "Detail per Marker Khusus" if marker_khusus else "Data Detail Per Aset" }}</title>
     <style>
         {{ report_font_css() }}
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -53,6 +53,11 @@
         .photo-cell { text-align: center; }
         .photo-img { width: 58px; height: 58px; object-fit: cover; border-radius: 4px; border: 1px solid #e2e8f0; display: block; margin: 0 auto; }
         .photo-empty { width: 58px; height: 58px; border-radius: 4px; background: #f1f5f9; display: flex; align-items: center; justify-content: center; margin: 0 auto; color: #94a3b8; font-size: 7px; }
+        .marker-table .photo-cell, .marker-table .marker-cell { vertical-align: middle; text-align: center; }
+        .marker-table td { padding: 5px; }
+        .marker-table .marker-img { max-width: 100%; max-height: 126px; display: block; margin: 0 auto 3px; }
+        .marker-table .bagian-identitas + .bagian-identitas { margin-top: 3px; }
+        .marker-table .id-tiang { color: #0f172a; font-weight: 600; font-variant-numeric: tabular-nums; }
         .stiker-cell { text-align: center; }
         .stiker-img { width: 40px; height: 40px; object-fit: cover; border-radius: 3px; border: 1px solid #e2e8f0; display: block; margin: 0 auto; }
         .stiker-badge-mini { font-size: 5.5px; background: #16a34a; color: #fff; padding: 1px 3px; border-radius: 2px; display: inline-block; margin-top: 2px; font-weight: 700; }
@@ -105,7 +110,7 @@
 </div>
 
 <div class="data-header">
-    <h2>Data Inventarisasi BMN &mdash; Detail Per Aset{% if data_page_num %} (Bagian {{ data_page_num }}{% if total_data_pages %}/{{ total_data_pages }}{% endif %}){% endif %}</h2>
+    <h2>Data Inventarisasi BMN &mdash; {{ "Detail per Marker Khusus" if marker_khusus else "Detail Per Aset" }}{% if data_page_num %} (Bagian {{ data_page_num }}{% if total_data_pages %}/{{ total_data_pages }}{% endif %}){% endif %}</h2>
     <div class="data-header-meta"><strong>Satker: {{ satker_name }}</strong></div>
 </div>
 
@@ -117,6 +122,9 @@
 {% endif %}
 
 <div class="data-table-wrapper">
+    {% if marker_khusus %}
+        {% include "executive_summary_marker_rows.html" %}
+    {% else %}
     {% if data_group_by %}
     <div class="group-banner">Dikelompokkan menurut <strong>{{ data_group_label }}</strong>.
         Urutan dalam setiap kelompok mengikuti sort daftar; urutan kelompok mengikuti kemunculan pertama.</div>
@@ -186,12 +194,16 @@
                     {% if a.eselon1 %}<div class="cell-sub"><span class="label">Es. I:</span> {{ a.eselon1 }}</div>{% endif %}
                     {% if a.eselon2 %}<div class="cell-sub"><span class="label">Es. II:</span> {{ a.eselon2 }}</div>{% endif %}
                 </div></td>
-                <td><div class="cell-clip" style="font-size:7px;">{{ a.notes or '-' }}</div></td>
+                <td><div class="cell-clip" style="font-size:7px;">
+                    {% if a.id_tiang %}<div class="cell-sub"><span class="label">ID Tiang:</span> <strong>{{ a.id_tiang }}</strong></div>{% endif %}
+                    {{ a.notes or '-' }}
+                </div></td>
             </tr>
             {% endfor %}
         </tbody>
     </table>
     {% endfor %}
+    {% endif %}
 </div>
 
 </body>

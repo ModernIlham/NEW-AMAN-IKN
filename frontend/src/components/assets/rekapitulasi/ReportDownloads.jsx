@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import { toast } from "sonner";
 import { downloadFileWithProgress } from "../../../lib/downloadFile";
@@ -7,6 +7,7 @@ import {
   CheckCircle2, XCircle, AlertTriangle, Loader2,
   Package, Check, FileType2
 } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import BookingNomorButton from "@/components/persuratan/BookingNomorButton";
 import { objekFilter } from "@/hooks/useAssetFilters";
 
@@ -78,6 +79,7 @@ const detailFieldOptions = [
   { key: "bast", label: "BAST" },
   { key: "supplier", label: "Supplier" },
   { key: "serial", label: "S/N" },
+  { key: "id_tiang", label: "ID Tiang" },
 ];
 
 export const dataGroupOptions = [
@@ -138,7 +140,7 @@ const batchGroupColors = {
 };
 
 export default function ReportDownloads({
-  filterLaporan = "", filterAktifCount = 0, sortBy = "newest",
+  filterLaporan = "", filterAktifCount = 0, sortBy = "newest", fokusLaporanAset = 0,
   data, activityId, downloading, onDownloadPDF, onDownloadDBHI, onDownloadDocx, onDownloadDBHIDocx
 }) {
   const [batchMode, setBatchMode] = useState(false);
@@ -154,6 +156,11 @@ export default function ReportDownloads({
       return new Set(Array.isArray(saved) ? saved : []);
     } catch { return new Set(); }
   });
+
+  const rentangAsetRef = useRef(null);
+  useEffect(() => {
+    if (fokusLaporanAset) rentangAsetRef.current?.scrollIntoView?.({ block: "start" });
+  }, [fokusLaporanAset]);
 
   // Fetch data page info when component mounts
   useEffect(() => {
@@ -178,17 +185,18 @@ export default function ReportDownloads({
 
   const detailFieldsValue = Array.from(detailFields).join(",");
 
-  const handleDownloadDataPage = async (pageNum, startIdx, endIdx) => {
+  const handleDownloadDataPage = async (pageNum, startIdx, endIdx, tataLetak) => {
     setDataDownloading(pageNum);
     try {
       const params = new URLSearchParams(filterLaporan);
       params.set("page", String(pageNum));
+      params.set("tata_letak", tataLetak);
       params.set("detail_fields", detailFieldsValue);
       params.set("data_group_by", dataGroupBy);
       params.set("sort_by", sortBy);
       await downloadFileWithProgress(
         `${API}/inventory-activities/${activityId}/executive-data-pdf?${params}`,
-        `Data_Aset_${startIdx}-${endIdx}${dataGroupBy ? `_${dataGroupBy}` : ""}_${activityId.substring(0, 8)}.pdf`,
+        `Data_${tataLetak === "marker_khusus" ? "Marker_Khusus" : "Aset"}_${startIdx}-${endIdx}${dataGroupBy ? `_${dataGroupBy}` : ""}_${activityId.substring(0, 8)}.pdf`,
         // Laporan berat: lewat 45 dtk otomatis dilanjutkan di Pusat Unduhan.
         { label: `Data Aset ${startIdx}-${endIdx}`, timeout: 45000 }
       );
@@ -389,7 +397,7 @@ export default function ReportDownloads({
               ))}
             </div>
           )}
-          <div className="rounded-lg border border-border bg-muted/30 p-2.5 space-y-1.5" data-testid="pengaturan-pdf-data-aset">
+          <div className="rounded-lg border border-border bg-muted/30 p-2.5 space-y-1.5" data-testid="pengaturan-pdf-data-aset" ref={rentangAsetRef}>
             <label htmlFor="data-aset-group" className="block text-xs font-medium">Susunan PDF Data Aset &amp; Barang Serupa</label>
             <select id="data-aset-group" data-testid="data-aset-group" value={dataGroupBy}
               onChange={e => setDataGroupBy(e.target.value)}
@@ -407,14 +415,25 @@ export default function ReportDownloads({
           {dataInfo && dataInfo.total_assets > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
               {dataInfo.pages.map(p => (
-                <button key={p.page} data-testid={`download-data-page-${p.page}`}
-                  onClick={() => handleDownloadDataPage(p.page, p.start, p.end)}
-                  disabled={!!downloading || dataDownloading !== null}
-                  className="flex items-center gap-1.5 px-2.5 py-2 bg-teal-50 border border-teal-200 text-teal-700 hover:bg-teal-100 dark:bg-teal-900/30 dark:border-teal-700 dark:text-teal-300 dark:hover:bg-teal-900/50 rounded-lg text-[11px] font-medium transition-colors">
-                  {dataDownloading === p.page ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileText className="w-3 h-3" />}
-                  Data Aset {p.start}-{p.end}
-                  <span className="ml-auto text-[10px] px-1 rounded bg-teal-100 dark:bg-teal-800/50">{p.count}</span>
-                </button>
+                <DropdownMenu key={p.page}>
+                  <DropdownMenuTrigger asChild>
+                    <button data-testid={`download-data-page-${p.page}`}
+                      disabled={!!downloading || dataDownloading !== null}
+                      className="flex items-center gap-1.5 px-2.5 py-2 bg-teal-50 border border-teal-200 text-teal-700 hover:bg-teal-100 dark:bg-teal-900/30 dark:border-teal-700 dark:text-teal-300 dark:hover:bg-teal-900/50 rounded-lg text-[11px] font-medium transition-colors">
+                      {dataDownloading === p.page ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileText className="w-3 h-3" />}
+                      Data Aset {p.start}-{p.end}
+                      <span className="ml-auto text-[10px] px-1 rounded bg-teal-100 dark:bg-teal-800/50">{p.count}</span>
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuItem onSelect={() => handleDownloadDataPage(p.page, p.start, p.end, "aset")}>
+                      Detail Per Aset
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => handleDownloadDataPage(p.page, p.start, p.end, "marker_khusus")}>
+                      Detail per marker khusus
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               ))}
             </div>
           )}

@@ -24,6 +24,7 @@ test.each(dataGroupOptions)("unduhan %s mempertahankan filter multi dan sort", a
   fireEvent.change(screen.getByTestId("data-aset-group"), { target: { value: key } });
   await userEvent.click(screen.getByTestId("detail-field-spm"));
   await userEvent.click(screen.getByTestId("download-data-page-1"));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Detail Per Aset" }));
   const [url, name, opts] = downloadFileWithProgress.mock.calls[0];
   const params = new URL(url).searchParams;
   expect(params.getAll("location")).toEqual(["Gedung A", "Gedung B"]);
@@ -32,6 +33,7 @@ test.each(dataGroupOptions)("unduhan %s mempertahankan filter multi dan sort", a
   expect(params.get("sort_by")).toBe("price_desc");
   expect(params.get("detail_fields")).toBe("spm");
   expect(params.get("page")).toBe("1");
+  expect(params.get("tata_letak")).toBe("aset");
   expect(name).toContain("Data_Aset_1-2");
   expect(opts.timeout).toBe(45000); // URL lengkap diteruskan juga ke Pusat Unduhan.
 });
@@ -96,6 +98,7 @@ test.each(["code_nup_asc", "code_nup_desc"])("PDF mempertahankan urutan kode/NUP
   await screen.findByTestId("download-data-page-1");
   fireEvent.change(screen.getByTestId("data-aset-group"), { target: { value: "kode_5" } });
   await userEvent.click(screen.getByTestId("download-data-page-1"));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Detail Per Aset" }));
   const url = new URL(downloadFileWithProgress.mock.calls[0][0], "https://uji.invalid");
   expect(url.searchParams.get("sort_by")).toBe(sortBy);
   expect(url.searchParams.get("data_group_by")).toBe("kode_5");
@@ -114,4 +117,19 @@ test("pengaturan PDF dapat diperiksa dengan CSS produksi", async () => {
     section.querySelector('[value="kode_5"]').setAttribute("selected", "");
     fs.writeFileSync(path.join(process.env.AMAN_QA_DATA_FORM_DIR, "pengaturan.html"), section.outerHTML);
   }
+});
+
+test("rentang laporan membuka dua opsi dan mengirim ID Tiang bila dipilih", async () => {
+  render(<ReportDownloads {...props} />);
+  await userEvent.click(await screen.findByTestId("detail-field-id_tiang"));
+  await userEvent.click(await screen.findByTestId("download-data-page-1"));
+  expect(screen.getAllByRole("menuitem")).toHaveLength(2);
+  expect(downloadFileWithProgress).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("menuitem", { name: "Detail per marker khusus" }));
+  const [url, nama] = downloadFileWithProgress.mock.calls[0];
+  const params = new URL(url).searchParams;
+  expect(params.get("page")).toBe("1");
+  expect(params.get("tata_letak")).toBe("marker_khusus");
+  expect(params.get("detail_fields")).toBe("id_tiang");
+  expect(nama).toContain("Data_Marker_Khusus_1-2");
 });
