@@ -915,6 +915,21 @@ def run(args):
             assert bagian in teks_pdf, "Bagian laporan PDF marker tidak lengkap"
         report["checks"].append("marker_report_excel_and_pdf_readback")
 
+        rekap_url = backend + f"/api/inventory-activities/{account['activity_id']}/executive-data-pdf"
+        response = HTTP.get(rekap_url, headers=headers, timeout=45, params={
+            "search": fixture_name, "tata_letak": "marker_khusus", "page": 1,
+        })
+        assert response.status_code == 200, "Ekspor marker khusus Rekapitulasi gagal"
+        pdf = PdfReader(BytesIO(response.content))
+        teks_rekap = " ".join(" ".join(page.extract_text().split()) for page in pdf.pages)
+        assert "DETAIL PER MARKER KHUSUS" in teks_rekap and "&" in teks_rekap
+        assert asset(created_ids[0])["asset_code"] in teks_rekap
+        assert "SKEMA" not in teks_rekap and "JUMLAH ASET" not in teks_rekap
+        # Rambu F dan tunggal pada koordinat yang sama tetap berbeda.
+        assert "-1.235, 116.8" in teks_rekap
+        (output / "rekap-marker-khusus.pdf").write_bytes(response.content)
+        report["checks"].append("rekap_marker_report_uses_asset_layout")
+
         report["seconds"] = round(time.monotonic() - started, 2)
         report["ok"] = True
         report["stage"] = "completed"

@@ -1,5 +1,6 @@
 """Data Aset: kelompok tidak mengubah lingkup, sort, dan kelengkapan baris."""
 import asyncio
+import json
 import io
 import os
 import re
@@ -252,3 +253,45 @@ def test_pdf_nyata_semua_baris_footer_dan_header_aman(database, mode):
         out = Path(folder)
         out.mkdir(parents=True, exist_ok=True)
         (out / f"data-aset-{mode or 'biasa'}.pdf").write_bytes(pdf)
+
+
+def test_layout_marker_rekap_memadukan_tiang_dan_id_opsional(database, monkeypatch):
+    import re
+
+    captured = []
+
+    class Html:
+        def __init__(self, string):
+            captured.append(string)
+
+        def write_pdf(self):
+            return b"%PDF-uji"
+
+    import weasyprint
+    monkeypatch.setattr(weasyprint, "HTML", Html)
+
+    async def run():
+        await seed(database, 4)
+        for index, tiang in enumerate(("tunggal", "tunggal", "f")):
+            await database.assets.update_one({"id": f"id{index:04}"}, {"$set": {
+                "asset_code": "3180102007", "asset_name": f"Rambu {index}",
+                "koordinat_latitude": "-1.235", "koordinat_longitude": "116.8",
+                "marker_pin": json.dumps({"v": 1, "mode": "rambu", "tiang": tiang, "daun": [{"jenis": "bahaya"}]}),
+            }})
+        await rp.generate_executive_data_pdf("k1", tata_letak="marker_khusus", filter_aset=None,
+                                            sort_by="name_asc", _user=USER)
+        marker = captured[-1]
+        assert "Rambu 0 &amp; Rambu 1" in marker and "Aset Uji 0003" in marker
+        assert marker.count('alt="Marker tiang"') == 2 and marker.count("-1.235, 116.8") == 2
+        assert "Foto Cover" in marker and "Jumlah Aset" not in marker and "Skema" not in marker
+        ids = re.findall(r'class="id-tiang">(\d{7})', marker)
+        assert len(set(ids)) == 2
+
+        await rp.generate_executive_data_pdf("k1", detail_fields="id_tiang", filter_aset=None, _user=USER)
+        ids_aset = re.findall(r'ID Tiang:</span> <strong>(\d{7})', captured[-1])
+        assert set(ids_aset) == set(ids) and len(ids_aset) == 3
+
+        await rp.generate_executive_data_pdf("k1", filter_aset=None, _user=USER)
+        assert "ID Tiang:</span>" not in captured[-1]
+
+    asyncio.run(run())

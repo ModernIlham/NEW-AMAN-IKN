@@ -1,4 +1,5 @@
 """Lembar dan laporan cetak marker khusus. ID tiang mengikat ringkasan dan daun."""
+import base64
 from xml.sax.saxutils import escape
 
 from PIL import Image
@@ -112,3 +113,52 @@ def tabel_marker_khusus(tiang, galeri):
                            PdfImage(gambar_daun(daun,galeri), 16*mm, 16*mm, kind="proportional")])
     return tabel(HEAD_TIANG, ringkasan, (18,32,33,28,28,55,19,19,25)), tabel(
         HEAD_DAUN, detail, (18,17,20,12,39,16,27,20,42,20,21))
+
+
+def baris_pdf_marker(aset, koleksi_tiang, galeri, rentang_nup):
+    """Satu baris per tiang di irisan laporan, dengan data aset tanpa pengulangan."""
+    bagian = {}
+    for i, a in enumerate(aset):
+        kunci = a["kunci_tiang"]
+        bagian.setdefault(kunci if kunci else i, []).append(a)
+
+    def unik(anggota, field):
+        return list(dict.fromkeys(a[field] for a in anggota if a[field] not in ("", "-", None)))
+
+    rows = []
+    for kunci, anggota in bagian.items():
+        daftar = koleksi_tiang.get(kunci)
+        tiang = next(iter(daftar)) if daftar else None
+        identitas = {}
+        for a in anggota:
+            kode = identitas.setdefault(a["category_label"], {})
+            kode.setdefault(a["asset_code"], []).append(a["nup"])
+        gambar = ""
+        if tiang:
+            gambar = "data:image/png;base64," + base64.b64encode(tiang.gambar(galeri, skala=3).getvalue()).decode("ascii")
+        kondisi = (
+            (a["condition_badge"] or a["kondisi"], a["condition_badge_class"]) for a in anggota
+        )
+        status = ((a["status_badge"], a["status_badge_class"]) for a in anggota)
+        rows.append({
+            "id_tiang": tiang.identitas if tiang else "",
+            "tiang": tiang.label_tiang if tiang else "",
+            "gambar": gambar,
+            "cover": next((a["photo_url"] for a in anggota if a["photo_url"]), ""),
+            "identitas": [(kategori, [(kode, rentang_nup(nup)) for kode, nup in kelompok.items()])
+                          for kategori, kelompok in identitas.items()],
+            "nama": " & ".join(unik(anggota, "asset_name")) or "-",
+            "merk": " & ".join(unik(anggota, "brand_model")),
+            "tahun": ", ".join(unik(anggota, "year")),
+            "nilai": f"{int(sum(a['nilai'] for a in anggota)):,}".replace(",", "."),
+            "badges": list(dict.fromkeys((*kondisi, *status))),
+            "status": ", ".join(unik(anggota, "status")),
+            "detail": unik(anggota, "status_detail"),
+            "lokasi": " & ".join(unik(anggota, "location")) or "-",
+            "pengguna": " & ".join(unik(anggota, "user")),
+            "koordinat": f"{tiang.lat}, {tiang.lng}" if tiang and tiang.lat is not None and tiang.lng is not None
+                         else " · ".join(unik(anggota, "coords")),
+            "dokumen": " & ".join(unik(anggota, "kelengkapan")),
+            "catatan": " & ".join(unik(anggota, "notes")),
+        })
+    return rows

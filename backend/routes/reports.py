@@ -50,6 +50,8 @@ from report_read_limits import baca_laporan_lengkap
 from report_utils import berstiker, hitung_status_stiker, distribusi_pengguna
 from satker_utils import NILAI_DOKUMEN, NILAI_DOKUMEN_DEFAULT
 from markupsafe import Markup
+from marker_export import DaftarTiang, RAMBU, TataLetakAset, desain_rambu, identitas_tiang, muat_galeri, nomor_tiang
+from marker_report import baris_pdf_marker
 
 logger = logging.getLogger(__name__)
 
@@ -5281,7 +5283,7 @@ EXEC_DETAIL_FIELDS = [
 
 def _parse_detail_fields(detail_fields: str):
     """Parse comma-separated detail_fields query param into a set of valid keys"""
-    valid = {k for k, _, _ in EXEC_DETAIL_FIELDS}
+    valid = {k for k, _, _ in EXEC_DETAIL_FIELDS} | {"id_tiang"}
     return {f.strip() for f in (detail_fields or "").split(",") if f.strip()} & valid
 
 
@@ -5482,7 +5484,7 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
                                         with_asset_rows: bool = True, row_slice=None,
                                         filter_aset: "FilterLaporan" = None,
                                         data_group_by: str = "", sort_by: str = "",
-                                        data_user=None):
+                                        data_user=None, tata_letak: TataLetakAset = "aset"):
     """Build all data needed for the executive summary template.
 
     detail_fields: optional set of EXEC_DETAIL_FIELDS keys — extra per-asset
@@ -6019,16 +6021,27 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
             format_tanggal=_fmt_tanggal_id)
     else:
         _rows_src = []
+    khusus = tata_letak == "marker_khusus"
+    koleksi_tiang, galeri, sudah_punya_sampul = {}, {}, set()
     for a in _rows_src:
+        desain = desain_rambu(a) if khusus or "id_tiang" in detail_fields else None
+        kunci_tiang = identitas_tiang(a, desain) if desain else None
+        id_tiang = nomor_tiang(kunci_tiang) if kunci_tiang else ""
+        if khusus and desain:
+            koleksi_tiang.setdefault(kunci_tiang, DaftarTiang()).tambah(a, desain)
+            await muat_galeri(db, galeri, a.get("marker_pin"))
+        pakai_sampul = not khusus or kunci_tiang not in sudah_punya_sampul
         photos = a.get("photos", []) or []
         cover_idx = a.get("thumbnail_index", 0) or 0
-        photo_url = photos[cover_idx] if photos and cover_idx < len(photos) else (photos[0] if photos else None)
-        stiker_idx = a.get("stiker_photo_index")
+        photo_url = None
+        if pakai_sampul and photos:
+            photo_url = photos[cover_idx] if cover_idx < len(photos) else photos[0]
+        stiker_idx = None if khusus else a.get("stiker_photo_index")
         stiker_url = photos[stiker_idx] if stiker_idx is not None and photos and stiker_idx < len(photos) else None
         # Fallback GridFS: aset hasil migrasi (photos kosong) — ambil blob pada
         # indeks yang sama (di-clamp), downscale 640px agar WeasyPrint hemat
         # memori. Gagal → photo_url "" (template menampilkan "No Foto").
-        if not photos:
+        if not photos and pakai_sampul:
             try:
                 gids = [g for g in (a.get("photo_gridfs_ids") or []) if g]
                 if gids and not photo_url:
@@ -6040,6 +6053,8 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
             except Exception as e:
                 logger.debug(f"[reports] fallback GridFS aset {a.get('id')} gagal: {e}")
                 photo_url = photo_url or ""
+        if khusus and photo_url and kunci_tiang:
+            sudah_punya_sampul.add(kunci_tiang)
 
         inv_status = a.get("inventory_status") or "Belum Diinventarisasi"
         condition = a.get("condition", "") or ""
@@ -6105,6 +6120,9 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
             "coords": coords, "kelengkapan": kelengkapan,
             "notes": (a.get("notes", "") or a.get("kronologis", "") or "-"),
             "photo_url": photo_url, "stiker_url": stiker_url,
+            "id_tiang": id_tiang,
+            **({"kunci_tiang": kunci_tiang, "nilai": sp(a), "kondisi": condition, "status": a.get("status", "")}
+               if khusus else {}),
         })
 
     items_per_page = 140  # 70 per kolom * 2 kolom — selaras template (>=148 meluber)
@@ -6218,6 +6236,8 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
         "lbl_tahun_px": lbl_tahun_px, "lbl_eselon_px": lbl_eselon_px,
         "lbl_kondisi_px": lbl_kondisi_px,
         "assets": asset_rows, "asset_pages": asset_pages, "total_pages": total_pages,
+        "baris_marker": await asyncio.to_thread(baris_pdf_marker, asset_rows, koleksi_tiang, galeri,
+                                               _compact_nup_ranges) if khusus else [],
         "data_group_label": dap.GROUP_OPTIONS.get(data_group_by, ""),
         "asset_groups": [{**g, "assets": asset_rows[g["start"]:g["end"]]}
                          for g in asset_groups],
@@ -6310,7 +6330,8 @@ async def generate_executive_summary_pdf(activity_id: str, detail_fields: str = 
 async def generate_executive_data_pdf(activity_id: str, page: int = 1, detail_fields: str = "",
                                       filter_aset: FilterLaporan = Depends(filter_laporan),
                                       _user: dict = Depends(require_user_or_query_token),
-                                      data_group_by: str = "", sort_by: str = "newest"):
+                                      data_group_by: str = "", sort_by: str = "newest",
+                                      tata_letak: TataLetakAset = "aset"):
     """Generate Executive Summary Data PDF (Part 2: Asset detail pages).
 
     Each page contains up to 499 assets. page=1 -> assets 1-499, page=2 -> 500-998, etc.
@@ -6333,7 +6354,7 @@ async def generate_executive_data_pdf(activity_id: str, page: int = 1, detail_fi
         activity_id, _parse_detail_fields(detail_fields),
         with_asset_rows=True, row_slice=(start_idx, end_idx),
         filter_aset=filter_aset, data_group_by=data_group_by,
-        sort_by=sort_by, data_user=_user)
+        sort_by=sort_by, data_user=_user, tata_letak=tata_letak)
     if not data:
         raise HTTPException(status_code=404, detail="Kegiatan tidak ditemukan")
 
@@ -6349,6 +6370,8 @@ async def generate_executive_data_pdf(activity_id: str, page: int = 1, detail_fi
     template = env.get_template("executive_summary_data.html")
     html = template.render(
         chunk_assets=chunk_assets,
+        marker_khusus=tata_letak == "marker_khusus",
+        baris_marker=data.get("baris_marker", []),
         chunk_groups=data.get("asset_groups", []),
         data_group_by=data_group_by,
         data_group_label=data.get("data_group_label", ""),
@@ -6365,7 +6388,8 @@ async def generate_executive_data_pdf(activity_id: str, page: int = 1, detail_fi
     # Offload render CPU-bound WeasyPrint ke thread agar tak memblok event loop.
     pdf_bytes = await asyncio.to_thread(lambda: weasyprint.HTML(string=html).write_pdf())
 
-    filename = f"Data_Aset_{start_idx+1}-{end_idx}_{activity_id[:8]}.pdf"
+    nama = "Data_Marker_Khusus" if tata_letak == "marker_khusus" else "Data_Aset"
+    filename = f"{nama}_{start_idx+1}-{end_idx}_{activity_id[:8]}.pdf"
     return StreamingResponse(io.BytesIO(pdf_bytes), media_type="application/pdf",
                              headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
@@ -6489,10 +6513,21 @@ async def _build_executive_grouped_data(activity_id: str, detail_fields=None,
     for f in _FIELD_SUSUNAN_SERUPA.get(data_group_by, ()):
         anggota[f] = f"${f}"
 
+    kueri = await _kueri_detail_laporan(activity_id, filter_aset, data_user)
+    id_tiang_per_aset = {}
+    if "id_tiang" in detail_fields:
+        rambu = {"$and": [kueri, {"asset_code": {"$regex": RAMBU.pola_kode}}]}
+        proyeksi = dict.fromkeys(("id", "activity_id", "kode_satker", "asset_code",
+                                  "koordinat_latitude", "koordinat_longitude", "marker_pin"), 1)
+        async for aset in db.assets.find(rambu, proyeksi):
+            desain = desain_rambu(aset)
+            if desain:
+                id_tiang_per_aset[aset["id"]] = nomor_tiang(identitas_tiang(aset, desain))
+
     # Filter layar ikut diterapkan pada $match — kelompok "barang serupa"
     # dihitung HANYA dari aset yang lolos filter (mis. hanya Rusak Berat).
     pipeline = [
-        {"$match": await _kueri_detail_laporan(activity_id, filter_aset, data_user)},
+        {"$match": kueri},
         {"$group": {
             "_id": {
                 "asset_code": {"$ifNull": ["$asset_code", ""]},
@@ -6677,6 +6712,13 @@ async def _build_executive_grouped_data(activity_id: str, detail_fields=None,
             if len(distinct) > 3:
                 value += f" +{len(distinct) - 3} lainnya"
             detail_lines.append({"label": dlabel, "value": value})
+
+        ids = list(dict.fromkeys(id_tiang_per_aset[m["id"]] for m in members if m["id"] in id_tiang_per_aset))
+        if ids:
+            nilai = ", ".join(ids[:3])
+            if len(ids) > 3:
+                nilai += f" +{len(ids) - 3} lainnya"
+            detail_lines.append({"label": "ID Tiang", "value": nilai})
 
         # Foto sampul kelompok: foto inline (cover_photo) lebih murah, jadi
         # dipakai lebih dulu; bila kosong tapi ada cover_gid (aset migrasi

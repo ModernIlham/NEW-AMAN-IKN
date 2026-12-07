@@ -254,6 +254,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   // === UI PANEL STATE ===
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [rekapOpen, setRekapOpen] = useState(false);
+  const [fokusLaporanAset, setFokusLaporanAset] = useState(0);
   const [analyticsPanelHeight, setAnalyticsPanelHeight] = useState(240);
   const isDragging = useRef(false);
   const dragStartY = useRef(0);
@@ -1590,22 +1591,15 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     if (fmt === "csv") return handleExport(fmt);
     if (!activity?.id) { toast.error("Pilih kegiatan inventarisasi terlebih dahulu"); return; }
     if (totalItems === 0) { toast.error("Tidak ada data aset untuk diekspor"); return; }
+    if (fmt === "pdf") {
+      setMapOpen(false);
+      setInventoryMode(false);
+      setRekapOpen(true);
+      setFokusLaporanAset(ke => ke + 1);
+      return;
+    }
     setFormatEkspor(fmt);
   }, [activity?.id, totalItems, handleExport]);
-
-  const handleExportExecutivePDF = useCallback(async () => {
-    if (!activity?.id) { toast.error("Pilih kegiatan inventarisasi terlebih dahulu"); return; }
-    setExporting(true);
-    try {
-      await downloadFileWithProgress(
-        `${API}/inventory-activities/${activity.id}/executive-summary-pdf`,
-        `Laporan_Eksekutif_${activity.nama_kegiatan || 'BMN'}.pdf`,
-        { label: "Laporan Eksekutif" }
-      );
-    } catch (err) {
-      console.error('Executive PDF export error:', err); // toast error sudah ditangani helper
-    } finally { setExporting(false); }
-  }, [activity]);
 
   const handlePreviewExecutive = useCallback(() => {
     if (!activity?.id) { toast.error("Pilih kegiatan inventarisasi terlebih dahulu"); return; }
@@ -1754,7 +1748,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
             <DashboardToolbar
               searchInput={searchInput} setSearchInput={setSearchInput} searchResetKey={searchResetKey} onScanCode={handleScannedCode} onOpenMap={handleMapToggle} mapOpen={mapOpen} categories={categories} filterCategory={filterCategory} setFilterCategory={setFilterCategory}
               activeFilterCount={activeFilterCount} showAdvancedFilter={showAdvancedFilter} setShowAdvancedFilter={setShowAdvancedFilter}
-              sortBy={sortBy} setSortBy={setSortBy} exporting={exporting} handleExport={bukaOpsiEkspor} handleExportExecutivePDF={handleExportExecutivePDF}
+              sortBy={sortBy} setSortBy={setSortBy} exporting={exporting} handleExport={bukaOpsiEkspor}
               handlePreviewExecutive={handlePreviewExecutive} perms={perms} openDialog={openDialog} handlePrintBulkCards={handlePrintBulkCards}
               onCetakStiker={handleCetakStiker} selectedCount={selectedAssets.size}
               assetsCount={assets.length} filters={filters} filterOptions={filterOptions} opsiEselon={opsiEselon} handleAdvancedFilterChange={handleAdvancedFilterChange}
@@ -1802,7 +1796,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
             </div>
             )}
             {!inventoryMode && !mapOpen && analyticsOpen && <Suspense fallback={null}><AnalyticsPanel embedded activityId={activity?.id} isOpen={analyticsOpen} onToggle={handleAnalyticsToggle} panelHeight={analyticsPanelHeight} onDragStart={handleAnalyticsDragStart} /></Suspense>}
-            {!inventoryMode && !mapOpen && rekapOpen && <Suspense fallback={null}><RekapitulasiPanel embedded activityId={activity?.id} isOpen={rekapOpen} onToggle={() => setRekapOpen(p => !p)} onTotal={setRekapTotal} filterLaporan={filterLaporan} sortBy={sortBy} filterAktifCount={activeFilterCount + (debouncedSearch ? 1 : 0)} /></Suspense>}
+            {!inventoryMode && !mapOpen && rekapOpen && <Suspense fallback={null}><RekapitulasiPanel embedded activityId={activity?.id} isOpen={rekapOpen} onToggle={() => setRekapOpen(p => !p)} onTotal={setRekapTotal} filterLaporan={filterLaporan} sortBy={sortBy} fokusLaporanAset={fokusLaporanAset} filterAktifCount={activeFilterCount + (debouncedSearch ? 1 : 0)} /></Suspense>}
             {!mapOpen && groupsOpen && <Suspense fallback={null}><AssetGroupsPanel embedded activityId={activity?.id} isOpen={groupsOpen} onToggle={() => setGroupsOpen(p => !p)} onCount={setGroupsCount} onBatchEdit={perms.canEdit ? handleGroupBatchEdit : undefined} /></Suspense>}
 
             {/* Peta KEEP-ALIVE (di luar ternary): sekali dibuka tetap ter-mount,

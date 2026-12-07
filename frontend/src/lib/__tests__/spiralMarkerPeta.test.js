@@ -41,3 +41,16 @@ test("dua marker terbuka berdampingan dengan jarak seimbang", () => {
   expect(b.x - (a.x + a.w)).toBe(46);
   expect(a.y + a.h / 2).toBe(b.y + b.h / 2);
 });
+
+test("kelompok besar menyebar seimbang dan ikon kecil mengisi celah", () => {
+  const kotak = susunan([gantry, ...Array(36).fill(foto), ...Array(60).fill(pin)]);
+  const tinggi = Math.max(...kotak.map(a => a.y + a.h)) - Math.min(...kotak.map(a => a.y));
+  expect(bentang(kotak)).toBeLessThan(660);
+  expect(bentang(kotak) / tinggi).toBeGreaterThan(0.8);
+  expect(bentang(kotak) / tinggi).toBeLessThan(1.25);
+  for (const [i, a] of kotak.entries()) {
+    for (const b of kotak.slice(i + 1)) {
+      expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y).toBe(true);
+    }
+  }
+});

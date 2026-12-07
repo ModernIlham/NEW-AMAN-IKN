@@ -1,6 +1,7 @@
 """Skema marker, pengelompokan tiang, dan gambar portabel untuk laporan aset."""
 import base64
 import io
+from hashlib import blake2s
 import json
 import math
 import re
@@ -109,9 +110,29 @@ class TiangEkspor:
         tipe = self.rancangan["tiang"]
         return NAMA_TIANG[tipe] + (" · Kupu-kupu" if self.rancangan.get("susunan") == "kupu" else "")
 
-    def gambar(self, galeri):
-        return gambar_tiang(self.rancangan, [d for _, _, d in self.daun], galeri, laporan=True,
-                            warna=warna_aset(self.anggota[0]))
+    def gambar(self, galeri, *, skala=1):
+        daun = self.daun
+        utama = daun[0][0]
+        desain = {**self.rancangan, "lengan": utama["desain"].get("lengan", "kanan")}
+        return gambar_tiang(desain, [d for _, _, d in daun], galeri, laporan=True,
+                            warna=warna_aset(utama), skala=skala)
+
+
+def identitas_tiang(aset, desain):
+    lat = koordinat(aset.get("koordinat_latitude"), 90)
+    lng = koordinat(aset.get("koordinat_longitude"), 180)
+    # Kanoniskan -0 dan 0, yang merujuk titik yang sama di peta.
+    lat = 0.0 if lat == 0 else lat
+    lng = 0.0 if lng == 0 else lng
+    key = (aset.get("activity_id") or "", aset.get("kode_satker") or "", lat, lng, desain["tiang"])
+    return key if lat is not None and lng is not None else (*key, aset.get("id") or "")
+
+
+def nomor_tiang(identitas):
+    """Nomor pendek yang tetap sama saat urutan atau bagian laporan berubah."""
+    raw = json.dumps(identitas, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    nilai = int.from_bytes(blake2s(raw, digest_size=8).digest(), "big")
+    return f"{1 + nilai % 9_999_999:07d}"
 
 
 class DaftarTiang:
@@ -119,15 +140,10 @@ class DaftarTiang:
         self._tiang = {}
 
     def tambah(self, aset, desain):
-        lat = koordinat(aset.get("koordinat_latitude"), 90)
-        lng = koordinat(aset.get("koordinat_longitude"), 180)
-        # Sama dengan pengelompokan peta, dan tak menggabungkan aset dari
-        # kegiatan/satker lain atau aset tanpa titik yang dapat dipastikan.
-        identitas = (RAMBU, aset.get("activity_id"), aset.get("kode_satker"), lat, lng, desain["tiang"])
-        if lat is None or lng is None:
-            identitas += (aset.get("id") or len(self._tiang),)
+        identitas = identitas_tiang(aset, desain)
         if identitas not in self._tiang:
-            self._tiang[identitas] = TiangEkspor(f"R-{len(self._tiang) + 1:04d}", lat, lng, RAMBU, dict(desain))
+            lat, lng = identitas[2:4]
+            self._tiang[identitas] = TiangEkspor(nomor_tiang(identitas), lat, lng, RAMBU, dict(desain))
         t = self._tiang[identitas]
         if desain.get("susunan") == "kupu" or (desain["tiang"] == "f" and desain["lengan"] != t.rancangan["lengan"]):
             t.rancangan["susunan"] = "kupu"
@@ -222,13 +238,13 @@ def _gambar_ikon(draw, icon, x, y, ukuran, warna):
                     draw.ellipse((ujung[0]-r, ujung[1]-r, ujung[0]+r, ujung[1]+r), fill=warna)
 
 
-def _foto(value):
+def _foto(value, ukuran=256):
     if not value:
         return None
     try:
         with Image.open(io.BytesIO(base64.b64decode(value.split(",", 1)[-1]))) as img:
-            img.draft("RGB", (200, 200))
-            img.thumbnail((256, 256), Image.Resampling.LANCZOS)
+            img.draft("RGB", (ukuran, ukuran))
+            img.thumbnail((ukuran, ukuran), Image.Resampling.LANCZOS)
             return ImageOps.exif_transpose(img).convert("RGBA")
     except (ValueError, OSError, Image.DecompressionBombError):
         return None
@@ -288,37 +304,41 @@ def informasi_daun(daun):
     return NAMA_BENTUK.get(daun.get("bentuk") or BENTUK_LAMA.get(daun.get("jenis"), ("kotak",))[0], "Bujur sangkar")
 
 
-def _lukis_daun(img, daun, x, y, galeri):
+def _lukis_daun(img, daun, x, y, galeri, skala=1):
     d = ImageDraw.Draw(img)
+    x, y = x * skala, y * skala
     jenis = daun.get("jenis")
     bentuk, isi, simbol, teks = BENTUK_LAMA.get(jenis, (daun.get("bentuk") or "kotak", "#ffffff", "", "#17212b"))
-    foto = _foto(galeri.get(daun.get("galeri")) or daun.get("gambar"))
+    foto = _foto(galeri.get(daun.get("galeri")) or daun.get("gambar"), max(256, 75*skala))
     if foto:
         bentuk, isi, simbol = daun.get("bentuk") or bentuk, "#ffffff", ""
-    garis = [(x + 2*a, y + 2*b) for a,b in _jejak(GEOMETRI["daun"][bentuk])[0]]
+    garis = [(x + 2*skala*a, y + 2*skala*b) for a,b in _jejak(GEOMETRI["daun"][bentuk])[0]]
     if daun.get("outlineLuar"):
-        d.line(garis, fill=daun.get("warnaOutlineLuar") or "#ffffff", width=10, joint="curve")
+        d.line(garis, fill=daun.get("warnaOutlineLuar") or "#ffffff", width=10*skala, joint="curve")
     d.polygon(garis, fill=isi)
     if foto:
-        w, h = 64, 52
+        w, h = 64*skala, 52*skala
         mask = Image.new("L", (w, h))
         ImageDraw.Draw(mask).polygon([(a - x + w/2, b - y + h/2) for a,b in garis], fill=255)
         img.paste(ImageOps.fit(foto, (w, h)), (x-w//2, y-h//2), mask)
     if daun.get("outline", True):
-        d.line(garis, fill=daun.get("warnaOutline") or ("#c81e26" if jenis in {"prioritas", "parkir_larangan", "kecepatan_40"} else "#1e293b"), width=3, joint="curve")
+        warna = daun.get("warnaOutline") or ("#c81e26" if jenis in {"prioritas", "parkir_larangan", "kecepatan_40"} else "#1e293b")
+        d.line(garis, fill=warna, width=3*skala, joint="curve")
     if simbol:
-        d.text((x,y), simbol, fill=teks, font=_font(13 if len(simbol) > 2 else 23), anchor="mm")
+        d.text((x,y), simbol, fill=teks, font=_font((13 if len(simbol) > 2 else 23)*skala), anchor="mm")
     if jenis == "parkir_larangan" and not foto:
-        d.line((x-13,y-13,x+13,y+13), fill="#c81e26", width=4)
+        offset = 13*skala
+        d.line((x-offset,y-offset,x+offset,y+offset), fill="#c81e26", width=4*skala)
     if daun.get("papan"):
-        w,h = (28,22) if daun["papan"] == "vertikal" else (48,15)
-        bawah = y + 27
-        d.rectangle((x-w//2,bawah,x+w//2,bawah+h), fill="#ffffff", outline="#1e293b", width=2)
+        w, h = (28,22) if daun["papan"] == "vertikal" else (48,15)
+        w, h = w*skala, h*skala
+        bawah = y + 27*skala
+        d.rectangle((x-w//2,bawah,x+w//2,bawah+h), fill="#ffffff", outline="#1e293b", width=2*skala)
         papan = _foto(galeri.get(daun.get("galeriPapan")) or daun.get("gambarPapan"))
         if papan:
-            img.paste(ImageOps.contain(papan, (w-4, h-4)), (x-w//2+2,bawah+2))
+            img.paste(ImageOps.contain(papan, (w-4*skala, h-4*skala)), (x-w//2+2*skala,bawah+2*skala))
         else:
-            d.line((x-w//4,bawah+h//2,x+w//4,bawah+h//2), fill="#1e293b", width=2)
+            d.line((x-w//4,bawah+h//2,x+w//4,bawah+h//2), fill="#1e293b", width=2*skala)
 
 
 def gambar_daun(daun, galeri):
@@ -327,7 +347,7 @@ def gambar_daun(daun, galeri):
     return _png(img)
 
 
-def gambar_tiang(desain, daun, galeri, *, laporan=False, warna="#64748b"):
+def gambar_tiang(desain, daun, galeri, *, laporan=False, warna="#64748b", skala=1):
     tiang, kupu = desain["tiang"], desain.get("susunan") == "kupu"
     gantry = tiang == "gawang"
     batas = 6 if laporan or gantry else 2
@@ -347,8 +367,13 @@ def gambar_tiang(desain, daun, galeri, *, laporan=False, warna="#64748b"):
         else:
             posisi.append((x_daun,y))
     # Batas pada gambar ringkasan; setiap daun tetap muncul di lembar rinci.
-    tinggi = posisi[-1][1] + (63 if any(d.get("papan") for d in daun[-2:]) else 42)
-    img = Image.new("RGBA", (168, tinggi))
+    # Beri batang yang terlihat di bawah daun/papan paling bawah.
+    tinggi = posisi[-1][1] + (73 if any(d.get("papan") for d in daun[-2:]) else 55)
+    img = Image.new("RGBA", (168*skala, tinggi*skala))
+
+    def koordinat_skala(*titik):
+        return tuple(v*skala for v in titik)
+
     d = ImageDraw.Draw(img)
     batang = []
     if gantry:
@@ -366,11 +391,13 @@ def gambar_tiang(desain, daun, galeri, *, laporan=False, warna="#64748b"):
             batang.extend([(x_tiang,y-5,ujung,y-5),(x_tiang,y+7,ujung,y+7)])
     for lebar, w in [(11, "#ffffff"), (6, "#475569")]:
         for garis in batang:
-            d.line(garis, fill=w, width=lebar)
+            d.line(koordinat_skala(*garis), fill=w, width=lebar*skala)
     for item, (x, y) in zip(daun, posisi):
-        _lukis_daun(img, item, x, y, galeri)
-    d.ellipse((69, tinggi-21, 99, tinggi-9), fill=warna, outline="#ffffff", width=2)
+        _lukis_daun(img, item, x, y, galeri, skala)
+    d.ellipse(koordinat_skala(69, tinggi-21, 99, tinggi-9), fill=warna, outline="#ffffff", width=2*skala)
     if jumlah > batas:
-        d.rounded_rectangle((120, 4, 166, 25), radius=8, fill="#162637")
-        d.text((143, 14), f"+{jumlah-batas}", fill="white", font=_font(13), anchor="mm")
+        d.rounded_rectangle(koordinat_skala(120, 4, 166, 25), radius=8*skala, fill="#162637")
+        d.text(koordinat_skala(143, 14), f"+{jumlah-batas}", fill="white", font=_font(13*skala), anchor="mm")
+    if skala > 1:
+        img = img.crop(img.getbbox())
     return _png(img)
