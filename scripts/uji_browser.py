@@ -535,11 +535,12 @@ def run(args):
             for digit in kode_batch:
                 browser.press(picker, digit, "Digit" + digit, ord(digit), focus=False)
             browser.wait(f"document.activeElement.value==={json.dumps(kode_batch)}")
-            assert browser.js(f"""(() => {{
+            browser.wait(f"""(() => {{
                 const input=document.querySelector({json.dumps(picker)});
-                const panel=input.closest('[role=dialog]').getBoundingClientRect();
+                const panel=input?.closest('[role=dialog]')?.getBoundingClientRect();
+                if (!panel) return false;
                 return panel.width >= Math.min(320,innerWidth-24)-1 && panel.left >= 0 && panel.right <= innerWidth+1;
-            }})()""")
+            }})()""", 5)
             if width != 1440:
                 browser.press(picker, "Escape", "Escape", 27, focus=False)
                 browser.wait(f"!document.querySelector({json.dumps(picker)})")
