@@ -30,9 +30,11 @@
                 {% else %}—{% endif %}
             </td>
             <td>
-                {% for kode, nup, kategori in a.identitas %}
+                {% for kategori, kelompok in a.identitas %}
                     <div class="bagian-identitas">
-                        <div class="cell-code">{{ kode }} NUP {{ nup }}</div>
+                        {% for kode, nup in kelompok %}
+                            <div class="cell-code">{{ kode }} NUP {{ nup }}</div>
+                        {% endfor %}
                         <div class="cell-sub"><span class="label">Kat:</span> {{ kategori }}</div>
                     </div>
                 {% endfor %}

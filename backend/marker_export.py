@@ -111,8 +111,11 @@ class TiangEkspor:
         return NAMA_TIANG[tipe] + (" · Kupu-kupu" if self.rancangan.get("susunan") == "kupu" else "")
 
     def gambar(self, galeri, *, skala=1):
-        return gambar_tiang(self.rancangan, [d for _, _, d in self.daun], galeri, laporan=True,
-                            warna=warna_aset(self.anggota[0]), skala=skala)
+        daun = self.daun
+        utama = daun[0][0]
+        desain = {**self.rancangan, "lengan": utama["desain"].get("lengan", "kanan")}
+        return gambar_tiang(desain, [d for _, _, d in daun], galeri, laporan=True,
+                            warna=warna_aset(utama), skala=skala)
 
 
 def identitas_tiang(aset, desain):
@@ -364,7 +367,8 @@ def gambar_tiang(desain, daun, galeri, *, laporan=False, warna="#64748b", skala=
         else:
             posisi.append((x_daun,y))
     # Batas pada gambar ringkasan; setiap daun tetap muncul di lembar rinci.
-    tinggi = posisi[-1][1] + (63 if any(d.get("papan") for d in daun[-2:]) else 42)
+    # Beri batang yang terlihat di bawah daun/papan paling bawah.
+    tinggi = posisi[-1][1] + (73 if any(d.get("papan") for d in daun[-2:]) else 55)
     img = Image.new("RGBA", (168*skala, tinggi*skala))
 
     def koordinat_skala(*titik):

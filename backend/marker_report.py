@@ -131,7 +131,8 @@ def baris_pdf_marker(aset, koleksi_tiang, galeri, rentang_nup):
         tiang = next(iter(daftar)) if daftar else None
         identitas = {}
         for a in anggota:
-            identitas.setdefault((a["asset_code"], a["category_label"]), []).append(a["nup"])
+            kode = identitas.setdefault(a["category_label"], {})
+            kode.setdefault(a["asset_code"], []).append(a["nup"])
         gambar = ""
         if tiang:
             gambar = "data:image/png;base64," + base64.b64encode(tiang.gambar(galeri, skala=3).getvalue()).decode("ascii")
@@ -144,7 +145,8 @@ def baris_pdf_marker(aset, koleksi_tiang, galeri, rentang_nup):
             "tiang": tiang.label_tiang if tiang else "",
             "gambar": gambar,
             "cover": next((a["photo_url"] for a in anggota if a["photo_url"]), ""),
-            "identitas": [(kode, rentang_nup(nup), kategori) for (kode, kategori), nup in identitas.items()],
+            "identitas": [(kategori, [(kode, rentang_nup(nup)) for kode, nup in kelompok.items()])
+                          for kategori, kelompok in identitas.items()],
             "nama": " & ".join(unik(anggota, "asset_name")) or "-",
             "merk": " & ".join(unik(anggota, "brand_model")),
             "tahun": ", ".join(unik(anggota, "year")),
