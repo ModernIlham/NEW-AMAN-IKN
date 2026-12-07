@@ -29,7 +29,8 @@ import {
 import { perluLaciAlat, ringkasAlatAktif } from "@/lib/alatPeta";
 import { JARAK_DARI_MARKER, kotakLabel, pasangLebarLabel, pilihLabelTampil } from "@/lib/petaLabel";
 import { opsiPinDesain } from "../lib/markerPin";
-import { BATAS_DAUN_RAMBU, opsiMarkerRambu, papanRambuAset, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../lib/markerRambu";
+import { pasangKlikClusterMaks } from "../lib/klikClusterPeta";
+import { nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../lib/markerRambu";
 import { pasangLokasiSaya } from "../lib/lokasiSayaPeta";
 import {
   Popover, PopoverContent, PopoverTrigger,
@@ -108,9 +109,9 @@ function previewIcon() {
   });
 }
 
-function buildCluster() {
-  return L.markerClusterGroup({
-    maxClusterRadius: 44, spiderfyOnMaxZoom: true, showCoverageOnHover: false,
+function buildCluster(map) {
+  const layer = L.markerClusterGroup({
+    maxClusterRadius: 44, spiderfyOnMaxZoom: true, spiderfyDistanceMultiplier: 3, showCoverageOnHover: false,
     zoomToBoundsOnClick: true, removeOutsideVisibleBounds: true, chunkedLoading: true,
     iconCreateFunction: (cluster) => {
       const n = cluster.getChildCount();
@@ -123,6 +124,7 @@ function buildCluster() {
       });
     },
   });
+  return pasangKlikClusterMaks(layer, map);
 }
 
 function fmtWaktu(iso) {
@@ -467,7 +469,8 @@ export default function PetaKolaborasiPage() {
     status: statusFilter, kondisi: kondisiFilter, lokasi: lokasiFilter, grup: groupKey,
   }), [data, statusFilter, kondisiFilter, lokasiFilter, groupKey]);
 
-  const markerAsetTampil = useMemo(() => susunMarkerRambu(asetTampil), [asetTampil]);
+  const markerAsetTampil = useMemo(() => markerStyle === "photo" ? susunMarkerRambu(asetTampil, { hanyaKhusus: true })
+    : asetTampil.map(row => ({ row })), [asetTampil, markerStyle]);
   const rambuDipilih = useMemo(() => dipilih?.jenis === "aset"
     ? markerAsetTampil.find(({ rambu }) => rambu?.anggota.some(aset => aset.id === dipilih.id))?.rambu
     : null, [dipilih, markerAsetTampil]);
@@ -554,7 +557,7 @@ export default function PetaKolaborasiPage() {
     };
     map.on("zoomend moveend", updateScale); updateScale();
 
-    layerRef.current = (clusterOnRef.current ? buildCluster() : L.layerGroup()).addTo(map);
+    layerRef.current = (clusterOnRef.current ? buildCluster(map) : L.layerGroup()).addTo(map);
     mapRef.current = map;
     setTimeout(() => map.invalidateSize(), 60);
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => map.invalidateSize()) : null;
@@ -626,7 +629,7 @@ export default function PetaKolaborasiPage() {
       const cover = `${API}/peta/kolaborasi/${id}/aset/${encodeURIComponent(p.id)}/foto/${p.thumbnail_index || 0}?${q.toString()}`;
       return photoMarkerIconKolab(cover, { color: entry.color, badge: entry.badge, selected: entry.selected });
     }
-    const desain = entry.jenis === "aset" && opsiPinDesain(p?.marker_pin, { color: entry.color, badge: entry.badge, selected: entry.selected });
+    const desain = entry.jenis === "aset" && opsiPinDesain(nilaiDesainPinAset(p?.marker_pin), { color: entry.color, badge: entry.badge, selected: entry.selected });
     return desain ? L.divIcon(desain) : pinIcon(entry.color, { badge: entry.badge, selected: entry.selected });
   }, [markerStyle, id, token]);
 
@@ -688,9 +691,10 @@ export default function PetaKolaborasiPage() {
       const m = L.marker(latlng, { icon: buildIcon(entry), draggable: mauGeser,
         ...(title ? { title } : {}) });
       entry.marker = m;
-      m.on("click", () => {
+      m.on("click", event => {
+        L.DomEvent.stopPropagation(event);
         const adaPengukuran = jarakPinRef.current?.pilih(key);
-        if (!adaPengukuran || entry.rambu || (jenis === "titik" && moderasiRef.current && bolehModerasiRef.current)) klik(entry);
+        if (!adaPengukuran || entry.rambu || m._spiderLeg || (jenis === "titik" && moderasiRef.current && bolehModerasiRef.current)) klik(entry);
         else setDipilih(null);
       });
       if (jenis === "aset") {
@@ -899,7 +903,7 @@ export default function PetaKolaborasiPage() {
     const on = !clusterOnRef.current;
     clusterOnRef.current = on; setClusterOn(on);
     const old = layerRef.current;
-    const next = on ? buildCluster() : L.layerGroup();
+    const next = on ? buildCluster(map) : L.layerGroup();
     for (const entry of markersRef.current.values()) {
       try { if (old) old.removeLayer(entry.marker); } catch { /* noop */ }
       next.addLayer(entry.marker);
@@ -1616,7 +1620,7 @@ export default function PetaKolaborasiPage() {
                       }}>
                       {rambuDipilih.anggota.map(aset => <option key={aset.id} value={aset.id}>{aset.nama || aset.kode}{aset.nup ? ` · NUP ${aset.nup}` : ""}</option>)}
                     </select>}
-                    {rambuDipilih.jumlahDaun > BATAS_DAUN_RAMBU &&
+                    {rambuDipilih.jumlahDaun > rambuDipilih.daun.length &&
                       <p className="text-[11px] text-muted-foreground">Marker menampilkan dua daun. Pilih aset untuk melihat catatan lainnya.</p>}
                     {papanRambuAset(rambuDipilih.anggota.find(aset => aset.id === dipilih.id)).map(papan =>
                       <div key={papan.nomor} className="text-xs">

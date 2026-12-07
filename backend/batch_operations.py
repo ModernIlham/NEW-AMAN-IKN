@@ -43,7 +43,8 @@ LEASE_SECONDS = 90
 MARKERS = "_batch_applications"
 REVISION = "_batch_revision"
 OPERATION_RE = re.compile(r"^b2_(\d{13})_([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$")
-SPECIAL_FIELDS = {"batch_photo", "batch_photos", "document_checklist_items", "clear_photos", "clear_document_checklist"}
+SPECIAL_FIELDS = {"batch_photo", "batch_photos", "document_checklist_items", "clear_photos", "clear_document_checklist",
+                  "category_id"}
 
 
 def now_utc():
@@ -113,6 +114,23 @@ async def preflight(asset_ids, user):
         "targets": [{"id": aid, "version": int(docs[aid].get("version", 1) or 1), "status": "ready"}
                     if aid in docs else {"id": aid, "status": "missing"} for aid in ids],
     }
+
+
+async def kode_kategori_batch(label, category_id=None):
+    if category_id is not None:
+        if not label or not isinstance(category_id, str) or not category_id or len(category_id) > 128:
+            error("invalid_category", "Pilih kategori yang valid dari daftar.", 422)
+        category = await db.categories.find_one({"id": category_id, "label": label}, {"kode_aset": 1})
+        if not category:
+            error("invalid_category", "Kategori sudah berubah. Muat ulang pilihan kategori.", 422)
+        return category.get("kode_aset") or ""
+    if not label:
+        return ""
+    codes = {code for code in await db.categories.distinct("kode_aset", {"label": label})
+             if isinstance(code, str) and code}
+    if len(codes) > 1:
+        error("ambiguous_category", "Kategori ini terhubung ke lebih dari satu kode barang.", 422)
+    return next(iter(codes), "")
 
 
 async def normalize_updates(updates):
@@ -370,7 +388,7 @@ async def _asset_changes(asset, normalized, prepared, now_str, new_gids, checkli
 
 def _audit_marker(asset, fields, operation, user, now_str):
     changes = [{"field": key, "from": str(asset.get(key, ""))[:200], "to": str(value)[:200]}
-               for key, value in fields.items() if key in BATCHABLE_FIELD_NAMES]
+               for key, value in fields.items() if key in BATCHABLE_FIELD_NAMES or key == "asset_code"]
     if any(k in fields for k in ("photos", "photo_gridfs_ids")):
         changes.append({"field": "photos", "from": "(sebelum batch)", "to": "(diperbarui)"})
     if "document_checklist" in fields:
@@ -419,6 +437,14 @@ async def _apply_asset(operation, aid, expected_version, normalized, prepared, u
     lock = await db.row_locks.find_one({"asset_id": aid, "expires_at": {"$gt": now}, "session_id": {"$ne": session_id}})
     if lock:
         return {"id": aid, "status": "conflict", "version": current_version, "reason": "locked"}
+    kode = normalized["scalars"].get("asset_code")
+    konflik_kode = {"id": aid, "status": "conflict", "version": current_version, "reason": "duplicate_asset_code_nup",
+                    "message": "Kode barang tujuan dan NUP ini sudah dipakai dalam kegiatan yang sama."}
+    if kode and kode != asset.get("asset_code") and await db.assets.find_one(
+        {"activity_id": asset.get("activity_id"), "asset_code": kode, "NUP": asset.get("NUP"), "id": {"$ne": aid}},
+        {"_id": 1},
+    ):
+        return konflik_kode
     valid_markers = []
     for existing_marker in asset.get(MARKERS, []):
         if now.timestamp() - existing_marker.get("issued_epoch", 0) < REPLAY_HORIZON_SECONDS:
@@ -465,7 +491,14 @@ async def _apply_asset(operation, aid, expected_version, normalized, prepared, u
         if operation["dataset_generation"] != await dataset_generation():
             error("dataset_changed", "Dataset berubah selama unggahan; operasi ditahan untuk rekonsiliasi.")
         attempted_commit = True
-        write = await db.assets.update_one(cas_filter(asset), update)
+        try:
+            write = await db.assets.update_one(cas_filter(asset), update)
+        except DuplicateKeyError:
+            if not kode:
+                raise
+            # Unique index closes the race after the identity precheck.
+            attempted_commit = False
+            return konflik_kode
         if not write.matched_count:
             latest = await db.assets.find_one({"id": aid}, {"_id": 0})
             proof = _find_marker(latest, operation["_id"])
@@ -538,13 +571,16 @@ async def execute(payload, user, session_id="unknown-session", *, prepare_only=F
     # partial commits, including a replay after permissions were revoked.
     await _authorize_assets(ids, user)
     normalized = await normalize_updates(payload.get("updates"))
+    stored = await db.batch_operations.find_one({"_id": operation_id}, {"category_asset_code": 1})
+    category_code = (stored.get("category_asset_code", "") if stored else
+                     await kode_kategori_batch(normalized["scalars"].get("category"), payload["updates"].get("category_id")))
     now = now_utc()
     record = {"_id": operation_id, **scope, "payload_hash": digest, "asset_ids": ids,
               "dataset_generation": generation, "issued_epoch": issued.timestamp(),
               "created_at": now.isoformat(), "updated_at": now.isoformat(),
               "replay_until": issued + timedelta(seconds=REPLAY_HORIZON_SECONDS),
               "expires_at": issued + timedelta(days=RECEIPT_RETENTION_DAYS),
-              "request": {**payload, "asset_ids": ids},
+              "request": {**payload, "asset_ids": ids}, "category_asset_code": category_code,
               "results": [{"id": aid, "status": "pending"} for aid in ids]}
     try:
         await db.batch_operations.insert_one(record)
@@ -553,6 +589,8 @@ async def execute(payload, user, session_id="unknown-session", *, prepare_only=F
         operation = await db.batch_operations.find_one({"_id": operation_id})
         if any(operation.get(key) != value for key, value in scope.items()) or operation["payload_hash"] != digest:
             error("operation_payload_mismatch", "Identitas operasi sudah dipakai dengan payload atau akun/satker berbeda.")
+    if operation.get("category_asset_code"):
+        normalized["scalars"]["asset_code"] = operation["category_asset_code"]
     await _reconcile(operation)
     if prepare_only:
         return _response(await db.batch_operations.find_one({"_id": operation_id}))

@@ -28,7 +28,8 @@ import { CONDITION_COLORS, STATUS_COLORS } from "../../lib/warnaAset";
 import { JARAK_DARI_MARKER, kotakLabel, pasangLebarLabel, pilihLabelTampil } from "../../lib/petaLabel";
 import { parseKoordinat, punyaKoordinat } from "../../lib/koordinatAset";
 import { opsiPinDesain } from "../../lib/markerPin";
-import { BATAS_DAUN_RAMBU, opsiMarkerRambu, papanRambuAset, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../../lib/markerRambu";
+import { pasangKlikClusterMaks } from "../../lib/klikClusterPeta";
+import { nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../../lib/markerRambu";
 import { pasangLokasiSaya } from "../../lib/lokasiSayaPeta";
 import { siapkanTitikAset, arahDerajat, mataAngin, cukupPresisi, AKURASI_TITIK_M, urlGoogleMaps } from "../../lib/asetTerdekat";
 import { jarakMeter as jarakMeterTitik, formatJarak } from "../../lib/ukurPeta";
@@ -185,7 +186,7 @@ function photoMarkerIcon(row, { color, complete = false, selected = false } = {}
 // selain itu (termasuk aset tanpa foto) → pin berwarna seperti biasa.
 function assetMarkerIcon(row, { color, hasPhoto, complete, selected, style, jmlKomentar = 0, rambu, offset }) {
   if (rambu) return L.divIcon(opsiMarkerRambu(rambu, { color, hasPhoto, complete, selected, badge: jmlKomentar, offset }));
-  const desain = opsiPinDesain(row.marker_pin, { color, hasPhoto, complete, selected, badge: jmlKomentar });
+  const desain = opsiPinDesain(nilaiDesainPinAset(row.marker_pin), { color, hasPhoto, complete, selected, badge: jmlKomentar });
   if (desain && !(style === "photo" && hasPhoto)) return L.divIcon(desain);
   const dasar = (style === "photo" && hasPhoto)
     ? photoMarkerIcon(row, { color, complete, selected })
@@ -206,6 +207,15 @@ function assetMarkerIcon(row, { color, hasPhoto, complete, selected, style, jmlK
   });
 }
 
+function bukaPopupMarker(marker, map) {
+  // Popup tinggi dapat mendorong titik induk keluar viewport saat auto-pan.
+  // Leaflet menghapus cluster di luar viewport perangkat sentuh.
+  const popup = marker.getPopup();
+  const tinggiIkon = L.point(marker.options.icon.options.iconAnchor || [0, 0]).y;
+  popup.options.maxHeight = Math.max(80, Math.min(360, map.getSize().y - tinggiIkon - 110));
+  marker.openPopup();
+}
+
 function esc(str) {
   return String(str ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -219,6 +229,7 @@ function buildClusterLayer(map) {
   const layer = L.markerClusterGroup({
     maxClusterRadius: 44,
     spiderfyOnMaxZoom: true,
+    spiderfyDistanceMultiplier: 3,
     showCoverageOnHover: false,
     zoomToBoundsOnClick: true,
     removeOutsideVisibleBounds: true,
@@ -239,7 +250,8 @@ function buildClusterLayer(map) {
   // dengan memperbesar; hover cluster RAPAT (rentang <60 px) / zoom maks → kipas.
   layer.on("clustermouseover", (e) => {
     const cl = e.layer;
-    if (!cl || cl._spiderfied) return;
+    if (!cl || cl._spiderfied || map.getZoom() >= map.getMaxZoom()
+        || !window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
     const n = cl.getChildCount();
     if (n < 2 || n > 15) return;
     try {
@@ -247,10 +259,10 @@ function buildClusterLayer(map) {
       const nw = map.latLngToLayerPoint(b.getNorthWest());
       const se = map.latLngToLayerPoint(b.getSouthEast());
       const spanPx = Math.max(Math.abs(se.x - nw.x), Math.abs(se.y - nw.y));
-      if (spanPx < 60 || map.getZoom() >= map.getMaxZoom()) cl.spiderfy();
+      if (spanPx < 60) cl.spiderfy();
     } catch { /* bounds belum siap — abaikan */ }
   });
-  return layer;
+  return pasangKlikClusterMaks(layer, map);
 }
 
 /**
@@ -721,7 +733,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
       const terkini = markerIdAsetRef.current.get(row.id) ?? row.id;
       if (markersRef.current.get(terkini) !== entry || entry.deleted) return;
       entry.popupAssetId = row.id;
-      entry.marker.openPopup();
+      bukaPopupMarker(entry.marker, map);
       entry.marker.getPopup()?.update();
     };
     if (dikelompokkan) layer.zoomToShowLayer(entry.marker, bukaPopup);
@@ -1161,7 +1173,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
         });
         el.appendChild(pilih);
       }
-      if (rambu.jumlahDaun > BATAS_DAUN_RAMBU) {
+      if (rambu.jumlahDaun > rambu.daun.length) {
         const catatan = document.createElement("p");
         catatan.className = "peta-rambu-catatan";
         catatan.textContent = "Marker menampilkan dua daun. Pilih aset untuk melihat catatan lainnya.";
@@ -1463,7 +1475,8 @@ const AssetMapFullView = memo(function AssetMapFullView({
     const bounds = [];
 
     const alamat = new Map();
-    const markerRows = susunMarkerRambu(barisMarker.filter(row => !deletedIdsRef.current.has(row.id)));
+    const baris = barisMarker.filter(row => !deletedIdsRef.current.has(row.id));
+    const markerRows = markerStyle === "photo" ? susunMarkerRambu(baris, { hanyaKhusus: true }) : baris.map(row => ({ row }));
     for (const { row, rambu } of markerRows) {
       const lat = parseCoord(row.koordinat_latitude);
       const lng = parseCoord(row.koordinat_longitude);
@@ -1524,12 +1537,15 @@ const AssetMapFullView = memo(function AssetMapFullView({
         autoPanPaddingBottomRight: L.point(22, 10),
       });
       if (marker._openPopup) marker.off("click", marker._openPopup, marker);
-      marker.on("click", () => {
+      marker.on("click", event => {
+        // Klik pin yang telah dimekarkan harus tetap berada di marker.
+        // Klik latar ditangani Leaflet sebagai perintah melipat cluster.
+        L.DomEvent.stopPropagation(event);
         const adaPengukuran = jarakPinRef.current?.pilih(key);
         if (selectModeRef.current && toggleMarkerRef.current) {
           toggleMarkerRef.current(entry.rambu?.anggota.map(aset => aset.id) || [entry.row.id]);
-        } else if (adaPengukuran && !entry.rambu) marker.closePopup();
-        else marker.openPopup();
+        } else if (adaPengukuran && !entry.rambu && !marker._spiderLeg) marker.closePopup();
+        else bukaPopupMarker(marker, map);
       });
 
       marker.on("dragstart", () => jarakPinRef.current?.mulaiGeser(key));

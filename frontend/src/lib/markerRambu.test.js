@@ -45,6 +45,21 @@ test("identitas marker tetap saat satu aset dua daun bertambah menjadi tiga", ()
   expect(gabungan.anggota.map(row => row.id)).toEqual(["a", "b"]);
   expect(gabungan).toMatchObject({ jumlahDaun: 3, konfigurasi: { tiang: "f" } });
   expect(gabungan.daun).toHaveLength(2);
+  expect(opsiMarkerRambu(awal).html).not.toContain('data-marker-badge="daun"');
+  expect(opsiMarkerRambu(gabungan).html).toContain('data-marker-badge="daun"');
+});
+
+test("gantry menggambar seluruh daun dan foto standar tidak digabung ke marker khusus", () => {
+  const ramp = { daun: Array.from({ length: 5 }, () => ({ jenis: "stop" })) };
+  const a = aset("a", "1", desain("gawang", "stop", ramp));
+  const b = aset("b", "2", desain("gawang", "parkir"));
+  const c = aset("c", "3", desain("gawang", "parkir", { gayaFoto: "standar" }));
+  const hasil = susunMarkerRambu([a, b, c], { hanyaKhusus: true });
+  expect(hasil.find(g => g.row === c).rambu).toBeUndefined();
+  const gantry = hasil.find(g => g.rambu).rambu;
+  expect(gantry.daun).toHaveLength(6);
+  expect(opsiMarkerRambu(gantry).html.match(/data-rambu-daun/g)).toHaveLength(6);
+  expect(opsiMarkerRambu(susunMarkerRambu([a])[0].rambu).html).not.toContain('data-marker-badge="daun"');
 });
 
 test("tiang kupu-kupu lama menjadi tiang tunggal dengan susunan dua sisi", () => {

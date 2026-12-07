@@ -54,7 +54,7 @@ test("judul berikon, katalog bertahap, dan pencarian menjangkau ikon terakhir", 
   fireEvent.change(screen.getByTestId("marker-category"), { target: { value: "Semua" } });
   expect(within(grid).getAllByRole("button")).toHaveLength(72);
   while (screen.queryByTestId("marker-icons-more")) fireEvent.click(screen.getByTestId("marker-icons-more"));
-  expect(within(grid).getAllByRole("button")).toHaveLength(421);
+  expect(within(grid).getAllByRole("button")).toHaveLength(425);
 });
 
 test.each(["iconColor", "circleColor", "strokeColor"])("kode HEX %s sinkron dua arah, tidak menyimpan kode salah", key => {

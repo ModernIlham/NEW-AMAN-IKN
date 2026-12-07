@@ -68,7 +68,7 @@ export default function BatchOperationStatus({ operation, busy, error, onRefresh
       {attention.length > 0 && <button type="button" className="h-8 rounded border px-2" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>{expanded ? "Sembunyikan rincian" : `Rincian ${attention.length} aset`}</button>}
     </div>
     {!s.done && <p className="text-muted-foreground">Status diperiksa kembali setelah muat ulang atau koneksi pulih. Lanjutkan memakai operasi yang sama untuk menjaga hasil yang sudah tersimpan.</p>}
-    {expanded && <ul className="max-h-52 overflow-auto space-y-1" aria-label="Aset yang perlu tindakan">{attention.map(r => <li key={r.id} className="break-words"><span className="font-mono">{r.id}</span> — {LABEL[r.status] || r.status}{r.reason ? ` (${r.reason})` : ""}</li>)}</ul>}
+    {expanded && <ul className="max-h-52 overflow-auto space-y-1" aria-label="Aset yang perlu tindakan">{attention.map(r => <li key={r.id} className="break-words"><span className="font-mono">{r.id}</span> — {r.reason === "duplicate_asset_code_nup" ? r.message || "Kode barang dan NUP sudah dipakai." : <>{LABEL[r.status] || r.status}{r.reason ? ` (${r.reason})` : ""}</>}</li>)}</ul>}
     {autoDismiss && <p className="text-muted-foreground">Menutup otomatis setelah 10 detik. Hasil perubahan tetap tersimpan.</p>}
     </>}
   </section>;

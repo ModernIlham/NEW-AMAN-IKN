@@ -41,6 +41,7 @@ const pilihanUrutan = perangkat => PILIHAN_URUTAN.map(([value, label]) => (
 // form aset) — terasa berat mengetik di HP low-end.
 const SearchInput = memo(function SearchInput({ value, onCommit }) {
   const [local, setLocal] = useState(value || "");
+  const [composing, setComposing] = useState(false);
   const lastCommitRef = useRef(value || "");
 
   // Sinkron turun bila halaman mengubah nilai secara programatik
@@ -54,17 +55,19 @@ const SearchInput = memo(function SearchInput({ value, onCommit }) {
 
   // Dorong ke halaman ber-debounce
   useEffect(() => {
-    if (local === lastCommitRef.current) return undefined;
+    if (composing || local === lastCommitRef.current) return undefined;
     const t = setTimeout(() => { lastCommitRef.current = local; onCommit(local); }, 250);
     return () => clearTimeout(t);
-  }, [local, onCommit]);
+  }, [local, composing, onCommit]);
 
   return (
     <Input
       placeholder="Cari kode, nama, lokasi..."
       value={local}
       onChange={e => setLocal(e.target.value)}
-      className="pl-8 h-9 lg:h-8 text-sm"
+      onCompositionStart={() => setComposing(true)}
+      onCompositionEnd={e => { setLocal(e.currentTarget.value); setComposing(false); }}
+      className="pl-8 h-9 text-base lg:h-8 lg:text-sm"
       data-testid="search-input"
     />
   );

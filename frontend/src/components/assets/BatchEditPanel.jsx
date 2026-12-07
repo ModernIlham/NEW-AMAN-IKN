@@ -12,7 +12,6 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { compressImageFile } from "../../lib/imageCompression";
 import { compressPdfFile } from "../../lib/pdfCompression";
 import { acquireAccuratePosition } from "../../lib/geolocation";
@@ -49,14 +48,10 @@ const INVENTORY_STATUSES = ["Belum Diinventarisasi",
 const ASSET_STATUSES = ["Aktif", "Idle", "Maintenance", "Nonaktif"];
 
 /** Searchable category dropdown for batch edit */
-function BatchCategorySelect({ categories, value, onChange }) {
+function BatchCategorySelect({ categories, value, categoryId, onChange }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const inputRef = useRef(null);
-
-  useEffect(() => {
-    if (open) setTimeout(() => inputRef.current?.focus(), 100);
-  }, [open]);
 
   const filtered = useMemo(() => {
     const cats = Array.isArray(categories) ? categories : [];
@@ -66,23 +61,28 @@ function BatchCategorySelect({ categories, value, onChange }) {
   }, [categories, q]);
 
   const isClear = value === "__clear__";
+  const terpilih = categories?.find?.(c => categoryId ? c.id === categoryId : c.label === value);
+  const namaKategori = c => c.kode_aset ? `${c.kode_aset} - ${c.label}` : c.label;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button type="button" className={`flex items-center justify-between w-full h-9 min-w-0 px-3 text-[13px] border rounded-md hover:bg-accent ${isClear ? 'bg-red-50 dark:bg-red-900/20 border-red-300 dark:border-red-700 text-red-600 dark:text-red-400' : 'bg-background'}`} data-testid="batch-category-select">
-          <span className="truncate">{isClear ? "— Kosongkan —" : value && value !== "__none__" ? value : "— Tidak diubah —"}</span>
+          <span className="truncate">{isClear ? "— Kosongkan —" : terpilih ? namaKategori(terpilih) : value || "— Tidak diubah —"}</span>
           <ChevronDown className="w-3 h-3 flex-shrink-0 ml-1 text-muted-foreground" />
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-[260px] p-0" align="start">
+      <PopoverContent align="start" collisionPadding={12}
+        className="z-[160] flex max-h-[var(--radix-popover-content-available-height)] w-[max(20rem,var(--radix-popover-trigger-width))] max-w-[calc(100vw-24px)] flex-col p-0"
+        onOpenAutoFocus={event => { event.preventDefault(); inputRef.current?.focus({ preventScroll: true }); }}>
         <div className="p-2 border-b">
           <div className="relative">
             <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-            <Input ref={inputRef} placeholder="Cari kategori..." value={q} onChange={e => setQ(e.target.value)} className="pl-7 h-9 text-[13px]" />
+            <Input ref={inputRef} aria-label="Cari kategori" placeholder="Cari kode atau nama kategori" value={q}
+              onChange={e => setQ(e.target.value)} className="pl-7 h-10" />
           </div>
         </div>
-        <ScrollArea className="h-[200px]">
+        <div className="min-h-0 max-h-[min(42vh,320px)] overflow-y-auto overscroll-contain">
           <div className="p-1">
             <button onClick={() => { onChange("__none__"); setOpen(false); setQ(""); }} className={`w-full flex items-center gap-1.5 px-2 py-1 text-xs rounded hover:bg-muted ${!value || value === "__none__" ? "bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300" : ""}`}>
               <Check className={`w-3 h-3 ${!value || value === "__none__" ? "opacity-100" : "opacity-0"}`} />— Tidak diubah —
@@ -92,15 +92,15 @@ function BatchCategorySelect({ categories, value, onChange }) {
             </button>
             <div className="border-t my-0.5" />
             {filtered.map(c => (
-              <button key={c.id || c.label} onClick={() => { onChange(c.label); setOpen(false); setQ(""); }}
-                className={`w-full flex items-center gap-1.5 px-2 py-1 text-xs rounded hover:bg-muted text-left ${value === c.label ? "bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300" : ""}`}>
-                <Check className={`w-3 h-3 flex-shrink-0 ${value === c.label ? "opacity-100" : "opacity-0"}`} />
-                <span className="truncate">{c.kode_aset ? `${c.kode_aset} - ${c.label}` : c.label}</span>
+              <button type="button" key={c.id || c.label} onClick={() => { onChange(c.label, c.id); setOpen(false); setQ(""); }}
+                className={`w-full flex items-center gap-1.5 px-2 py-1 text-xs rounded hover:bg-muted text-left ${terpilih === c ? "bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300" : ""}`}>
+                <Check className={`w-3 h-3 flex-shrink-0 ${terpilih === c ? "opacity-100" : "opacity-0"}`} />
+                <span className="min-w-0 break-words">{namaKategori(c)}</span>
               </button>
             ))}
             {filtered.length === 0 && <div className="text-xs text-center text-muted-foreground py-2">Tidak ditemukan</div>}
           </div>
-        </ScrollArea>
+        </div>
       </PopoverContent>
     </Popover>
   );
@@ -456,6 +456,7 @@ const BatchEditPanel = memo(function BatchEditPanel({
   };
 
   const perubahan = { ...updates };
+  delete perubahan.category_id;
   if (nonKontrak) {
     perubahan.nomor_kontrak = "__clear__";
     delete perubahan.cara_bayar_kontrak;
@@ -471,6 +472,7 @@ const BatchEditPanel = memo(function BatchEditPanel({
     const targetIds = selectedAssets instanceof Set
       ? Array.from(selectedAssets) : [...(selectedAssets || [])];
     const finalUpdates = { ...perubahan };
+    if (updates.category_id) finalUpdates.category_id = updates.category_id;
     // `__unit_id` hanya penanda pilihan di layar — yang dikirim adalah lima
     // kolom eselon yang sudah diturunkan darinya. Membiarkannya ikut terkirim
     // menambahkan field yang bukan milik registry aset ke muatan tulis.
@@ -561,7 +563,15 @@ const BatchEditPanel = memo(function BatchEditPanel({
           {/* Kategori - with search */}
           <div className="space-y-0.5">
             <label className="text-[10px] text-muted-foreground flex items-center gap-1"><Tag className="w-2.5 h-2.5" />Kategori</label>
-            <BatchCategorySelect categories={categories} value={updates.category} onChange={v => setField("category", v)} />
+            <BatchCategorySelect categories={categories} value={updates.category} categoryId={updates.category_id}
+              onChange={(category, id) => setUpdates(prev => {
+                const next = { ...prev };
+                delete next.category_id;
+                if (category === "__none__") delete next.category;
+                else next.category = category;
+                if (id) next.category_id = id;
+                return next;
+              })} />
           </div>
 
           {/* Lokasi */}

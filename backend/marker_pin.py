@@ -75,6 +75,7 @@ IKON_PIN = frozenset({
     "ear", "eye", "handheart", "heartplus", "bandage", "pillbottle", "venetianmask",
     "scanheart", "testtubes", "swords", "club", "spade", "tenttree", "mountainsnow",
     "rollercoaster", "ferriswheel", "drum", "drumstick", "designpin",
+    "rambupetunjuk", "rambustop", "rambuarah", "rambupejalan",
 })
 BATAS_JSON = 14000
 BATAS_GAMBAR = 10000
@@ -111,7 +112,7 @@ def _baca_png(data, batas):
 
 
 def _normalisasi_rambu(raw):
-    if set(raw) - {"v", "mode", "tiang", "susunan", "lengan", "penyangga", "daun"}:
+    if set(raw) - {"v", "mode", "tiang", "susunan", "lengan", "penyangga", "daun", "gayaFoto", "pin"}:
         raise ValueError("Properti marker rambu tidak dikenal")
     lama = raw.get("tiang") == "kupu"
     tiang = "tunggal" if lama else raw.get("tiang")
@@ -124,12 +125,16 @@ def _normalisasi_rambu(raw):
             or type(penyangga) is not int or penyangga not in (2, 3, 4)):
         raise ValueError("Susunan tiang rambu tidak valid")
     daun = raw.get("daun")
-    if not isinstance(daun, list) or not 1 <= len(daun) <= 2:
+    if not isinstance(daun, list) or not daun or (tiang != "gawang" and len(daun) > 2):
         raise ValueError("Catat satu atau dua daun rambu per aset")
+    gaya_foto = raw.get("gayaFoto", "rambu")
+    if gaya_foto not in ("rambu", "standar"):
+        raise ValueError("Gaya foto rambu tidak valid")
     bersih = []
     for item in daun:
         if not isinstance(item, dict) or set(item) - {
-            "jenis", "bentuk", "papan", "gambar", "gambarPapan", "teksPapan", "hurufPapan", "outline", "warnaOutline"
+            "jenis", "bentuk", "papan", "gambar", "gambarPapan", "teksPapan",
+            "hurufPapan", "outline", "warnaOutline", "outlineLuar", "warnaOutlineLuar"
         }:
             raise ValueError("Data daun rambu tidak valid")
         jenis, bentuk, papan = item.get("jenis", ""), item.get("bentuk", ""), item.get("papan", "")
@@ -139,16 +144,17 @@ def _normalisasi_rambu(raw):
             raise ValueError("Bentuk daun rambu atau papan tambahan tidak valid")
         if not isinstance(teks, str) or len(teks) > 120 or huruf not in HURUF_PAPAN:
             raise ValueError("Teks papan maksimal 120 karakter dan jenis huruf harus valid")
-        outline, warna_outline = item.get("outline", True), item.get("warnaOutline", "")
-        if type(outline) is not bool or not isinstance(warna_outline, str) or (
-            warna_outline and not re.fullmatch(r"#[0-9a-fA-F]{6}", warna_outline)
-        ):
-            raise ValueError("Pengaturan outline rambu tidak valid")
         hasil = {"jenis": jenis, "papan": papan}
-        if not outline:
-            hasil["outline"] = False
-        if warna_outline:
-            hasil["warnaOutline"] = warna_outline.lower()
+        for opsi, warna, bawaan in (("outline", "warnaOutline", True), ("outlineLuar", "warnaOutlineLuar", False)):
+            aktif, kode = item.get(opsi, bawaan), item.get(warna, "")
+            if type(aktif) is not bool or not isinstance(kode, str) or (
+                kode and not re.fullmatch(r"#[0-9a-fA-F]{6}", kode)
+            ):
+                raise ValueError("Pengaturan outline rambu tidak valid")
+            if aktif != bawaan:
+                hasil[opsi] = aktif
+            if kode:
+                hasil[warna] = kode.lower()
         if bentuk:
             hasil["bentuk"] = bentuk
         for k in ("gambar", "gambarPapan"):
@@ -170,6 +176,13 @@ def _normalisasi_rambu(raw):
     }
     if tiang != "gawang" and susunan == "kupu":
         hasil["susunan"] = "kupu"
+    if gaya_foto != "rambu":
+        hasil["gayaFoto"] = gaya_foto
+    pin = raw.get("pin")
+    if pin is not None:
+        if not isinstance(pin, dict) or pin.get("mode") not in ("icon", "text", "custom"):
+            raise ValueError("Desain pin rambu tidak valid")
+        hasil["pin"] = json.loads(normalisasi_marker_pin(json.dumps(pin, separators=(",", ":"))))
     return json.dumps(hasil, separators=(",", ":"), ensure_ascii=False)
 
 
@@ -240,11 +253,16 @@ def _standarkan(value):
     if d["mode"] == "custom":
         d["image"] = _standarkan_png(d["image"], BATAS_GAMBAR)
     elif d["mode"] == "rambu":
+        if d.get("pin", {}).get("mode") == "custom":
+            d["pin"]["image"] = _standarkan_png(d["pin"]["image"], BATAS_GAMBAR)
         for item in d["daun"]:
             for k in ("gambar", "gambarPapan"):
                 if k in item:
                     item[k] = _standarkan_png(item[k], BATAS_GAMBAR_RAMBU)
-    return json.dumps(d, separators=(",", ":"), ensure_ascii=False)
+    hasil = json.dumps(d, separators=(",", ":"), ensure_ascii=False)
+    if len(hasil) > BATAS_JSON_RAMBU:
+        raise ValueError("Desain marker terlalu besar")
+    return hasil
 
 
 async def bersihkan_marker_doc(doc):
