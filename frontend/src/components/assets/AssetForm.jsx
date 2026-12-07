@@ -13,9 +13,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "../ui/select";
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
-} from "../ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { DocumentChecklist } from "./DocumentChecklist";
 import { InputTanggal } from "@/components/ui/input-tanggal";
 import { buildAssetPatch, buildEditFormData, dasarGabungPatch, emptyAssetForm } from "../../lib/assetFormData";
@@ -61,8 +59,9 @@ import { terapkanHeaderSatker } from "../../lib/satkerAktif";
 import { keteranganPsp } from "../../lib/tandaPsp";
 import { normalisasiKoordinat, keteranganLokasiDenah } from "../../lib/koordinatAset";
 import MarkerPinEditor from "./MarkerPinEditor";
+import { bacaMarkerPin } from "../../lib/markerPin";
 import MarkerRambuEditor from "./MarkerRambuEditor";
-import { bacaMarkerRambu, kodeRambuTidakBersuar, RAMBU_BAWAAN } from "../../lib/markerRambu";
+import { bacaMarkerRambu, enkodeRambu, kodeRambuTidakBersuar, konfigurasiRambu, MAKS_JSON_RAMBU, nilaiDesainPinAset } from "../../lib/markerRambu";
 import MarkerDesignIcon from "./MarkerDesignIcon";
 import { STATUS_COLORS } from "../../lib/warnaAset";
 import { UKURAN_STIKER } from "../../lib/stikerAset";
@@ -570,7 +569,9 @@ const AssetForm = memo(({
   const emptyForm = useMemo(() => emptyAssetForm(activity?.id), [activity?.id]);
 
   const [formData, setFormData] = useState(emptyForm);
-  const [markerBusy, setMarkerBusy] = useState(false);
+  const [pinBusy, setPinBusy] = useState(false);
+  const [rambuBusy, setRambuBusy] = useState(false);
+  const markerBusy = pinBusy || rambuBusy;
   const [editId, setEditId] = useState(null);
   // Auto-isi GARANSI dari inventarisasi sebelumnya: saat kode barang + NUP
   // dan/atau kode register sama dengan aset yang pernah tercatat DAN kolom
@@ -1690,6 +1691,7 @@ const AssetForm = memo(({
   }, [kodeUntukKelengkapan]);
 
   // In edit mode, photo count comes from photoItems. In create mode, from formData.photos
+  const rambuAset = kodeRambuTidakBersuar(formData.asset_code);
   const currentPhotoCount = isEditing ? photoItems.length : formData.photos.length;
   const photoSources = useMemo(() => isEditing
     ? photoItems.map(item => ({ key: item, src: sumberFotoItem(item, editAsset?.id, assetVersion), thumbnail: item.thumbnail }))
@@ -1840,6 +1842,7 @@ const AssetForm = memo(({
 
   const handleImageChange = useCallback(async e => {
     const files = Array.from(e.target.files || []);
+    e.target.value = "";
     if (!files.length) return;
     // Dicatat SEBELUM kompresi dimulai — inilah aset yang dimaksud pengguna
     // saat ia memilih berkasnya, bukan aset yang kebetulan terbuka nanti.
@@ -1926,8 +1929,6 @@ const AssetForm = memo(({
         toast.error(`Gagal memproses foto: ${err.message || err}`);
       }
     }
-    if (fileInputRef.current) fileInputRef.current.value = "";
-    if (cameraInputRef.current) cameraInputRef.current.value = "";
   }, [isEditing, photoItems.length, formData.photos.length]);
 
   const removePhoto = useCallback(index => {
@@ -2061,7 +2062,7 @@ const AssetForm = memo(({
       let payload;
       let usePatch = false;
       const desainRambuBawaan = kodeRambuTidakBersuar(formData.asset_code) && !bacaMarkerRambu(formData.marker_pin)
-        ? JSON.stringify(RAMBU_BAWAAN) : null;
+        ? enkodeRambu(konfigurasiRambu(formData.marker_pin)) : null;
 
       // Alur kamera beruntun: kompresi lokal saja (tanpa round-trip Tinify per
       // foto) supaya scan/navigasi aset berikutnya tidak menunggu jaringan.
@@ -2762,13 +2763,13 @@ const AssetForm = memo(({
                     <div className="flex gap-1.5">
                       <Input name="asset_code" value={formData.asset_code} onChange={handleInputChange} placeholder="Cari di referensi atau ketik kode" required className={`h-8 bg-muted flex-1 min-w-0${fieldErrCls("asset_code")}`} readOnly={kodeLocked} aria-invalid={!!fieldErrors.asset_code} />
                       {isEditing && !kodeLocked && (
-                        <DropdownMenu open={kodePickerOpen} onOpenChange={setKodePickerOpen}>
-                          <DropdownMenuTrigger asChild>
+                        <Popover open={kodePickerOpen} onOpenChange={setKodePickerOpen}>
+                          <PopoverTrigger asChild>
                             <button type="button" title="Cari kode barang di referensi kodefikasi" className="h-8 min-h-0 min-w-0 px-2.5 rounded-md border border-input bg-card hover:bg-muted flex items-center gap-1 text-xs shrink-0" data-testid="asset-code-picker">
                               <Search className="w-3.5 h-3.5" /><span className="hidden sm:inline">Referensi</span>
                             </button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent className="w-[calc(100vw-3rem)] max-w-sm">
+                          </PopoverTrigger>
+                          <PopoverContent align="start" collisionPadding={12} className="z-[160] max-h-[var(--radix-popover-content-available-height)] w-[calc(100vw-24px)] max-w-sm overflow-y-auto p-0">
                             <div className="p-2">
                               <Input placeholder="Cari kode / nama barang…" value={kodeQuery} onChange={e => setKodeQuery(e.target.value)} className="h-8 mb-2" data-testid="asset-code-picker-search" />
                               <ScrollArea className="h-56">
@@ -2790,8 +2791,8 @@ const AssetForm = memo(({
                                 ))}
                               </ScrollArea>
                             </div>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                          </PopoverContent>
+                        </Popover>
                       )}
                     </div>
                   );
@@ -2826,9 +2827,9 @@ const AssetForm = memo(({
                   <Label className="text-xs">Kategori *</Label>
                   <Button type="button" variant="ghost" size="sm" onClick={onShowCategoryManager} aria-label="Kelola kategori" title="Kelola kategori" className="h-5 w-5 p-0"><Settings className="w-3 h-3" /></Button>
                 </div>
-                <DropdownMenu open={categoryDropdownOpen} onOpenChange={setCategoryDropdownOpen}>
-                  <DropdownMenuTrigger asChild>
-                    <button type="button" className="flex items-start px-3 py-2 text-sm bg-card hover:bg-accent w-full min-h-[32px] border rounded-md">
+                <Popover open={categoryDropdownOpen} onOpenChange={setCategoryDropdownOpen}>
+                  <PopoverTrigger asChild>
+                    <button type="button" data-testid="asset-category-picker" className="flex items-start px-3 py-2 text-sm bg-card hover:bg-accent w-full min-h-[32px] border rounded-md">
                       <div className="flex-1 overflow-x-auto min-w-0 pb-0.5">
                         <span className="whitespace-nowrap text-left block text-xs">
                           {formData.category ? `${categories.find(c => c.label === formData.category)?.kode_aset || ''} ${formData.category}`.trim() : 'Pilih kategori'}
@@ -2836,13 +2837,13 @@ const AssetForm = memo(({
                       </div>
                       <ChevronDown className="w-3.5 h-3.5 flex-shrink-0 ml-2 mt-0.5" />
                     </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent className="w-[calc(100vw-3rem)] max-w-sm">
+                  </PopoverTrigger>
+                  <PopoverContent align="start" collisionPadding={12} className="z-[160] max-h-[var(--radix-popover-content-available-height)] w-[calc(100vw-24px)] max-w-sm overflow-y-auto p-0">
                     <div className="p-2">
                       <Input placeholder="Cari kode/deskripsi..." value={categorySearch} onChange={e => setCategorySearch(e.target.value)} className="h-8 mb-2" />
                       <ScrollArea className="h-48">
                         {filteredCategories.map(c => (
-                          <DropdownMenuItem key={c.id} onClick={() => {
+                          <button type="button" key={c.id} onClick={() => {
                             handleSelectChange("category", c.label);
                             if (c.kode_aset) { setFormData(p => ({ ...p, asset_code: c.kode_aset })); clearFieldError("asset_code"); }
                             // Kategori "dummy": NUP dari URUTAN LOKAL BERSAMA
@@ -2862,16 +2863,16 @@ const AssetForm = memo(({
                                 .catch(() => {});
                             }
                             setCategoryDropdownOpen(false); setCategorySearch("");
-                          }} className="flex items-start">
+                          }} className="flex w-full items-start rounded px-2 py-1.5 text-left hover:bg-accent">
                             <span className="break-words text-xs leading-snug flex-1">{c.kode_aset ? `${c.kode_aset} - ${c.label}` : c.label}</span>
                             {formData.category === c.label && <Check className="w-3.5 h-3.5 text-blue-600 ml-2 flex-shrink-0 mt-0.5" />}
-                          </DropdownMenuItem>
+                          </button>
                         ))}
                         {filteredCategories.length === 0 && <div className="text-xs text-center text-muted-foreground py-2">Tidak ditemukan</div>}
                       </ScrollArea>
                     </div>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                  </PopoverContent>
+                </Popover>
               </div>
               
               <div className="grid grid-cols-2 gap-2">
@@ -3041,13 +3042,13 @@ const AssetForm = memo(({
                       data-testid="pengguna-tap-kartu">
                       <IdCard className="w-3.5 h-3.5 text-blue-600" />
                     </button>
-                    <DropdownMenu open={pegawaiPickerOpen} onOpenChange={setPegawaiPickerOpen}>
-                      <DropdownMenuTrigger asChild>
+                    <Popover open={pegawaiPickerOpen} onOpenChange={setPegawaiPickerOpen}>
+                      <PopoverTrigger asChild>
                         <button type="button" title="Pilih dari Master Pegawai" className="h-8 min-h-0 min-w-0 px-2.5 rounded-md border border-input bg-card hover:bg-muted flex items-center gap-1 text-xs shrink-0" data-testid="pengguna-pegawai-picker">
                           <Search className="w-3.5 h-3.5" /><span className="hidden sm:inline">Pegawai</span>
                         </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent className="w-[calc(100vw-3rem)] max-w-sm">
+                      </PopoverTrigger>
+                      <PopoverContent align="start" collisionPadding={12} className="z-[160] max-h-[var(--radix-popover-content-available-height)] w-[calc(100vw-24px)] max-w-sm overflow-y-auto p-0">
                         <div className="p-2">
                           <div className="mb-2">
                             <PilihKelompok kelompok={kelompokPemilih} tataran={tataranPemilih}
@@ -3079,8 +3080,8 @@ const AssetForm = memo(({
                           </ScrollArea>
                           </>)}
                         </div>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                      </PopoverContent>
+                    </Popover>
                   </div>
                 </div>
                 <div className="space-y-1">
@@ -3394,16 +3395,25 @@ const AssetForm = memo(({
                 </div>
               </div>
               
-              {kodeRambuTidakBersuar(formData.asset_code) ? (
-                <MarkerRambuEditor fotoAset={photoSources} value={formData.marker_pin} onChange={(marker_pin) => setFormData(p => ({ ...p, marker_pin }))}
-                  onBusyChange={setMarkerBusy} scopeKey={editAsset?.id || formData.asset_code} disabled={isSubmitting || isFormLoading} color={STATUS_COLORS[formData.inventory_status]} />
-              ) : (
-                <details className="rounded-lg border border-border p-2">
-                  <summary className="cursor-pointer text-xs font-semibold min-h-[44px] flex items-center gap-1.5"><MarkerDesignIcon className="w-4 h-4 shrink-0" />Desain marker pin</summary>
-                  <MarkerPinEditor value={formData.marker_pin} onChange={(marker_pin) => setFormData(p => ({ ...p, marker_pin }))}
-                    onBusyChange={setMarkerBusy} disabled={isSubmitting || isFormLoading} scopeKey={editAsset?.id || "baru"} color={STATUS_COLORS[formData.inventory_status]} />
-                </details>
-              )}
+              {rambuAset && <MarkerRambuEditor key={sesiAset} fotoAset={photoSources} value={formData.marker_pin}
+                onTambahFoto={() => fileInputRef.current?.click()}
+                onChange={marker_pin => setFormData(p => ({ ...p, marker_pin }))}
+                onBusyChange={setRambuBusy} scopeKey={editAsset?.id || formData.asset_code}
+                disabled={isSubmitting || isFormLoading || pinBusy} color={STATUS_COLORS[formData.inventory_status]} />}
+              <details className="rounded-lg border border-border p-2">
+                <summary className="cursor-pointer text-xs font-semibold min-h-[44px] flex items-center gap-1.5"><MarkerDesignIcon className="w-4 h-4 shrink-0" />Desain marker pin</summary>
+                <MarkerPinEditor value={nilaiDesainPinAset(formData.marker_pin)} onChange={nilai => {
+                  const marker_pin = rambuAset
+                    ? enkodeRambu({ ...konfigurasiRambu(formData.marker_pin), pin: bacaMarkerPin(nilai) })
+                    : nilai;
+                  if (marker_pin.length > MAKS_JSON_RAMBU) {
+                    toast.error("Desain marker terlalu besar. Kurangi gambar pada desain rambu.");
+                    return;
+                  }
+                  setFormData(p => ({ ...p, marker_pin }));
+                }} onBusyChange={setPinBusy} disabled={isSubmitting || isFormLoading || rambuBusy}
+                  scopeKey={editAsset?.id || "baru"} color={STATUS_COLORS[formData.inventory_status]} />
+              </details>
 
               {/* Photos */}
               <div className="space-y-1.5">

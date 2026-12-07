@@ -3,8 +3,8 @@ import { bacaMarkerPin, cariIkonPin, IKON_PIN, KATEGORI_PIN, opsiPinDesain, PIN_
 const desain = (d = {}) => JSON.stringify({ ...PIN_BAWAAN, ...d });
 test("katalog unik, berkategori, dan pencarian lintas nama/kategori", () => {
   expect(new Set(IKON_PIN.map(i => i.id)).size).toBe(IKON_PIN.length);
-  expect(cariIkonPin("rambu jalan").map(i => i.id)).toEqual(["signpost"]);
-  expect(IKON_PIN).toHaveLength(421);
+  expect(cariIkonPin("rambu jalan").map(i => i.id)).toEqual(["signpost", "rambupetunjuk", "rambustop", "rambuarah", "rambupejalan"]);
+  expect(IKON_PIN).toHaveLength(425);
   expect(KATEGORI_PIN).toHaveLength(25);
   expect(cariIkonPin("desain marker pin").map(i => i.id)).toEqual(["designpin"]);
   expect(cariIkonPin("", "Kendaraan")).toHaveLength(14);

@@ -193,14 +193,23 @@ class Browser:
         return self.js("(() => {const el=document.querySelector(" + json.dumps(selector)
             + ");return Boolean(el&&el.getClientRects().length);})()")
 
-    def press(self, selector, key, code, number):
-        self.js(f"document.querySelector({json.dumps(selector)}).focus()")
+    def press(self, selector, key, code, number, *, focus=True):
+        if focus:
+            self.js(f"document.querySelector({json.dumps(selector)}).focus()")
         for kind in ("keyDown", "keyUp"):
             event = {"type": kind, "key": key,
                 "code": code, "windowsVirtualKeyCode": number, "nativeVirtualKeyCode": number}
             if kind == "keyDown":
                 event["text"] = "\r" if key == "Enter" else key
             self.call("Input.dispatchKeyEvent", event)
+
+    def tap(self, selector):
+        box = self.js(f"""(() => {{
+            const r=document.querySelector({json.dumps(selector)}).getBoundingClientRect();
+            return {{x:r.left+r.width/2,y:r.top+r.height/2}};
+        }})()""")
+        self.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [box]})
+        self.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
 
     def input(self, selector, value):
         self.wait(f"Boolean(document.querySelector({json.dumps(selector)}))")
@@ -278,7 +287,7 @@ def run(args):
     headers = {"Authorization": "Bearer " + account["access_token"]}
     originals = {}
     created_ids = []
-    created_category = None
+    created_categories = []
     failure = None
     fixture_name = "Browser smoke fixture " + raw["run_id"][:8]
     def asset(aid):
@@ -304,11 +313,17 @@ def run(args):
         response = HTTP.post(backend + "/api/categories", headers=headers,
             json={"label": category, "kode_aset": ""}, timeout=15)
         assert response.status_code == 200, "Pembuatan kategori fixture gagal"
-        created_category = response.json()["id"]
+        created_categories.append(response.json()["id"])
+        category_batch = "Kategori batch " + raw["run_id"][:8]
+        kode_batch = "3888" + str(int(raw["run_id"][:6], 16) % 1000000).zfill(6)
+        response = HTTP.post(backend + "/api/categories", headers=headers,
+            json={"label": category_batch, "kode_aset": kode_batch}, timeout=15)
+        assert response.status_code == 200, "Pembuatan kategori ubah massal gagal"
+        created_categories.append(response.json()["id"])
         for index in range(2):
             response = HTTP.post(backend + "/api/assets", headers=headers, json={
                 "asset_code": "3999" + str((int(raw["run_id"][:6], 16) + index) % 1000000).zfill(6),
-                "asset_name": fixture_name + " " + str(index), "NUP": "1",
+                "asset_name": fixture_name + " " + str(index), "NUP": str(index + 1),
                 "activity_id": account["activity_id"], "category": category,
                 "condition": "Baik", "status": "Aktif", "purchase_price": "1000",
                 "eselon1": "Unit Organisasi untuk Pengujian Daftar Aset",
@@ -427,6 +442,20 @@ def run(args):
         browser.press('[data-scroll-asset-id="' + ids[0] + '"]', "Enter", "Enter", 13)
         browser.wait("document.querySelector('[data-testid=asset-form-submit]')?.textContent.includes('Update')")
         browser.wait("document.querySelector('input[name=brand]')?.value==='Sintetis'")
+        for width in (390, 768):
+            browser.call("Emulation.setDeviceMetricsOverride", {"width": width,
+                "height": 1000, "deviceScaleFactor": 1, "mobile": True})
+            browser.click(testid("asset-category-picker"))
+            picker = 'input[placeholder="Cari kode/deskripsi..."]'
+            browser.wait(f"document.activeElement.matches({json.dumps(picker)})")
+            browser.press(picker, "B", "KeyB", 66, focus=False)
+            browser.press(picker, "r", "KeyR", 82, focus=False)
+            assert browser.js(f"document.activeElement.matches({json.dumps(picker)}) && document.activeElement.value==='Br'")
+            browser.press(picker, "Escape", "Escape", 27, focus=False)
+            browser.wait(f"!document.querySelector({json.dumps(picker)})")
+        browser.call("Emulation.setDeviceMetricsOverride", {"width": 1440,
+            "height": 1000, "deviceScaleFactor": 1, "mobile": False})
+        report["checks"].append("mobile_and_tablet_category_typing_keeps_focus")
         browser.input('input[name="brand"]', "Browser smoke")
         browser.click(testid("asset-form-submit"))
         deadline = time.monotonic() + 30
@@ -495,6 +524,29 @@ def run(args):
         browser.wait("Boolean(document.querySelector('[data-testid=batch-edit-panel]')?.getClientRects().length)")
         assert browser.js("document.querySelector('[data-testid=batch-edit-panel] input[placeholder=\"—\"]').value") == location
         report["checks"].append("hide_preserves_batch_draft")
+        picker = 'input[aria-label="Cari kategori"]'
+        for width in (320, 768, 1440):
+            browser.call("Emulation.setDeviceMetricsOverride", {"width": width,
+                "height": 1000, "deviceScaleFactor": 1, "mobile": width < 1024})
+            browser.click(testid("batch-category-select"))
+            browser.wait(f"document.activeElement.matches({json.dumps(picker)})")
+            for digit in kode_batch:
+                browser.press(picker, digit, "Digit" + digit, ord(digit), focus=False)
+            browser.wait(f"document.activeElement.value==={json.dumps(kode_batch)}")
+            assert browser.js(f"""(() => {{
+                const input=document.querySelector({json.dumps(picker)});
+                const panel=input.closest('[role=dialog]').getBoundingClientRect();
+                return panel.width >= Math.min(320,innerWidth-24)-1 && panel.left >= 0 && panel.right <= innerWidth+1;
+            }})()""")
+            if width != 1440:
+                browser.press(picker, "Escape", "Escape", 27, focus=False)
+                browser.wait(f"!document.querySelector({json.dumps(picker)})")
+                # The same query is retained while the picker is closed.
+                browser.click(testid("batch-category-select"))
+                browser.input(picker, "")
+                browser.press(picker, "Escape", "Escape", 27)
+                browser.wait(f"!document.querySelector({json.dumps(picker)})")
+        browser.js(f"Array.from(document.querySelectorAll('[role=dialog] button')).find(b=>b.textContent.includes({json.dumps(category_batch)})).click()")
         browser.click(testid("batch-apply-btn"))
         browser.wait("Boolean(document.querySelector('[data-testid=confirm-dialog-confirm]'))")
         assert all(asset(aid).get("location") == originals[aid].get("location") for aid in ids), "Mutasi terjadi sebelum konfirmasi"
@@ -506,6 +558,8 @@ def run(args):
             time.sleep(.2)
         assert all(asset(aid).get("document_checklist") == originals[aid].get("document_checklist") for aid in ids)
         assert all(asset(aid).get("photos") == originals[aid].get("photos") for aid in ids)
+        assert all((asset(aid).get("category"), asset(aid).get("asset_code")) == (category_batch, kode_batch) for aid in ids)
+        report["checks"].append("batch_category_responsive_and_updates_authoritative_asset_code")
         report["checks"].append("batch_apply_readback_preserves_media")
         browser.wait("Boolean(document.querySelector('[data-testid=clear-selection-btn]'))")
         browser.click(testid("clear-selection-btn"))
@@ -709,6 +763,7 @@ def run(args):
         browser.input(testid("search-input"), nama_rambu)
         browser.wait("document.querySelectorAll('[data-scroll-asset-id]').length===1")
         browser.click(testid("map-open-btn"))
+        browser.click(testid("asset-map-marker-style"))
         marker_dua = '[data-rambu-tiang="f"][data-rambu-jumlah="2"]'
         browser.wait("document.querySelectorAll(" + json.dumps(marker_dua) + ").length===1", 45)
         assert browser.js("document.querySelector(" + json.dumps(marker_dua)
@@ -717,7 +772,7 @@ def run(args):
         assert browser.js("(() => {const marker=document.querySelector(" + json.dumps(marker_dua)
                           + ");const rail=marker.querySelector('[data-rambu-lencana]').getBoundingClientRect();"
                           "const art=marker.querySelector('[data-rambu-gambar]').getBoundingClientRect();"
-                          "return rail.bottom<=art.top && marker.querySelectorAll('[data-rambu-lencana] [data-marker-badge]').length===2;})()")
+                          "return rail.bottom<=art.top && marker.querySelectorAll('[data-rambu-lencana] [data-marker-badge]').length===1;})()")
         browser.click(marker_dua)
         browser.wait("document.querySelector('.leaflet-popup-content')?.textContent.includes('Khusus bus')")
         browser.js("window.markerRambuUji = document.querySelector(" + json.dumps(marker_dua) + ").closest('.leaflet-marker-icon')")
@@ -752,6 +807,25 @@ def run(args):
         browser.wait("document.querySelector('[data-testid=map-rambu-detail]')?.textContent.includes("
                      + json.dumps(nama_rambu + " 2") + ")")
         report["checks"].append("different_pole_types_at_same_coordinate_remain_separate")
+        browser.call("Emulation.setDeviceMetricsOverride", {"width": 390,
+            "height": 860, "deviceScaleFactor": 1, "mobile": True})
+        browser.call("Emulation.setTouchEmulationEnabled", {"enabled": True})
+        browser.click(testid("asset-map-cluster-toggle"))
+        for _ in range(6):
+            if browser.js("document.querySelector('.leaflet-control-zoom-in').classList.contains('leaflet-disabled')"):
+                break
+            browser.click(".leaflet-control-zoom-in")
+            time.sleep(.35)
+        assert browser.js("document.querySelector('.leaflet-control-zoom-in').classList.contains('leaflet-disabled')")
+        browser.wait("!!document.querySelector('.aman-cluster.leaflet-marker-icon')")
+        browser.tap(".aman-cluster.leaflet-marker-icon")
+        browser.wait("!!document.querySelector(" + json.dumps(marker_tiga) + ") && !!document.querySelector(" + json.dumps(marker_tunggal) + ")")
+        time.sleep(.3)
+        browser.tap(marker_tunggal + " svg[data-rambu-gambar]")
+        browser.wait("document.querySelector('[data-testid=map-rambu-detail]')?.textContent.includes("
+                     + json.dumps(nama_rambu + " 2") + ")")
+        assert browser.js("!!document.querySelector(" + json.dumps(marker_tiga) + ") && !!document.querySelector(" + json.dumps(marker_tunggal) + ")")
+        report["checks"].append("max_zoom_same_coordinates_touch_keeps_markers_and_popup")
         report["seconds"] = round(time.monotonic() - started, 2)
         report["ok"] = True
         report["stage"] = "completed"
@@ -776,7 +850,7 @@ def run(args):
                 assert response.status_code == 200, "Cleanup aset sintetis gagal"
             except Exception as exc:
                 report["cleanup_errors"].append({"action": "asset", "error_class": type(exc).__name__})
-        if created_category:
+        for created_category in created_categories:
             try:
                 response = HTTP.delete(backend + "/api/categories/" + created_category, headers=headers, timeout=15, allow_redirects=False)
                 assert response.status_code == 200, "Cleanup kategori sintetis gagal"

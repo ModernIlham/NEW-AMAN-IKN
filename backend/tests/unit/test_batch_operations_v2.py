@@ -91,6 +91,31 @@ def test_batch_jenis_non_kontrak_mengosongkan_nomor_dalam_tulisan_yang_sama(data
     run(scenario())
 
 
+def test_batch_kategori_pins_resolved_code_and_keeps_conflicting_asset(database):
+    async def scenario():
+        await database.categories.insert_many([
+            {"id": "tujuan", "label": "Rambu", "kode_aset": "3180102001"},
+            {"id": "lain", "label": "Rambu", "kode_aset": "3180102002"},
+        ])
+        await asset(database, NUP="10")
+        await asset(database, "bentrok", NUP="20")
+        await asset(database, "pemilik", asset_code="3180102001", NUP="20")
+        req = await payload(database, ["a1", "bentrok"], updates={"category": "Rambu", "category_id": "tujuan"})
+        await batch.execute(req, USER, prepare_only=True)
+        await database.categories.update_one({"id": "tujuan"}, {"$set": {"kode_aset": "3180102003"}})
+
+        result = await batch.resume(req["operation_id"], USER)
+        assert result["applied"] == result["conflicts"] == 1
+        assert result["results"][1]["reason"] == "duplicate_asset_code_nup"
+        changed = await database.assets.find_one({"id": "a1"})
+        assert (changed["category"], changed["asset_code"], changed["NUP"]) == ("Rambu", "3180102001", "10")
+        conflict = await database.assets.find_one({"id": "bentrok"})
+        assert (conflict.get("category"), conflict["asset_code"], conflict["version"]) == (None, "3050101", 1)
+        audit = await database.audit_logs.find_one({"asset_id": "a1"})
+        assert {"field": "asset_code", "from": "3050101", "to": "3180102001"} in audit["changes"]
+    run(scenario())
+
+
 def test_unique_applied_missing_conflict_and_unchanged_counts(database):
     async def scenario():
         await asset(database)
