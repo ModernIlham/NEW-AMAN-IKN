@@ -846,21 +846,14 @@ async def export_pdf(request: Request, activity_id: Optional[str] = None,
     elements.append(Spacer(1, 14))
     
     # === DATA TABLE ===
-    header_row = [
-        Paragraph('<b>Foto</b>', cell_style),
-        Paragraph('<b>Kode Aset</b>', cell_style),
-        Paragraph('<b>Nama Aset</b>', cell_style),
-        Paragraph('<b>Kategori</b>', cell_style),
-        Paragraph('<b>Brand / Model</b>', cell_style),
-        Paragraph('<b>Lokasi</b>', cell_style),
-        Paragraph('<b>Kondisi</b>', cell_style),
-        Paragraph('<b>Status</b>', cell_style),
-        Paragraph('<b>Stiker</b>', cell_style),
-        Paragraph('<b>Harga Beli</b>', cell_style),
-    ]
+    judul_kolom = ["Foto", "Kode Aset", "Nama Aset", "Kategori", "Brand / Model", "Lokasi",
+                   "Kondisi", "Status", "Stiker", "Harga Beli"]
     if khusus:
-        header_row.insert(0, Paragraph("<b>ID Tiang</b>", cell_style))
-        header_row[2] = Paragraph("<b>Kode Aset / NUP</b>", cell_style)
+        judul_kolom.insert(0, "ID Tiang")
+        judul_kolom[2] = "Kode Aset / NUP"
+    gaya_kolom = ParagraphStyle("PDFHeaderCell", parent=cell_style, fontName="Helvetica-Bold",
+                                textColor=colors.white)
+    header_row = [Paragraph(label, gaya_kolom) for label in judul_kolom]
     table_data = []
 
     def teks(nilai):
