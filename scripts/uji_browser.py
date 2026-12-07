@@ -822,17 +822,36 @@ def run(args):
         cluster = ".aman-cluster.leaflet-marker-icon"
         browser.wait("!document.querySelector('[data-testid=asset-map-mobile-menu] .animate-spin') && "
                      "!!document.querySelector('.aman-cluster.leaflet-marker-icon')")
-        for _ in range(6):
-            if browser.js("document.querySelector('.leaflet-control-zoom-in').classList.contains('leaflet-disabled')"):
+        # Centre the cluster first so zoom buttons exercise the same geographic
+        # location at every scale. Wheel dispatch differs in mobile emulation
+        # across Chromium builds and can scroll the dashboard instead.
+        pusat = browser.js("""(() => {
+            const marker=document.querySelector('.aman-cluster.leaflet-marker-icon').getBoundingClientRect();
+            const peta=document.querySelector('.leaflet-container').getBoundingClientRect();
+            return {
+                x:peta.left+peta.width/2, y:peta.top+peta.height/2-80,
+                dx:(peta.left+peta.width/2)-(marker.left+marker.width/2),
+                dy:(peta.top+peta.height/2)-(marker.top+marker.height/2),
+            };
+        })()""")
+        if abs(pusat["dx"]) + abs(pusat["dy"]) > 5:
+            browser.call("Input.dispatchMouseEvent", {"type": "mousePressed",
+                "x": pusat["x"], "y": pusat["y"], "button": "left", "buttons": 1, "clickCount": 1})
+            for bagian in range(1, 7):
+                browser.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "button": "left", "buttons": 1,
+                    "x": pusat["x"] + pusat["dx"] * bagian / 6, "y": pusat["y"] + pusat["dy"] * bagian / 6})
+                time.sleep(.04)
+            time.sleep(.25)
+            browser.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "button": "left", "buttons": 0,
+                "x": pusat["x"] + pusat["dx"], "y": pusat["y"] + pusat["dy"], "clickCount": 1})
+        zoom_in = ".leaflet-control-zoom-in"
+        zoom_maks = f"document.querySelector({json.dumps(zoom_in)}).classList.contains('leaflet-disabled')"
+        for _ in range(8):
+            if browser.js(zoom_maks):
                 break
-            titik = browser.js("""(() => {
-                const el=document.querySelector('.aman-cluster.leaflet-marker-icon');
-                const r=el.getBoundingClientRect();
-                return {x:r.left+r.width/2,y:r.top+r.height/2};
-            })()""")
-            browser.call("Input.dispatchMouseEvent", {"type": "mouseWheel", **titik, "deltaX": 0, "deltaY": -180})
-            time.sleep(.45)
-        assert browser.js("document.querySelector('.leaflet-control-zoom-in').classList.contains('leaflet-disabled')")
+            browser.click(zoom_in)
+            time.sleep(.5)
+        browser.wait(zoom_maks)
         browser.tap(cluster)
         browser.wait("!!document.querySelector(" + json.dumps(marker_tiga) + ") && !!document.querySelector(" + json.dumps(marker_tunggal) + ")")
         time.sleep(.3)
