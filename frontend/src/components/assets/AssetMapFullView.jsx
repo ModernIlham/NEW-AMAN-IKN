@@ -29,6 +29,7 @@ import { JARAK_DARI_MARKER, kotakLabel, pasangLebarLabel, pilihLabelTampil } fro
 import { parseKoordinat, punyaKoordinat } from "../../lib/koordinatAset";
 import { opsiPinDesain } from "../../lib/markerPin";
 import { pasangKlikClusterMaks } from "../../lib/klikClusterPeta";
+import { pasangSpiralMarker } from "../../lib/spiralMarkerPeta";
 import { enkodeRambu, kodeRambuTidakBersuar, konfigurasiRambu, nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../../lib/markerRambu";
 import { pasangLokasiSaya } from "../../lib/lokasiSayaPeta";
 import { siapkanTitikAset, arahDerajat, mataAngin, cukupPresisi, AKURASI_TITIK_M, urlGoogleMaps } from "../../lib/asetTerdekat";
@@ -220,7 +221,6 @@ function buildClusterLayer(map) {
   const layer = L.markerClusterGroup({
     maxClusterRadius: 44,
     spiderfyOnMaxZoom: true,
-    spiderfyDistanceMultiplier: 3,
     showCoverageOnHover: false,
     zoomToBoundsOnClick: true,
     removeOutsideVisibleBounds: true,
@@ -253,7 +253,7 @@ function buildClusterLayer(map) {
       if (spanPx < 60) cl.spiderfy();
     } catch { /* bounds belum siap — abaikan */ }
   });
-  return pasangKlikClusterMaks(layer, map);
+  return pasangKlikClusterMaks(pasangSpiralMarker(layer), map);
 }
 
 /**

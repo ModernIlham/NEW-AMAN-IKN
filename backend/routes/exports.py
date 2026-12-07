@@ -33,8 +33,8 @@ from asset_fields import SCALAR_FIELD_NAMES
 from checklist_storage import photo_count as checklist_photo_count, safe_checklist
 from operasional_utils import nama_jenis_operasional
 from marker_export import (DaftarTiang, PosisiGambar, TataLetakAset, desain_rambu, gambar_pin,
-                           gambar_tiang, muat_galeri, query_marker_khusus, warna_aset)
-from marker_report import pdf_marker_khusus, sisipkan_gambar, tulis_lembar_marker
+                           gambar_tiang, muat_galeri, warna_aset)
+from marker_report import sisipkan_gambar, tabel_marker_khusus, tulis_lembar_marker
 from routes.assets import build_asset_search_query, array_field, terapkan_filter_psp
 import organisasi_utils as org
 from db import db
@@ -746,8 +746,6 @@ async def export_pdf(request: Request, activity_id: Optional[str] = None,
     await pastikan_akses_kegiatan_id(_user, activity_id)
     query = await scope_query_aset(_user, _query_ekspor(filter_aset, activity_id))
     query = await terapkan_filter_psp(_user, query, nomor_psp_filter(tambahan))
-    if tata_letak == "marker_khusus":
-        query = query_marker_khusus(query)
     total = await db.assets.count_documents(query)
     if total == 0:
         raise HTTPException(status_code=404, detail="Tidak ada data untuk diexport")
@@ -758,19 +756,8 @@ async def export_pdf(request: Request, activity_id: Optional[str] = None,
                     f"(maks {MAX_FOTO_EXPORT_ASSETS}). Persempit filter/kegiatan, "
                     "atau gunakan Ekspor CSV (ringan, tanpa foto)."))
 
-    if tata_letak == "marker_khusus":
-        tiang, galeri = DaftarTiang(), {}
-        projek = {k: 1 for k in ("id", "activity_id", "kode_satker", "asset_code", "asset_name", "NUP",
-                                "location", "condition", "inventory_status", "marker_pin",
-                                "koordinat_latitude", "koordinat_longitude")}
-        async for aset in db.assets.find(query, projek).sort([("activity_id", 1), ("asset_code", 1), ("NUP", 1), ("id", 1)]):
-            desain = desain_rambu(aset)
-            if desain:
-                await muat_galeri(db, galeri, aset.get("marker_pin"))
-                tiang.tambah(aset, desain)
-        hasil = await asyncio.to_thread(pdf_marker_khusus, tiang, galeri)
-        return StreamingResponse(io.BytesIO(hasil), media_type="application/pdf",
-                                 headers={"Content-Disposition": "attachment; filename=laporan_marker_khusus.pdf"})
+    khusus = tata_letak == "marker_khusus"
+    daftar_tiang, galeri = DaftarTiang(), {}
 
     # Statistik WAJIB memakai `query` yang sama dengan count_documents di atas.
     #
@@ -794,7 +781,7 @@ async def export_pdf(request: Request, activity_id: Optional[str] = None,
     total_value = harga_float(sr.get("total_value", 0))
     
     from reportlab.lib.pagesizes import landscape
-    from reportlab.platypus import PageBreak, KeepTogether
+    from xml.sax.saxutils import escape
     
     buffer = io.BytesIO()
     
@@ -831,7 +818,8 @@ async def export_pdf(request: Request, activity_id: Optional[str] = None,
         fontSize=6, leading=8, textColor=colors.HexColor('#64748b'))
     
     # === HEADER ===
-    elements.append(Paragraph("LAPORAN INVENTARIS ASET", title_style))
+    judul = "LAPORAN INVENTARIS ASET · MARKER KHUSUS" if khusus else "LAPORAN INVENTARIS ASET"
+    elements.append(Paragraph(judul, title_style))
     now_str = datetime.now(timezone(timedelta(hours=7))).strftime("%d %B %Y, %H:%M WIB")
     elements.append(Paragraph(f"Dicetak pada: {now_str}", subtitle_style))
     
@@ -870,17 +858,32 @@ async def export_pdf(request: Request, activity_id: Optional[str] = None,
         Paragraph('<b>Stiker</b>', cell_style),
         Paragraph('<b>Harga Beli</b>', cell_style),
     ]
-    table_data = [header_row]
-    
+    if khusus:
+        header_row.insert(0, Paragraph("<b>ID Tiang</b>", cell_style))
+        header_row[2] = Paragraph("<b>Kode Aset / NUP</b>", cell_style)
+    table_data = []
+
+    def teks(nilai):
+        return escape(str(nilai) if nilai is not None else "")
+
     # Use thumbnail for fast PDF generation - skip loading full photos array
     projection = {"_id": 0, "asset_code": 1, "asset_name": 1, "category": 1,
                   "brand": 1, "model": 1, "location": 1, "eselon1": 1, "eselon2": 1,
                   "condition": 1, "status": 1, "purchase_price": 1,
                   "thumbnail": 1, "photo_thumbnails": 1, "thumbnail_index": 1,
                   "stiker_status": 1, "stiker_ukuran": 1}
+    if khusus:
+        projection.update(dict.fromkeys(("id", "activity_id", "kode_satker", "NUP", "inventory_status",
+            "marker_pin", "koordinat_latitude", "koordinat_longitude"), 1))
     cursor = db.assets.find(query, projection).batch_size(200)
-    
+    if khusus:
+        cursor = cursor.sort([("asset_code", 1), ("NUP", 1), ("id", 1)])
+
     async for asset in cursor:
+        id_tiang = ""
+        if khusus and (desain := desain_rambu(asset)):
+            await muat_galeri(db, galeri, asset.get("marker_pin"))
+            id_tiang = daftar_tiang.tambah(asset, desain)
         photo_element = ''
         # Use thumbnail for fast PDF - try photo_thumbnails first, then thumbnail field
         img_data = None
@@ -909,10 +912,8 @@ async def export_pdf(request: Request, activity_id: Optional[str] = None,
             except Exception:
                 photo_element = ''
         
-        brand_model = asset.get('brand', '')
-        if asset.get('model'):
-            brand_model += f"<br/>{asset.get('model', '')}" if brand_model else asset.get('model', '')
-        
+        brand_model = "<br/>".join(teks(asset[k]) for k in ("brand", "model") if asset.get(k))
+
         # Color-coded condition
         cond = asset.get('condition', '')
         cond_color = '#16a34a' if cond == 'Baik' else '#d97706' if cond == 'Rusak Ringan' else '#dc2626'
@@ -931,21 +932,43 @@ async def export_pdf(request: Request, activity_id: Optional[str] = None,
         cond_style = ParagraphStyle('CondStyle', parent=cell_style, textColor=colors.HexColor(cond_color))
         stat_style_row = ParagraphStyle('StatStyle', parent=cell_style, textColor=colors.HexColor(stat_color))
         
-        table_data.append([
+        kode = teks(asset.get("asset_code"))
+        if khusus and asset.get("NUP") is not None:
+            kode += f"<br/>NUP {teks(asset['NUP'])}"
+        baris = [
             photo_element,
-            Paragraph(asset.get('asset_code', ''), cell_style),
-            Paragraph(asset.get('asset_name', ''), cell_style),
-            Paragraph(asset.get('category', ''), cell_small),
+            Paragraph(kode, cell_style),
+            Paragraph(teks(asset.get("asset_name")), cell_style),
+            Paragraph(teks(asset.get("category")), cell_small),
             Paragraph(brand_model, cell_small),
-            Paragraph(asset.get('location', ''), cell_small),
-            Paragraph(f"<b>{cond}</b>", cond_style),
-            Paragraph(f"<b>{stat}</b>", stat_style_row),
-            Paragraph(f"{asset.get('stiker_status', 'Belum Terpasang')}" + (f"<br/>({asset.get('stiker_ukuran', '')})" if asset.get('stiker_ukuran') else ""), cell_small),
+            Paragraph(teks(asset.get("location")), cell_small),
+            Paragraph(f"<b>{teks(cond)}</b>", cond_style),
+            Paragraph(f"<b>{teks(stat)}</b>", stat_style_row),
+            Paragraph(teks(asset.get("stiker_status", "Belum Terpasang")) + (
+                f"<br/>({teks(asset['stiker_ukuran'])})" if asset.get("stiker_ukuran") else ""), cell_small),
             Paragraph(f"Rp {_safe_price_float(asset.get('purchase_price')):,.0f}", cell_style),
-        ])
-    
-    col_widths = [22*mm, 26*mm, 42*mm, 25*mm, 30*mm, 30*mm, 18*mm, 16*mm, 22*mm, 28*mm]
-    table = Table(table_data, colWidths=col_widths, repeatRows=1)
+        ]
+        if khusus:
+            baris.insert(0, Paragraph(id_tiang or "—", cell_style))
+        table_data.append((id_tiang, baris))
+
+    col_widths = (22, 26, 42, 25, 30, 30, 18, 16, 22, 28)
+    if khusus:
+        col_widths = (16, 20, 24, 37, 22, 26, 28, 17, 17, 22, 27)
+        table_data.sort(key=lambda item: (not item[0], item[0]))
+        bagian = ParagraphStyle("PDFBagian", parent=styles["Heading2"], fontSize=13,
+                                textColor=colors.HexColor("#1e40af"), spaceBefore=11, spaceAfter=6, keepWithNext=True)
+        if daftar_tiang:
+            ringkasan, rincian = await asyncio.to_thread(tabel_marker_khusus, daftar_tiang, galeri)
+            elements.extend([Paragraph("Ringkasan Tiang", bagian),
+                             Paragraph("ID Tiang menghubungkan gambar marker, aset, dan rincian daun.", cell_style),
+                             Spacer(1, 8), ringkasan])
+        else:
+            elements.append(Paragraph("Tidak ada marker khusus pada hasil filter ini.", cell_style))
+        elements.append(Paragraph("Detail per Aset", bagian))
+
+    table = Table([header_row, *(baris for _, baris in table_data)],
+                  colWidths=[w * mm for w in col_widths], repeatRows=1)
     table.setStyle(TableStyle([
         # Header - professional dark blue
         ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1e40af')),
@@ -970,7 +993,9 @@ async def export_pdf(request: Request, activity_id: Optional[str] = None,
     ]))
     
     elements.append(table)
-    
+    if khusus and daftar_tiang:
+        elements.extend([Paragraph("Rincian Daun dan Papan Tambahan", bagian), rincian])
+
     # Footer note
     elements.append(Spacer(1, 12))
     footer_style = ParagraphStyle('Footer', parent=styles['Normal'],
@@ -1022,10 +1047,11 @@ async def export_pdf(request: Request, activity_id: Optional[str] = None,
     
     logger.info(f"Exported {total} assets to PDF")
     
+    nama_berkas = "laporan_marker_khusus.pdf" if khusus else "laporan_inventaris.pdf"
     return StreamingResponse(
         final_buffer,
         media_type="application/pdf",
-        headers={"Content-Disposition": "attachment; filename=laporan_inventaris.pdf"}
+        headers={"Content-Disposition": f"attachment; filename={nama_berkas}"}
     )
 
 def _tutup_dan_ambil(workbook, buffer):
@@ -1066,9 +1092,12 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token="", *,
     khusus = tata_letak == "marker_khusus"
     daftar_tiang, galeri = DaftarTiang(), {}
     if khusus:
+        baris_aset, baris_tiang = {}, {}
         ringkasan = workbook.add_worksheet("Ringkasan Tiang")
         rincian = workbook.add_worksheet("Rincian Daun")
     worksheet = workbook.add_worksheet('Data Aset')
+    if khusus:
+        worksheet.freeze_panes(1, 5)
     
     header_format = workbook.add_format({
         'bold': True, 'bg_color': '#3b82f6', 'font_color': 'white',
@@ -1264,7 +1293,11 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token="", *,
             if rambu:
                 await muat_galeri(db, galeri, asset.get("marker_pin"))
                 if khusus:
-                    worksheet.write(row, col_id_tiang, daftar_tiang.tambah(asset, rambu), cell_format)
+                    id_tiang = daftar_tiang.tambah(asset, rambu)
+                    baris_aset[asset_id] = row + 1
+                    tujuan = baris_tiang.setdefault(id_tiang, len(baris_tiang) + 2)
+                    worksheet.write_url(row, col_id_tiang, f"internal:'Ringkasan Tiang'!A{tujuan}",
+                                        link_format, id_tiang)
             if gambar_marker:
                 # Rasterisasi dan decode foto dijalankan di thread renderer,
                 # termasuk saat diakses melalui antrean XLSX durable.
@@ -1504,7 +1537,7 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token="", *,
     
     if khusus:
         await asyncio.to_thread(tulis_lembar_marker, ringkasan, rincian, daftar_tiang,
-                                galeri, posisi_gambar, header_format, cell_format)
+                                galeri, posisi_gambar, header_format, cell_format, baris_aset)
     return await asyncio.to_thread(_tutup_dan_ambil, workbook, buffer)
 
 
@@ -1520,8 +1553,6 @@ async def export_xlsx(request: Request, activity_id: Optional[str] = None, base_
     await pastikan_akses_kegiatan_id(_user, activity_id)
     query = await scope_query_aset(_user, _query_ekspor(filter_aset, activity_id))
     query = await terapkan_filter_psp(_user, query, nomor_psp_filter(tambahan))
-    if tata_letak == "marker_khusus":
-        query = query_marker_khusus(query)
     total = await db.assets.count_documents(query)
     if total == 0:
         raise HTTPException(status_code=404, detail="Tidak ada data untuk diexport")
@@ -1567,8 +1598,6 @@ async def export_xlsx_async(request: Request, activity_id: Optional[str] = None,
     await pastikan_akses_kegiatan_id(_user, activity_id)
     query = await scope_query_aset(_user, _query_ekspor(filter_aset, activity_id))
     query = await terapkan_filter_psp(_user, query, nomor_psp_filter(tambahan))
-    if tata_letak == "marker_khusus":
-        query = query_marker_khusus(query)
     total = await db.assets.count_documents(query)
     if total == 0:
         raise HTTPException(status_code=404, detail="Tidak ada data untuk diexport")
