@@ -804,10 +804,19 @@ def run(args):
         browser.wait("document.querySelector('[data-testid=map-rambu-detail]')?.textContent.includes("
                      + json.dumps(nama_rambu + " 2") + ")")
         report["checks"].append("different_pole_types_at_same_coordinate_remain_separate")
+        browser.click(".leaflet-popup-close-button")
+        browser.click(testid("asset-map-cluster-toggle"))
         browser.call("Emulation.setDeviceMetricsOverride", {"width": 390,
             "height": 860, "deviceScaleFactor": 1, "mobile": True})
         browser.call("Emulation.setTouchEmulationEnabled", {"enabled": True})
-        browser.click(testid("asset-map-cluster-toggle"))
+        aktif_sidebar = "document.querySelector('[data-testid=asset-form-sidebar]:not([inert])')"
+        if browser.js(f"Boolean({aktif_sidebar})"):
+            browser.click(testid("asset-form-close"))
+            browser.wait(f"!{aktif_sidebar} || !!document.querySelector('[data-testid=konfirmasi-keluar-draf]')")
+            if browser.visible(testid("konfirmasi-keluar-draf")):
+                browser.click(testid("konfirmasi-keluar-draf"))
+            browser.wait(f"!{aktif_sidebar}")
+        browser.js("document.querySelector('.leaflet-container').scrollIntoView({block:'center'})")
         for _ in range(6):
             if browser.js("document.querySelector('.leaflet-control-zoom-in').classList.contains('leaflet-disabled')"):
                 break
