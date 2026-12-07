@@ -243,31 +243,33 @@ async def batch_update_assets(data: BatchUpdateRequest, request: Request, x_user
     for k, v in list(clean_updates.items()):
         if v == "__clear__":
             clean_updates[k] = ""
+    kode = ""
     if isinstance(clean_updates.get("category"), str) and clean_updates["category"]:
-        from batch_operations import execute, kode_kategori_batch, MAX_TARGETS, preflight
+        from batch_operations import kode_kategori_batch
         kode = await kode_kategori_batch(clean_updates["category"], data.updates.get("category_id"))
-        if kode:
-            # Rute kompatibilitas memakai tulisan per aset yang sama agar
-            # benturan kode/NUP tidak memutus update_many di tengah operasi.
-            ids = list(dict.fromkeys(data.asset_ids))
-            updates = {k: v for k, v in data.updates.items() if k in BATCH_ALLOWED_FIELDS
-                       or k in BATCH_SPECIAL_FIELDS or k in {"clear_photos", "clear_document_checklist", "category_id"}}
-            results = []
-            updated = 0
-            for offset in range(0, len(ids), MAX_TARGETS):
-                targets = ids[offset:offset + MAX_TARGETS]
-                snapshot = await preflight(targets, _user)
-                result = await execute({
-                    "operation_id": f"b2_{int(datetime.now(timezone.utc).timestamp() * 1000)}_{uuid.uuid4()}",
-                    "dataset_generation": snapshot["dataset_generation"],
-                    "asset_ids": targets,
-                    "expected_versions": {t["id"]: t.get("version", 1) for t in snapshot["targets"]},
-                    "updates": updates,
-                }, _user, x_session_id or "unknown-session")
-                results.extend(result["results"])
-                updated += result["updated"]
-            return {"updated": updated, "total": len(ids),
-                    "fields": [*clean_updates, "asset_code"], "results": results}
+    if kode or "rambu_style" in data.updates:
+        from batch_operations import execute, MAX_TARGETS, preflight
+        # Rute kompatibilitas memakai tulisan per aset yang sama agar
+        # benturan kode/NUP tidak memutus update_many di tengah operasi.
+        ids = list(dict.fromkeys(data.asset_ids))
+        updates = {k: v for k, v in data.updates.items() if k in BATCH_ALLOWED_FIELDS
+                   or k in BATCH_SPECIAL_FIELDS or k in {"clear_photos", "clear_document_checklist", "category_id", "rambu_style"}}
+        results = []
+        updated = 0
+        for offset in range(0, len(ids), MAX_TARGETS):
+            targets = ids[offset:offset + MAX_TARGETS]
+            snapshot = await preflight(targets, _user)
+            result = await execute({
+                "operation_id": f"b2_{int(datetime.now(timezone.utc).timestamp() * 1000)}_{uuid.uuid4()}",
+                "dataset_generation": snapshot["dataset_generation"],
+                "asset_ids": targets,
+                "expected_versions": {t["id"]: t.get("version", 1) for t in snapshot["targets"]},
+                "updates": updates,
+            }, _user, x_session_id or "unknown-session")
+            results.extend(result["results"])
+            updated += result["updated"]
+        return {"updated": updated, "total": len(ids),
+                "fields": [*clean_updates, *({"asset_code"} if kode else set()), *({"marker_pin"} if "rambu_style" in updates else set())], "results": results}
     if "jenis_dokumen_pengadaan" in clean_updates:
         try:
             clean_updates["jenis_dokumen_pengadaan"] = normalisasi_jenis_dokumen_pengadaan(

@@ -1,3 +1,5 @@
+import axios from "axios";
+import { authMediaUrl } from "./mediaUrl";
 import { openDB } from "idb";
 import { idPenggunaAktif } from "./pemilikAntrean";
 import { getSatkerAktif } from "./satkerAktif";
@@ -23,21 +25,10 @@ export async function bacaGaleriRambu(lingkup) {
   finally { db.close(); }
 }
 
-export async function simpanFotoGaleriRambu(lingkup, foto) {
-  if (!lingkup) return;
-  const db = await bukaGaleri();
-  try {
-    const tx = db.transaction(STORE, "readwrite");
-    await Promise.all([...foto.map(item => tx.store.add({ ...item, lingkup })), tx.done]);
-  } finally { db.close(); }
-}
-
-export async function hapusFotoGaleriRambu(lingkup, id) {
-  const db = await bukaGaleri();
-  try {
-    const tx = db.transaction(STORE, "readwrite");
-    const item = await tx.store.get(id);
-    if (item?.lingkup === lingkup) await tx.store.delete(id);
-    await tx.done;
-  } finally { db.close(); }
-}
+const API_GALERI = `${process.env.REACT_APP_BACKEND_URL || ""}/api/galeri-rambu`;
+export const gambarGaleriRambu = id => /^[0-9a-f]{64}$/.test(id || "")
+  ? authMediaUrl(`${API_GALERI}/${id}/gambar`) : "";
+export const muatGaleriBersama = async () => (await axios.get(API_GALERI)).data;
+export const tambahFotoBersama = async foto => (await axios.post(API_GALERI, foto)).data;
+export const arsipFotoBersama = id => axios.delete(`${API_GALERI}/${id}`);
+export const urutkanFotoBersama = ids => axios.put(`${API_GALERI}/urutan`, { ids });

@@ -88,6 +88,7 @@ BAWAAN = {"v": 1, "mode": "icon", "icon": "package", "text": "A", "image": "",
 TIANG_RAMBU = ("tunggal", "f", "gawang")
 BATAS_JSON_RAMBU = 30000
 BATAS_GAMBAR_RAMBU = 5000
+ID_GALERI_RAMBU = re.compile(r"[0-9a-f]{64}")
 BENTUK_RAMBU = (
     "lingkaran", "kotak", "mendatar", "tegak", "wajik", "segitiga", "segitiga-terbalik",
     "segi-lima", "segi-enam", "segi-delapan", "silang", "panah",
@@ -134,7 +135,7 @@ def _normalisasi_rambu(raw):
     for item in daun:
         if not isinstance(item, dict) or set(item) - {
             "jenis", "bentuk", "papan", "gambar", "gambarPapan", "teksPapan",
-            "hurufPapan", "outline", "warnaOutline", "outlineLuar", "warnaOutlineLuar"
+            "hurufPapan", "outline", "warnaOutline", "outlineLuar", "warnaOutlineLuar", "galeri", "galeriPapan"
         }:
             raise ValueError("Data daun rambu tidak valid")
         jenis, bentuk, papan = item.get("jenis", ""), item.get("bentuk", ""), item.get("papan", "")
@@ -157,7 +158,13 @@ def _normalisasi_rambu(raw):
                 hasil[warna] = kode.lower()
         if bentuk:
             hasil["bentuk"] = bentuk
-        for k in ("gambar", "gambarPapan"):
+        for k, ref in (("gambar", "galeri"), ("gambarPapan", "galeriPapan")):
+            id_foto = item.get(ref, "")
+            if not isinstance(id_foto, str) or (id_foto and not ID_GALERI_RAMBU.fullmatch(id_foto)):
+                raise ValueError("Referensi galeri rambu tidak valid")
+            if id_foto and (k == "gambar" or papan):
+                hasil[ref] = id_foto
+                continue
             gambar = item.get(k, "")
             if gambar != "":
                 _baca_png(gambar, BATAS_GAMBAR_RAMBU)
@@ -265,11 +272,29 @@ def _standarkan(value):
     return hasil
 
 
+def id_galeri_dari_marker(value):
+    if not value or not isinstance(value, str):
+        return set()
+    try:
+        d = json.loads(value)
+    except (ValueError, RecursionError):
+        return set()
+    if not isinstance(d, dict) or d.get("mode") != "rambu" or not isinstance(d.get("daun"), list):
+        return set()
+    return {item[key] for item in d["daun"] if isinstance(item, dict) for key in ("galeri", "galeriPapan")
+            if isinstance(item.get(key), str) and ID_GALERI_RAMBU.fullmatch(item[key])}
+
+
 async def bersihkan_marker_doc(doc):
     """Dipanggil SEBELUM tulisan pada create/PUT/PATCH/batch/impor."""
     if "marker_pin" in doc:
         try:
             doc["marker_pin"] = await asyncio.to_thread(_standarkan, doc["marker_pin"])
+            ids = id_galeri_dari_marker(doc["marker_pin"])
+            if ids:
+                from db import db
+                if await db.galeri_rambu.count_documents({"_id": {"$in": list(ids)}}) != len(ids):
+                    raise ValueError("Foto galeri rambu tidak ditemukan.")
         except ValueError as exc:
             raise HTTPException(422, detail=str(exc)) from exc
 

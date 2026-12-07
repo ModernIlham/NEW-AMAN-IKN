@@ -494,6 +494,7 @@ async def deep_health_check():
 # ============================================================================
 
 from routes.auth import auth_router
+from routes.galeri_rambu import galeri_rambu_router
 from routes.categories import categories_router
 from routes.assets import assets_router
 from routes.imports import imports_router
@@ -572,6 +573,7 @@ from routes.observability import observability_router
 api_router.include_router(observability_router)
 api_router.include_router(auth_router)
 api_router.include_router(categories_router)
+api_router.include_router(galeri_rambu_router)
 api_router.include_router(batch_router)      # MUST be before assets_router (specific routes before {asset_id} catch-all)
 api_router.include_router(exports_router)    # MUST be before assets_router
 api_router.include_router(jobs_router)       # status/unduh job latar (ekspor async)

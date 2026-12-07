@@ -1137,7 +1137,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
 
   // Geser pin di Peta Aset → simpan koordinat baru otomatis lewat antrean
   // simpan yang sama dengan form (If-Match + Idempotency-Key + retry offline).
-  const handleMapCoordsSave = useCallback(async (row, lat, lng) => {
+  const handleMapPatch = useCallback(async (row, payload) => {
     // Simpanan antrean melepas kunci baris saat selesai (onItemSaved) — jangan
     // izinkan geser pin aset yang sedang dibuka di form edit sesi ini, dan
     // hormati kunci sesi lain (error sinkron → pin di-revert oleh panel).
@@ -1150,7 +1150,6 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
       toast.error(`Aset sedang diedit oleh ${lock.user_name}`);
       throw new Error("row-locked");
     }
-    const payload = { koordinat_latitude: lat, koordinat_longitude: lng };
     const baseVersion = row.version ?? 1;
     const saving = enqueueOptimistic({
       tempId: row.id, payload, isEdit: true, editId: row.id, usePatch: true, baseVersion,
@@ -1161,6 +1160,11 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     if (activity?.id) upsertSnapshotAsset(activity.id, { ...row, ...payload, id: row.id }, user?.id);
     return { confirmation: saving };
   }, [enqueueOptimistic, activity?.id, user?.id, rowLocks, sessionId]);
+
+  const handleMapCoordsSave = useCallback((row, lat, lng) =>
+    handleMapPatch(row, { koordinat_latitude: lat, koordinat_longitude: lng }), [handleMapPatch]);
+  const handleMapMarkerSave = useCallback((row, marker_pin) =>
+    handleMapPatch(row, { marker_pin }), [handleMapPatch]);
 
   // Save current asset in background + navigate to next/prev row
   const handleSaveAndNavigate = useCallback(async (payload, isEdit, editId, direction, usePatch = false, asalEdit) => {
@@ -1809,6 +1813,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
                     onAssetUpdated={updated => onWsAssetChange("asset_updated", updated)}
                     onDeleteAsset={perms.canDelete ? handleDelete : undefined}
                     onSaveCoords={handleMapCoordsSave}
+                    onSaveMarkerStyle={handleMapMarkerSave}
                     buildParams={buildMapParams}
                     clientFilter={mapClientFilter}
                     // Kata kunci berubah → peta dibawa ke hasilnya. Sengaja HANYA

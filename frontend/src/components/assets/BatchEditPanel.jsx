@@ -32,6 +32,8 @@ import jenisDokumen from "@/lib/jenisDokumenPengadaan.json";
 import { isNonKontrak } from "@/lib/jenisDokumenPengadaan";
 import PemilihUnitOrganisasi from "./PemilihUnitOrganisasi";
 import MarkerPinEditor from "./MarkerPinEditor";
+import MarkerRambuEditor from "./MarkerRambuEditor";
+import { enkodeRambu, RAMBU_BAWAAN } from "../../lib/markerRambu";
 import MarkerDesignIcon from "./MarkerDesignIcon";
 import IkonKelompok from "../pegawai/IkonKelompok";
 import TombolPilihPengguna from "../pegawai/TombolPilihPengguna";
@@ -186,6 +188,7 @@ const BatchEditPanel = memo(function BatchEditPanel({
   }, [assets, selectedAssets]);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [markerBusy, setMarkerBusy] = useState(false);
+  const [rambuBusy, setRambuBusy] = useState(false);
   const [showMore, setShowMore] = useState(false);
   const [clearPhotos, setClearPhotos] = useState(false);
   const [clearDocChecklist, setClearDocChecklist] = useState(false);
@@ -465,7 +468,7 @@ const BatchEditPanel = memo(function BatchEditPanel({
   const setFieldCount = Object.keys(perubahan).length - clearFieldCount;
 
   const handleApply = async () => {
-    if (markerBusy || updating || applyingRef.current) return;
+    if (markerBusy || rambuBusy || updating || applyingRef.current) return;
     // Snapshot ID aset terpilih SEKARANG (sinkron, sebelum dialog konfirmasi /
     // render ulang) agar simpan massal tetap jalan walau pengguna langsung
     // menekan "Kosongkan" seleksi sesudah menekan Terapkan.
@@ -697,6 +700,24 @@ const BatchEditPanel = memo(function BatchEditPanel({
           <p className="text-[11px] text-muted-foreground mb-2">Desain berikut menggantikan desain lama hanya pada aset terseleksi. Polos mengembalikan pin bawaan; field lain tidak ikut berubah.</p>
           <MarkerPinEditor value={updates.marker_pin === "__clear__" ? "" : updates.marker_pin}
             onChange={(v) => setField("marker_pin", v || "__clear__")} onBusyChange={setMarkerBusy} disabled={updating} />
+        </>}
+      </Section>
+
+      <Section icon={MapPin} title="Rambu Tidak Bersuar">
+        <label className="block space-y-1 text-xs">Pengaturan marker foto
+          <select className="w-full rounded-md border border-input bg-background p-2 text-sm" data-testid="batch-rambu-style"
+            value={!updates.rambu_style || ["rambu", "standar"].includes(updates.rambu_style) ? updates.rambu_style || "__none__" : "template"}
+            onChange={e => setField("rambu_style", e.target.value === "template" ? enkodeRambu(RAMBU_BAWAAN) : e.target.value)}>
+            <option value="__none__">Tidak diubah</option>
+            <option value="standar">Pakai foto sampul standar</option>
+            <option value="rambu">Pakai tampilan khusus rambu</option>
+            <option value="template">Terapkan desain rambu lengkap</option>
+          </select>
+        </label>
+        {updates.rambu_style && !["rambu", "standar"].includes(updates.rambu_style) && <>
+          <p className="py-1 text-xs text-muted-foreground">Desain ini menggantikan susunan tiang, daun, dan papan pada rambu terpilih.</p>
+          <MarkerRambuEditor value={updates.rambu_style} onChange={v => setField("rambu_style", v)}
+            onBusyChange={setRambuBusy} disabled={updating} scopeKey="massal" />
         </>}
       </Section>
 
@@ -1071,7 +1092,7 @@ const BatchEditPanel = memo(function BatchEditPanel({
             kasar ke BANYAK aset sekaligus — lalu gerbang selesai, koordinatnya
             dibuang dari form, dan muncul pesan "koordinat tidak disimpan" yang
             keliru: sudah terlanjur tersimpan. */}
-        <Button onClick={handleApply} disabled={!hasUpdates || updating || preparing || gpsLoading || markerBusy}
+        <Button onClick={handleApply} disabled={!hasUpdates || updating || preparing || gpsLoading || markerBusy || rambuBusy}
           title={gpsLoading ? "Menunggu GPS mengunci — koordinat sementara belum lolos gerbang akurasi ±8 m" : undefined}
           className="bg-teal-700 hover:bg-teal-800 text-white h-9 text-xs flex-1 sm:flex-none" data-testid="batch-apply-btn">
           {updating || preparing ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <CheckSquare className="w-3 h-3 mr-1" />}

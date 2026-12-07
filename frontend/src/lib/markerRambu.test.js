@@ -74,7 +74,7 @@ test.each(["tunggal", "f", "gawang"])("layout %s menyediakan ruang sesuai papan 
       const daun = [{ bentuk: "kotak", papan: papan1 }, { bentuk: "wajik", papan: papan2 }];
       const icon = opsiMarkerRambu({ konfigurasi, daun, jumlahDaun: 2 }, { hasPhoto: true, badge: 2 });
       expect(icon.html.match(/data-rambu-papan/g) || []).toHaveLength(Number(!!papan1) + Number(!!papan2));
-      expect(icon.html).toMatch(/data-marker-badge="photo"[^>]+><svg/);
+      expect(icon.html).not.toContain('data-marker-badge="photo"');
       expect(icon.html).toContain('data-marker-badge="comment"');
       const y = [...icon.html.matchAll(/translate\(\d+ (\d+)\)/g)].map(m => Number(m[1]));
       if (tiang !== "gawang") expect(y[1] - y[0]).toBeGreaterThan(papan1 ? 37 : 22);

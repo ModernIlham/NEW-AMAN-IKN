@@ -1,4 +1,5 @@
 import { parseKoordinat } from "./koordinatAset";
+import { gambarGaleriRambu } from "./galeriRambu";
 import { bacaMarkerPin } from "./markerPin";
 
 // PM 13/2014 Pasal 5 ayat (5), Pasal 64 ayat (1), serta Lampiran II–V dan VII.
@@ -33,7 +34,7 @@ export const MAKS_JSON_RAMBU = 30000;
 export const PAPAN_RAMBU = { horizontal: "Horizontal", vertikal: "Vertikal" };
 const warnaOutlineAman = value => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : "";
 export const DAUN_BAWAAN = { jenis: "", bentuk: "kotak", gambar: "", outline: true, warnaOutline: "",
-  outlineLuar: false, warnaOutlineLuar: "", papan: "", gambarPapan: "", teksPapan: "", hurufPapan: "standar" };
+  outlineLuar: false, warnaOutlineLuar: "", galeri: "", galeriPapan: "", papan: "", gambarPapan: "", teksPapan: "", hurufPapan: "standar" };
 export const RAMBU_BAWAAN = {
   v: 1, mode: "rambu", tiang: "tunggal", susunan: "standar", lengan: "kanan", penyangga: 2,
   daun: [DAUN_BAWAAN], gayaFoto: "rambu", pin: null,
@@ -48,6 +49,14 @@ export function kodeRambuTidakBersuar(kode) {
 
 const pngAman = value => typeof value === "string" && value.length <= 22 + 4 * Math.ceil(MAKS_GAMBAR_RAMBU / 3)
   && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : "";
+
+const idGaleriAman = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value) ? value : "";
+export function sumberGambarRambu(gambar, id, ambilGaleri = gambarGaleriRambu) {
+  return idGaleriAman(id) ? ambilGaleri(id) || "" : pngAman(gambar);
+}
+const escapeHref = url => url.replace(/[&"<>'\s]/g, c => ({
+  "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;", "'": "&#39;",
+}[c] || encodeURIComponent(c)));
 
 export function bacaMarkerRambu(value) {
   if (!value || typeof value !== "string" || value.length > MAKS_JSON_RAMBU) return null;
@@ -68,6 +77,8 @@ export function bacaMarkerRambu(value) {
         jenis: memiliki(BENTUK_DARI_PRESET, d.jenis) ? d.jenis : "",
         bentuk: memiliki(BENTUK_RAMBU, d.bentuk) ? d.bentuk : BENTUK_DARI_PRESET[d.jenis],
         gambar: pngAman(d.gambar),
+        galeri: idGaleriAman(d.galeri),
+        galeriPapan: idGaleriAman(d.galeriPapan),
         outline: d.outline !== false,
         warnaOutline: warnaOutlineAman(d.warnaOutline),
         outlineLuar: d.outlineLuar === true,
@@ -150,10 +161,11 @@ export function ringkasanMarkerRambu(rambu) {
   return TIANG_RAMBU[d.tiang] + (d.susunan === "kupu" ? " · kupu-kupu" : "");
 }
 
-export function papanRambuAset(row) {
+export function papanRambuAset(row, ambilGaleri) {
   if (!kodeRambuTidakBersuar(row?.asset_code ?? row?.kode)) return [];
   return konfigurasiRambu(row.marker_pin).daun
     .map((daun, i) => ({ ...daun, nomor: i + 1 }))
+    .map(daun => ({ ...daun, gambarPapan: sumberGambarRambu(daun.gambarPapan, daun.galeriPapan, ambilGaleri) }))
     .filter(daun => daun.papan && (daun.teksPapan || daun.gambarPapan));
 }
 
@@ -198,13 +210,12 @@ const SILUET = {
   panah: "M-14-8H6L14 0 6 8H-14Z",
 };
 
-const KAMERA_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.4"/></svg>';
 const tinggiBawah = daun => daun.papan === "vertikal" ? 26 : daun.papan === "horizontal" ? 22 : 11;
 
 let urutanClip = 0;
-function gambarDaun(daun, x, y) {
+function gambarDaun(daun, x, y, ambilGaleri) {
   const bentuk = memiliki(SILUET, daun.bentuk) ? daun.bentuk : BENTUK_DARI_PRESET[daun.jenis] || "kotak";
-  const png = pngAman(daun.gambar);
+  const png = escapeHref(sumberGambarRambu(daun.gambar, daun.galeri, ambilGaleri));
   const path = SILUET[bentuk];
   const clip = `aman-rambu-siluet-${++urutanClip}`;
   const gambar = png ? `<defs><clipPath id="${clip}"><path d="${path}"/></clipPath></defs>
@@ -229,7 +240,7 @@ function gambarDaun(daun, x, y) {
   if (memiliki(PAPAN_RAMBU, daun.papan)) {
     const vertikal = daun.papan === "vertikal";
     const w = vertikal ? 13 : 24, h = vertikal ? 12 : 7;
-    const foto = pngAman(daun.gambarPapan);
+    const foto = escapeHref(sumberGambarRambu(daun.gambarPapan, daun.galeriPapan, ambilGaleri));
     papan = `<g data-rambu-papan="${daun.papan}"><rect x="${-w/2}" y="14" width="${w}" height="${h}" rx="1" fill="#fff" stroke="#1e293b" stroke-width="1.4"/>`
       + (foto ? `<image href="${foto}" x="${1-w/2}" y="15" width="${w-2}" height="${h-2}"/>`
         : `<path d="M${2-w/2} ${14+h/2}h${w-4}" stroke="#1e293b" stroke-width="1.2"/>`) + "</g>";
@@ -277,12 +288,12 @@ function tataRambu(d, daun) {
   return { rangka, posisi, lebar, ujung };
 }
 
-export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, complete = false, hasPhoto = false, badge = 0, offset = 0 } = {}) {
+export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, complete = false, badge = 0, offset = 0, ambilGaleri } = {}) {
   const { konfigurasi: d = RAMBU_BAWAAN, daun, jumlahDaun } = rambu;
   const { rangka, posisi, lebar: lebarRangka, ujung } = tataRambu(d, daun);
   const hitungKomentar = Math.max(0, Math.min(99, Number(badge) || 0));
   const lencanaDaun = rambu.anggota?.length > 1 && jumlahDaun >= 3;
-  const tinggiLencana = hasPhoto || lencanaDaun || hitungKomentar ? 20 : 0;
+  const tinggiLencana = lencanaDaun || hitungKomentar ? 20 : 0;
   const lebar = tinggiLencana ? Math.max(lebarRangka, 68) : lebarRangka;
   const tinggiRangka = ujung + 9;
   // Gantry tetap memuat semua daun, dengan skala yang menjaga ujung tiang
@@ -293,7 +304,6 @@ export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, co
   const tepi = selected ? "#f59e0b" : complete ? "#16a34a" : "#fff";
   const lencana = (isi, fill, jenis) => `<span data-marker-badge="${jenis}" style="box-sizing:border-box;border:1px solid #fff;border-radius:9px;min-width:17px;height:17px;display:inline-flex;align-items:center;justify-content:center;padding:0 3px;background:${fill};color:#fff;font:700 10px/1 system-ui">${isi}</span>`;
   const barisLencana = tinggiLencana ? `<div data-rambu-lencana style="height:${tinggiLencana}px;display:flex;justify-content:center;gap:3px;align-items:flex-start">
-    ${hasPhoto ? lencana(KAMERA_SVG, "#334155", "photo") : ""}
     ${lencanaDaun ? lencana(jumlahDaun > 99 ? "99+" : jumlahDaun, "#162637", "daun") : ""}
     ${hitungKomentar ? lencana(hitungKomentar > 9 ? "9+" : Math.floor(hitungKomentar), "#2563eb", "comment") : ""}
   </div>` : "";
@@ -305,7 +315,7 @@ export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, co
       <svg data-rambu-gambar width="${lebar}" height="${tinggiSvg}" viewBox="${(84-lebar)/2} 0 ${lebar} ${tinggiRangka}" aria-hidden="true" style="display:block">
         <path d="${rangka}" fill="none" stroke="#fff" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
         <path d="${rangka}" fill="none" stroke="#475569" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-        ${daun.map((d, i) => gambarDaun(d, ...posisi[i])).join("")}
+        ${daun.map((d, i) => gambarDaun(d, ...posisi[i], ambilGaleri)).join("")}
         <path d="M42 ${tinggiRangka - 1}l-5-6h10Z" fill="${warna}" stroke="${tepi}" stroke-width="1.5"/>
         <ellipse cx="42" cy="${ujung}" rx="7" ry="3" fill="${warna}" stroke="${tepi}" stroke-width="${selected ? 2.5 : 1.5}"/>
       </svg>

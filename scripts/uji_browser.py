@@ -768,11 +768,7 @@ def run(args):
         browser.wait("document.querySelectorAll(" + json.dumps(marker_dua) + ").length===1", 45)
         assert browser.js("document.querySelector(" + json.dumps(marker_dua)
                           + ").querySelectorAll('[data-rambu-daun]').length") == 2
-        assert browser.js("!!document.querySelector('[data-marker-badge=photo] svg')")
-        assert browser.js("(() => {const marker=document.querySelector(" + json.dumps(marker_dua)
-                          + ");const rail=marker.querySelector('[data-rambu-lencana]').getBoundingClientRect();"
-                          "const art=marker.querySelector('[data-rambu-gambar]').getBoundingClientRect();"
-                          "return rail.bottom<=art.top && marker.querySelectorAll('[data-rambu-lencana] [data-marker-badge]').length===1;})()")
+        assert browser.js("!document.querySelector('[data-rambu-tiang] [data-marker-badge=photo]')")
         browser.click(marker_dua)
         browser.wait("document.querySelector('.leaflet-popup-content')?.textContent.includes('Khusus bus')")
         browser.js("window.markerRambuUji = document.querySelector(" + json.dumps(marker_dua) + ").closest('.leaflet-marker-icon')")
@@ -844,7 +840,15 @@ def run(args):
         browser.wait("document.querySelector('[data-testid=map-rambu-detail]')?.textContent.includes("
                      + json.dumps(nama_rambu + " 2") + ")")
         assert browser.js("!!document.querySelector(" + json.dumps(marker_tiga) + ") && !!document.querySelector(" + json.dumps(marker_tunggal) + ")")
+        assert browser.js("!document.querySelector('.leaflet-popup-scrolled')")
         report["checks"].append("max_zoom_same_coordinates_touch_keeps_markers_and_popup")
+        aset_tunggal_id = next(aid for aid in created_ids if asset(aid)["asset_name"] == nama_rambu + " 2")
+        browser.click(testid("map-rambu-toggle-style"))
+        deadline = time.monotonic() + 25
+        while json.loads(asset(aset_tunggal_id)["marker_pin"]).get("gayaFoto") != "standar":
+            assert time.monotonic() < deadline, "Gaya foto dari popup belum tersimpan di server"
+            time.sleep(.2)
+        report["checks"].append("rambu_popup_updates_photo_style_on_server")
         report["seconds"] = round(time.monotonic() - started, 2)
         report["ok"] = True
         report["stage"] = "completed"

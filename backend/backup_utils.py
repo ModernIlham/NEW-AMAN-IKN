@@ -60,7 +60,7 @@ SKIP_COLLECTIONS = {
 
 # Koleksi yang _id-nya BERMAKNA (bukan ObjectId acak) → wajib dipertahankan saat
 # backup/restore: counters (_id = "inventory_activity_ticket_{tahun}").
-KEEP_ID_COLLECTIONS = {"counters"}
+KEEP_ID_COLLECTIONS = {"counters", "galeri_rambu", "galeri_rambu_config"}
 
 # Reset "HAPUS SEMUA": wipe seluruh data OPERASIONAL + GridFS, TAPI pertahankan
 # akun & seluruh KONFIGURASI/pemetaan/MASTER REFERENSI agar pasca-reset admin

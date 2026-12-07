@@ -615,12 +615,13 @@ export default function PetaKolaborasiPage() {
   // yang punya foto → tampilkan sampul (URL ber-token, sama seperti FotoImg
   // untuk tamu). Titik kolaborasi & aset tanpa foto tetap pin. Dipakai bersama
   // oleh sinkron marker & efek sorot seleksi agar keduanya konsisten.
+  const gambarRambuPublik = useCallback(idFoto => data?.galeri_rambu?.[idFoto] || "", [data?.galeri_rambu]);
   const buildIcon = useCallback((entry) => {
     const p = entry.point;
     if (entry.rambu) return L.divIcon(opsiMarkerRambu(entry.rambu, {
       color: entry.color, badge: entry.badge, selected: entry.selected,
       offset: entry.offset,
-      hasPhoto: entry.rambu.anggota.some(aset => Number(aset.jumlah_foto) > 0),
+      ambilGaleri: gambarRambuPublik,
     }));
     if (markerStyle === "photo" && entry.jenis === "aset" && (Number(p?.jumlah_foto) || 0) > 0) {
       const q = new URLSearchParams();
@@ -631,7 +632,7 @@ export default function PetaKolaborasiPage() {
     }
     const desain = entry.jenis === "aset" && opsiPinDesain(nilaiDesainPinAset(p?.marker_pin), { color: entry.color, badge: entry.badge, selected: entry.selected });
     return desain ? L.divIcon(desain) : pinIcon(entry.color, { badge: entry.badge, selected: entry.selected });
-  }, [markerStyle, id, token]);
+  }, [markerStyle, id, token, gambarRambuPublik]);
 
   // Sinkron marker INKREMENTAL (tak clear+bangun-ulang) — meniru AssetMapFullView
   // agar view/cluster/spiderfy & seleksi tetap saat data/filter berubah. Handler
@@ -650,9 +651,8 @@ export default function PetaKolaborasiPage() {
       // gaya / ganti sampul memicu rebuild ikon lewat jalur inkremental.
       const usePhoto = markerStyle === "photo" && jenis === "aset" && (Number(point?.jumlah_foto) || 0) > 0;
       const bersama = (rambu?.anggota.length ?? 0) > 1;
-      const fotoRambu = rambu?.anggota.some(aset => Number(aset.jumlah_foto) > 0);
       const offset = !clusterOn ? (rambu?.posisiSejajar || 0) : 0;
-      const desain = rambu ? `r${rambu.iconKey}|${fotoRambu}|${offset}`
+      const desain = rambu ? `r${rambu.iconKey}|${offset}`
         : usePhoto ? `p${point.thumbnail_index || 0}` : `n${point.marker_pin || ""}`;
       const iconKey = `${color}|${badge}|${desain}`;
       const mauGeser = jenis === "aset" && geserAktifRef.current && !bersama;
@@ -1622,7 +1622,7 @@ export default function PetaKolaborasiPage() {
                     </select>}
                     {rambuDipilih.jumlahDaun > rambuDipilih.daun.length &&
                       <p className="text-[11px] text-muted-foreground">Marker menampilkan dua daun. Pilih aset untuk melihat catatan lainnya.</p>}
-                    {papanRambuAset(rambuDipilih.anggota.find(aset => aset.id === dipilih.id)).map(papan =>
+                    {papanRambuAset(rambuDipilih.anggota.find(aset => aset.id === dipilih.id), gambarRambuPublik).map(papan =>
                       <div key={papan.nomor} className="text-xs">
                         <p className="font-semibold">Papan tambahan daun {papan.nomor}</p>
                         {papan.teksPapan && <p className="whitespace-pre-wrap break-words" style={tataHurufPapan(papan.hurufPapan)}>{papan.teksPapan}</p>}
