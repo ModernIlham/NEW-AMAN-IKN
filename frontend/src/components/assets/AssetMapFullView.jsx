@@ -422,7 +422,8 @@ const AssetMapFullView = memo(function AssetMapFullView({
   const setTitikRef = useRef(null); // (row) => bool — titik aset = lokasi saya
   const onDeleteRef = useRef(onDeleteAsset);
   const simpanGayaRef = useRef(onSaveMarkerStyle);
-  const bukaPopupAsetRef = useRef(null);
+  const pindahPopupRef = useRef(null);
+  const gayaDisimpanRef = useRef(new Set());
   useEffect(() => { simpanGayaRef.current = onSaveMarkerStyle; }, [onSaveMarkerStyle]);
   const onSaveRef = useRef(onSaveCoords);
   const deletedIdsRef = useRef(new Set()); // id aset terhapus → pin diberi tanda silang
@@ -1149,11 +1150,13 @@ const AssetMapFullView = memo(function AssetMapFullView({
     el.style.cssText = "width:232px;max-width:100%;line-height:1.35";
     const asetRambu = kodeRambuTidakBersuar(row.asset_code);
     if (asetRambu) el.className = "peta-popup-rambu";
+    let tombolGaya;
     if (asetRambu && canEditRef.current && simpanGayaRef.current) {
       const d = konfigurasiRambu(row.marker_pin);
       const gaya = d.gayaFoto === "rambu" ? "standar" : "rambu";
       const tombol = document.createElement("button");
-      el.classList.add("peta-popup-rambu--aksi");
+      tombolGaya = tombol;
+      tombol.disabled = gayaDisimpanRef.current.has(row.id);
       tombol.type = "button";
       tombol.className = "peta-rambu-ganti-gaya";
       tombol.dataset.testid = "map-rambu-toggle-style";
@@ -1162,25 +1165,45 @@ const AssetMapFullView = memo(function AssetMapFullView({
       tombol.innerHTML = gaya === "standar"
         ? '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-4 3 3 4-5 6 6"/></svg>'
         : '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m12 2 8 8-8 8-8-8 8-8Zm0 16v4m0-15v4m0 2v1"/></svg>';
-      tombol.addEventListener("click", async () => {
+      tombol.addEventListener("click", async event => {
+        const pending = gayaDisimpanRef.current;
+        if (pending.has(row.id)) return;
+        pending.add(row.id);
         tombol.disabled = true;
+        const popupAwal = entry.marker.getPopup();
         const marker_pin = enkodeRambu({ ...d, gayaFoto: gaya });
         try {
           const receipt = await simpanGayaRef.current(row, marker_pin);
-          bukaPopupAsetRef.current = row.id;
+          const popup = entry.marker.getPopup();
+          const idAktif = entry.popupAssetId ?? entry.row.id;
+          if (popup === popupAwal && popup?.isOpen() && idAktif === row.id) {
+            // Lepaskan handler remove sebelum cluster menyusun ulang layer.
+            // Wadah popup tetap di peta selama perpindahan sumber.
+            entry.marker.unbindPopup();
+            pindahPopupRef.current = { id: row.id, entry, popup, fokus: event.detail === 0 };
+          }
           setMarkerStyle("photo");
           setRows(prev => prev.map(a => a.id === row.id ? { ...a, marker_pin } : a));
           Promise.resolve(receipt?.confirmation).then(respons => {
             if (respons?.id !== row.id || respons.version == null) return;
             setRows(prev => prev.map(a => a.id === row.id && a.marker_pin === marker_pin
               ? { ...a, ...respons } : a));
-          }).catch(() => {});
+          }).catch(() => {}).finally(() => {
+            pending.delete(row.id);
+            const key = markerIdAsetRef.current.get(row.id) ?? row.id;
+            const kini = markersRef.current.get(key);
+            const aktif = kini?.rambu?.anggota.find(a => a.id === kini.popupAssetId) || kini?.row;
+            if (aktif?.id === row.id) {
+              const kontrol = kini.marker.getPopup()?.getElement()?.querySelector(".peta-rambu-ganti-gaya");
+              if (kontrol) kontrol.disabled = false;
+            }
+          });
         } catch {
+          pending.delete(row.id);
           tombol.disabled = false;
           toast.error("Gaya marker belum tersimpan.");
         }
       });
-      el.appendChild(tombol);
     }
     if (rambu) {
       const ringkasan = document.createElement("div");
@@ -1398,9 +1421,10 @@ const AssetMapFullView = memo(function AssetMapFullView({
     coords.style.cssText = "font-family:ui-monospace,SFMono-Regular,monospace;font-size:9.5px;color:#94a3b8;margin-top:6px";
     coords.textContent = `${lat?.toFixed(6)}, ${lng?.toFixed(6)}`;
     el.appendChild(coords);
-    if (onEditRef.current || onDeleteRef.current) {
+    if (tombolGaya || onEditRef.current || onDeleteRef.current) {
       const aksi = document.createElement("div");
       aksi.style.cssText = "display:flex;gap:6px;margin-top:7px";
+      if (tombolGaya) aksi.appendChild(tombolGaya);
       if (onEditRef.current) {
         const btn = document.createElement("button");
         btn.textContent = "Edit Aset";
@@ -1508,6 +1532,11 @@ const AssetMapFullView = memo(function AssetMapFullView({
     const bounds = [];
 
     const alamat = new Map();
+    const opsiPopup = { autoPanPaddingTopLeft: L.point(56, 64), autoPanPaddingBottomRight: L.point(22, 10) };
+    const pasangPopup = (entry, popup = () => buildPopupEl(entry)) => {
+      entry.marker.bindPopup(popup, typeof popup === "function" ? opsiPopup : undefined);
+      if (entry.marker._openPopup) entry.marker.off("click", entry.marker._openPopup, entry.marker);
+    };
     const baris = barisMarker.filter(row => !deletedIdsRef.current.has(row.id));
     const markerRows = markerStyle === "photo" ? susunMarkerRambu(baris, { hanyaKhusus: true }) : baris.map(row => ({ row }));
     for (const { row, rambu } of markerRows) {
@@ -1565,11 +1594,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
       const marker = L.marker([lat, lng], { icon: icon(), draggable,
         ...(title ? { title } : {}) });
       const entry = { marker, row, rambu, lat, lng, iconKey, draggable };
-      marker.bindPopup(() => buildPopupEl(entry), {
-        autoPanPaddingTopLeft: L.point(56, 64),
-        autoPanPaddingBottomRight: L.point(22, 10),
-      });
-      if (marker._openPopup) marker.off("click", marker._openPopup, marker);
+      pasangPopup(entry);
       marker.on("click", event => {
         // Klik pin yang telah dimekarkan harus tetap berada di marker.
         // Klik latar ditangani Leaflet sebagai perintah melipat cluster.
@@ -1625,15 +1650,25 @@ const AssetMapFullView = memo(function AssetMapFullView({
       }
     }
 
-    const bukaId = bukaPopupAsetRef.current;
-    if (bukaId) {
-      bukaPopupAsetRef.current = null;
-      const tujuan = markersRef.current.get(alamat.get(bukaId) ?? bukaId);
-      if (tujuan) {
-        tujuan.popupAssetId = bukaId;
-        const buka = () => { if (layerRef.current === layer) tujuan.marker.openPopup(); };
-        if (layer.zoomToShowLayer) layer.zoomToShowLayer(tujuan.marker, buka);
-        else buka();
+    const pindah = pindahPopupRef.current;
+    if (pindah) {
+      pindahPopupRef.current = null;
+      const { id, entry, popup, fokus } = pindah;
+      const tujuan = markersRef.current.get(alamat.get(id) ?? id);
+      if (popup.isOpen() && tujuan) {
+        if (entry !== tujuan && layer.hasLayer(entry.marker)) pasangPopup(entry);
+        tujuan.popupAssetId = id;
+        tujuan.marker.unbindPopup();
+        pasangPopup(tujuan, popup);
+        const autoPan = popup.options.autoPan;
+        popup.options.autoPan = false;
+        if (map.hasLayer(tujuan.marker)) popup.setLatLng(tujuan.marker.getLatLng());
+        popup.setContent(() => buildPopupEl(tujuan));
+        popup.options.autoPan = autoPan;
+        if (fokus) popup.getElement()?.querySelector(".peta-rambu-ganti-gaya")?.focus({ preventScroll: true });
+      } else {
+        if (layer.hasLayer(entry.marker)) pasangPopup(entry);
+        popup.remove();
       }
     }
     jarakPinRef.current?.perbarui();

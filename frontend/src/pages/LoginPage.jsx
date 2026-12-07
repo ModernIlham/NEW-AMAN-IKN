@@ -8,6 +8,7 @@ import axios from "axios";
 import { getApiError } from "@/lib/utils";
 import { useTripleClick } from "@/hooks/useTripleClick";
 import { AssistedPasswordConfirmationField } from "@/components/ui/assisted-password-confirmation";
+import { LiquidEffectAnimation } from "@/components/ui/liquid-effect-animation";
 import { galatPassword, statusSyaratPassword } from "@/lib/passwordRules";
 
 // Kemampuan yang BENAR-BENAR ada hari ini. Daftar lama masih menyebut "CRUD
@@ -264,9 +265,11 @@ export default function LoginPage({ onLogin, onShowInfo }) {
   return (
     <div className="min-h-screen flex" data-testid="login-page">
       {/* Left Panel - Branding */}
-      <div className="hidden lg:flex lg:w-1/2 login-branding" data-testid="login-branding">
-        <div className="flex flex-col justify-between p-12 w-full">
-          <div className={`flex items-center gap-3 w-fit ${onShowInfo ? "cursor-pointer" : ""}`} data-testid="login-logo" {...logoProps}>
+      <div className="hidden lg:flex lg:w-1/2 login-branding relative overflow-hidden" data-testid="login-branding">
+        <div className="absolute inset-0"><LiquidEffectAnimation /></div>
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-slate-950/85 via-slate-950/60 to-slate-950/20" aria-hidden="true" />
+        <div className="pointer-events-none relative flex flex-col justify-between p-12 w-full">
+          <div className={`pointer-events-auto flex items-center gap-3 w-fit ${onShowInfo ? "cursor-pointer" : ""}`} data-testid="login-logo" {...logoProps}>
             <div className="w-10 h-10 bg-gradient-to-br from-teal-600 to-teal-700 rounded-lg flex items-center justify-center shadow-elev-2">
               <Package className="w-6 h-6 text-white" />
             </div>
