@@ -290,6 +290,7 @@ const DashboardToolbar = memo(function DashboardToolbar({
               <DropdownMenuContent>
                 <DropdownMenuItem onClick={() => handleExport('csv')} data-testid="export-csv-btn"><FileText className="w-4 h-4 mr-2" />CSV</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => handleExport('xlsx')} data-testid="export-xlsx-btn"><FileSpreadsheet className="w-4 h-4 mr-2" />Excel</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleExport('pdf')} data-testid="export-pdf-aset-btn"><FileText className="w-4 h-4 mr-2" />PDF Data Aset</DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={handleExportExecutivePDF} data-testid="export-executive-pdf">
                   <Download className="w-4 h-4 mr-2" />Laporan Eksekutif (PDF)
@@ -395,6 +396,9 @@ const DashboardToolbar = memo(function DashboardToolbar({
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleExport('csv')} disabled={exporting} data-testid="mobile-export-csv-btn">
                 <FileText className="w-4 h-4 mr-2" />Export CSV
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => handleExport('pdf')} disabled={exporting} data-testid="mobile-export-pdf-aset-btn">
+                <FileText className="w-4 h-4 mr-2" />PDF Data Aset
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={handleExportExecutivePDF} disabled={exporting} data-testid="mobile-export-executive-pdf">

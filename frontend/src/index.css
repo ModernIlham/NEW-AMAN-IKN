@@ -315,9 +315,8 @@ aside .overflow-x-auto::-webkit-scrollbar-thumb:hover, .category-dropdown-scroll
 .leaflet-container .leaflet-popup-content { margin: 14px 18px; }
 
 .peta-popup-rambu { position: relative; }
-.peta-popup-rambu--aksi { padding-top: 27px; }
 .peta-rambu-ganti-gaya {
-  position: absolute; top: -7px; right: 10px; width: 32px; height: 30px;
+  flex: 0 0 36px; min-height: 34px;
   display: grid; place-items: center; border-radius: 7px; border: 1px solid #99d7ca;
   background: #ecfdf5; color: #11615a;
 }

@@ -43,6 +43,7 @@ const AnalyticsPanel = lazy(() => import("@/components/assets/AnalyticsPanel"));
 const RekapitulasiPanel = lazy(() => import("@/components/assets/RekapitulasiPanel"));
 const AuditLogPanel = lazy(() => import("@/components/assets/AuditLogPanel"));
 const AssetGroupsPanel = lazy(() => import("@/components/assets/AssetGroupsPanel"));
+const OpsiEksporAset = lazy(() => import("@/components/assets/OpsiEksporAset"));
 const AssetMapFullView = lazy(() => import("@/components/assets/AssetMapFullView"));
 const BagikanPetaDialog = lazy(() => import("@/components/assets/BagikanPetaDialog"));
 import PhotoLightbox from "@/components/assets/PhotoLightboxLoader";
@@ -1546,7 +1547,8 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     }
   }, [assets, selectedAssets]);
 
-  const handleExport = useCallback(async fmt => {
+  const [formatEkspor, setFormatEkspor] = useState("");
+  const handleExport = useCallback(async (fmt, opsi = {}) => {
     if (!activity?.id) { toast.error("Pilih kegiatan inventarisasi terlebih dahulu"); return; }
     if (totalItems === 0) { toast.error("Tidak ada data aset untuk diexport"); return; }
     setExporting(true);
@@ -1559,6 +1561,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
       const q = new URLSearchParams();
       if (debouncedSearch) q.append("search", debouncedSearch);
       buildFilterParams(q);
+      for (const [kunci, nilai] of Object.entries(opsi)) q.set(kunci, String(nilai));
       const qs = q.toString() ? `&${q.toString()}` : "";
       if (fmt === 'xlsx') {
         // Excel berfoto berat → JOB LATAR (submit→poll→unduh otomatis) agar tak
@@ -1582,6 +1585,13 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
       console.error('Export error:', err); // toast error sudah ditangani helper
     } finally { setExporting(false); }
   }, [activity, totalItems, debouncedSearch, buildFilterParams]);
+
+  const bukaOpsiEkspor = useCallback(fmt => {
+    if (fmt === "csv") return handleExport(fmt);
+    if (!activity?.id) { toast.error("Pilih kegiatan inventarisasi terlebih dahulu"); return; }
+    if (totalItems === 0) { toast.error("Tidak ada data aset untuk diekspor"); return; }
+    setFormatEkspor(fmt);
+  }, [activity?.id, totalItems, handleExport]);
 
   const handleExportExecutivePDF = useCallback(async () => {
     if (!activity?.id) { toast.error("Pilih kegiatan inventarisasi terlebih dahulu"); return; }
@@ -1619,6 +1629,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   // dulu, dan bila tak ada, kembali ke daftar kegiatan (tetap di aplikasi).
   const handleAppBack = useCallback(() => {
     if (kartuIdentity) { setKartuIdentity(null); return; }
+    if (formatEkspor) { setFormatEkspor(""); return; }
     if (dialogs.import) { closeDialog('import'); return; }
     if (dialogs.userManagement) { closeDialog('userManagement'); return; }
     if (dialogs.categoryManager) { closeDialog('categoryManager'); return; }
@@ -1635,7 +1646,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     if (showAdvancedFilter) { setShowAdvancedFilter(false); return; }
     // Desktop: panel form selalu tampil — keluar ke daftar kegiatan juga lewat gerbang.
     lewatGerbangForm(onBack);
-  }, [kartuIdentity, dialogs, auditOpen, selectedAssets, isSidebarOpen, showAdvancedFilter, closeDialog, setDialog, clearSelection, handleFormClose, setShowAdvancedFilter, onBack]);
+  }, [kartuIdentity, dialogs, formatEkspor, auditOpen, selectedAssets, isSidebarOpen, showAdvancedFilter, closeDialog, setDialog, clearSelection, handleFormClose, setShowAdvancedFilter, onBack]);
   useBackGuard(handleAppBack);
 
   // === RENDER ===
@@ -1743,7 +1754,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
             <DashboardToolbar
               searchInput={searchInput} setSearchInput={setSearchInput} searchResetKey={searchResetKey} onScanCode={handleScannedCode} onOpenMap={handleMapToggle} mapOpen={mapOpen} categories={categories} filterCategory={filterCategory} setFilterCategory={setFilterCategory}
               activeFilterCount={activeFilterCount} showAdvancedFilter={showAdvancedFilter} setShowAdvancedFilter={setShowAdvancedFilter}
-              sortBy={sortBy} setSortBy={setSortBy} exporting={exporting} handleExport={handleExport} handleExportExecutivePDF={handleExportExecutivePDF}
+              sortBy={sortBy} setSortBy={setSortBy} exporting={exporting} handleExport={bukaOpsiEkspor} handleExportExecutivePDF={handleExportExecutivePDF}
               handlePreviewExecutive={handlePreviewExecutive} perms={perms} openDialog={openDialog} handlePrintBulkCards={handlePrintBulkCards}
               onCetakStiker={handleCetakStiker} selectedCount={selectedAssets.size}
               assetsCount={assets.length} filters={filters} filterOptions={filterOptions} opsiEselon={opsiEselon} handleAdvancedFilterChange={handleAdvancedFilterChange}
@@ -1953,6 +1964,8 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
         buildParams={buildStikerParams} totalItems={totalItems} pageAssets={assets}
         selectedIds={idsTerpilih} />
       <Suspense fallback={null}>
+        {formatEkspor && <OpsiEksporAset format={formatEkspor} onTutup={() => setFormatEkspor("")}
+          onEkspor={(format, opsi) => { setFormatEkspor(""); handleExport(format, opsi); }} />}
         {dialogs.import && <LazyImportDialog open={dialogs.import} onClose={handleImportClose} onSuccess={() => { clearDropFile(); refreshData(1); doFetchCategories(); }} activityId={activity?.id} preloadFile={dropFile} />}
         {dialogs.userManagement && <LazyUserManagementDialog open={dialogs.userManagement} onClose={() => closeDialog('userManagement')} currentUser={user} />}
         {kartuIdentity && <LazyKartuInventarisasiDialog open={!!kartuIdentity} identity={kartuIdentity} onClose={() => setKartuIdentity(null)} />}

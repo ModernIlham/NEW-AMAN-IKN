@@ -32,6 +32,9 @@ from asset_filter_details import DetailFilterAset, baca_detail_filter_aset, nomo
 from asset_fields import SCALAR_FIELD_NAMES
 from checklist_storage import photo_count as checklist_photo_count, safe_checklist
 from operasional_utils import nama_jenis_operasional
+from marker_export import (DaftarTiang, PosisiGambar, TataLetakAset, desain_rambu, gambar_pin,
+                           gambar_tiang, muat_galeri, query_marker_khusus, warna_aset)
+from marker_report import pdf_marker_khusus, sisipkan_gambar, tulis_lembar_marker
 from routes.assets import build_asset_search_query, array_field, terapkan_filter_psp
 import organisasi_utils as org
 from db import db
@@ -737,11 +740,14 @@ async def export_csv(request: Request, activity_id: Optional[str] = None, base_u
 async def export_pdf(request: Request, activity_id: Optional[str] = None,
                      filter_aset: dict = Depends(filter_aset_ekspor),
                      tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
+                     tata_letak: TataLetakAset = "aset",
                      _user: dict = Depends(require_user)):
     """Export assets to professional PDF report with HD photos"""
     await pastikan_akses_kegiatan_id(_user, activity_id)
     query = await scope_query_aset(_user, _query_ekspor(filter_aset, activity_id))
     query = await terapkan_filter_psp(_user, query, nomor_psp_filter(tambahan))
+    if tata_letak == "marker_khusus":
+        query = query_marker_khusus(query)
     total = await db.assets.count_documents(query)
     if total == 0:
         raise HTTPException(status_code=404, detail="Tidak ada data untuk diexport")
@@ -751,6 +757,20 @@ async def export_pdf(request: Request, activity_id: Optional[str] = None,
             detail=(f"Terlalu banyak aset ({total}) untuk ekspor PDF berfoto "
                     f"(maks {MAX_FOTO_EXPORT_ASSETS}). Persempit filter/kegiatan, "
                     "atau gunakan Ekspor CSV (ringan, tanpa foto)."))
+
+    if tata_letak == "marker_khusus":
+        tiang, galeri = DaftarTiang(), {}
+        projek = {k: 1 for k in ("id", "activity_id", "kode_satker", "asset_code", "asset_name", "NUP",
+                                "location", "condition", "inventory_status", "marker_pin",
+                                "koordinat_latitude", "koordinat_longitude")}
+        async for aset in db.assets.find(query, projek).sort([("activity_id", 1), ("asset_code", 1), ("NUP", 1), ("id", 1)]):
+            desain = desain_rambu(aset)
+            if desain:
+                await muat_galeri(db, galeri, aset.get("marker_pin"))
+                tiang.tambah(aset, desain)
+        hasil = await asyncio.to_thread(pdf_marker_khusus, tiang, galeri)
+        return StreamingResponse(io.BytesIO(hasil), media_type="application/pdf",
+                                 headers={"Content-Disposition": "attachment; filename=laporan_marker_khusus.pdf"})
 
     # Statistik WAJIB memakai `query` yang sama dengan count_documents di atas.
     #
@@ -865,7 +885,7 @@ async def export_pdf(request: Request, activity_id: Optional[str] = None,
         # Use thumbnail for fast PDF - try photo_thumbnails first, then thumbnail field
         img_data = None
         thumbnails = asset.get('photo_thumbnails', [])
-        tidx = asset.get('thumbnail_index', 0) or 0
+        tidx = max(0, int(asset.get('thumbnail_index') or 0))
         if thumbnails and tidx < len(thumbnails):
             img_data = thumbnails[tidx]
         elif thumbnails:
@@ -1029,7 +1049,9 @@ def _tutup_dan_ambil(workbook, buffer):
     return buffer.getvalue()
 
 
-async def bangun_xlsx_bytes(query, activity_id="", base_url="", token=""):
+async def bangun_xlsx_bytes(query, activity_id="", base_url="", token="", *,
+                            posisi_gambar: PosisiGambar = "di_luar", gambar_marker=False,
+                            tata_letak: TataLetakAset = "aset"):
     """Rakit workbook XLSX aset (Data Aset + foto + Kelengkapan Dokumen +
     Data Kegiatan + Tim) menjadi bytes. Diekstrak dari endpoint /export/xlsx
     agar dipakai ULANG oleh worker job latar (ekspor async) TANPA menduplikasi
@@ -1041,7 +1063,11 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token=""):
                                      'strings_to_formulas': False,
                                      'strings_to_urls': False})
     
-    # === SHEET 1: Data Aset ===
+    khusus = tata_letak == "marker_khusus"
+    daftar_tiang, galeri = DaftarTiang(), {}
+    if khusus:
+        ringkasan = workbook.add_worksheet("Ringkasan Tiang")
+        rincian = workbook.add_worksheet("Rincian Daun")
     worksheet = workbook.add_worksheet('Data Aset')
     
     header_format = workbook.add_format({
@@ -1055,7 +1081,15 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token=""):
         'align': 'left', 'valign': 'vcenter', 'border': 1, 'font_color': 'blue', 'underline': 1
     })
     
-    headers = ASSET_SHEET_HEADERS
+    headers = list(ASSET_SHEET_HEADERS)
+    col_marker = len(headers)
+    if gambar_marker:
+        headers.extend(("Marker Pin", "Marker Foto Sampul", "Marker Khusus"))
+        worksheet.set_column(col_marker, col_marker + 2, 21)
+    col_id_tiang = len(headers)
+    if khusus:
+        headers.append("ID Tiang")
+        worksheet.set_column(col_id_tiang, col_id_tiang, 14)
 
     for col, header in enumerate(headers):
         worksheet.write(0, col, header, header_format)
@@ -1093,6 +1127,8 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token=""):
     # Stream data
     projection = {"_id": 0}
     cursor = db.assets.find(query, projection).batch_size(200)
+    if khusus:
+        cursor = cursor.sort([("activity_id", 1), ("asset_code", 1), ("NUP", 1), ("id", 1)])
     row = 1
     doc_row = 1
     
@@ -1108,7 +1144,7 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token=""):
         # thumbnail 100px paling akhir. Dokumen ter-migrasi selalu punya
         # thumbnail, jadi bila thumbnail dicoba lebih dulu, fallback GridFS
         # tak pernah jalan dan kolom "HD Photo" berisi gambar 100px buram.
-        photos_list = asset.get('photos', [])
+        photos_list = asset.get('photos') or []
         tidx = asset.get('thumbnail_index', 0) or 0
         img_data = None
         if photos_list and tidx < len(photos_list) and photos_list[tidx]:
@@ -1129,10 +1165,7 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token=""):
         if img_data:
             try:
                 thumb_buffer = await asyncio.to_thread(_xlsx_image_buffer, img_data, 640, quality=70)
-                worksheet.insert_image(row, 0, 'image.jpg', {
-                    'image_data': thumb_buffer, 'x_scale': 0.22, 'y_scale': 0.22,
-                    'x_offset': 4, 'y_offset': 4
-                })
+                sisipkan_gambar(worksheet, row, 0, thumb_buffer, posisi_gambar, cell_format, (134, 149))
             except Exception as e:
                 logger.error(f"Error adding image: {e}")
                 worksheet.write(row, 0, '', cell_format)
@@ -1157,10 +1190,7 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token=""):
         if stiker_data:
             try:
                 stiker_buffer = await asyncio.to_thread(_xlsx_image_buffer, stiker_data, 900, quality=75)
-                worksheet.insert_image(row, 1, 'stiker.jpg', {
-                    'image_data': stiker_buffer, 'x_scale': 0.24, 'y_scale': 0.24,
-                    'x_offset': 4, 'y_offset': 4
-                })
+                sisipkan_gambar(worksheet, row, 1, stiker_buffer, posisi_gambar, cell_format, (134, 149))
             except Exception as e:
                 logger.error(f"Error adding stiker image: {e}")
                 worksheet.write(row, 1, '', cell_format)
@@ -1229,6 +1259,24 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token=""):
         worksheet.write(row, 54, asset.get('marker_pin') or '', cell_format)
         worksheet.write(row, 55, asset.get('jenis_dokumen_pengadaan') or '', cell_format)
         
+        if khusus or gambar_marker:
+            rambu = desain_rambu(asset)
+            if rambu:
+                await muat_galeri(db, galeri, asset.get("marker_pin"))
+                if khusus:
+                    worksheet.write(row, col_id_tiang, daftar_tiang.tambah(asset, rambu), cell_format)
+            if gambar_marker:
+                # Rasterisasi dan decode foto dijalankan di thread renderer,
+                # termasuk saat diakses melalui antrean XLSX durable.
+                def gambar_baris():
+                    return (gambar_pin(asset, img_data), gambar_pin(asset, img_data, mode_foto=True),
+                            gambar_tiang(rambu, rambu["daun"], galeri, warna=warna_aset(asset)) if rambu else None)
+                for i, hasil in enumerate(await asyncio.to_thread(gambar_baris)):
+                    if hasil:
+                        sisipkan_gambar(worksheet, row, col_marker + i, hasil, posisi_gambar, cell_format, (136, 148))
+                    else:
+                        worksheet.write_blank(row, col_marker + i, None, cell_format)
+
         # Write document checklist to separate sheet - ONLY items with checked=True (✓ Ada)
         checklist = safe_checklist(asset.get('document_checklist'))
         for idx, item in enumerate(checklist):
@@ -1244,7 +1292,7 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token=""):
             documents = item.get('documents', [])
             
             # Set row height for thumbnails if there are photos
-            if photos:
+            if checklist_photo_count(item):
                 doc_sheet.set_row(doc_row, 80)  # Height for thumbnail
             
             doc_sheet.write(doc_row, 0, asset_code, cell_format)
@@ -1256,27 +1304,25 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token=""):
             # Photo columns (Foto 1, Foto 2, Foto 3) - with thumbnails and clickable links
             for pi in range(3):  # Max 3 photos
                 col_idx = 5 + pi  # Columns 5, 6, 7
-                if pi < checklist_photo_count(item) and base_url:
-                    photo_url = _docfile_url(base_url, asset_id, idx, "photo", pi, token)
-                    
-                    # Try to embed thumbnail image
+                if pi < checklist_photo_count(item):
+                    photo_url = _docfile_url(base_url, asset_id, idx, "photo", pi, token) if base_url else ""
                     try:
-                        source = photos[pi] if pi < len(photos) and photos[pi] else (item.get("photo_thumbnails") or [])[pi]
+                        thumbs = item.get("photo_thumbnails") or []
+                        source = (photos[pi] if pi < len(photos) else "") or (thumbs[pi] if pi < len(thumbs) else "")
+                        if not source:
+                            from checklist_storage import read_media
+                            from db import fs_bucket
+                            raw, _, _ = await read_media(asset, idx, pi, "photo", db, fs_bucket)
+                            source = base64.b64encode(raw).decode("ascii")
                         thumb_buf = await asyncio.to_thread(_xlsx_image_buffer, source, 110, quality=60)
-                        
-                        # Insert thumbnail image with hyperlink
-                        doc_sheet.insert_image(doc_row, col_idx, 'thumb.jpg', {
-                            'image_data': thumb_buf, 
-                            'x_scale': 0.7, 
-                            'y_scale': 0.7,
-                            'x_offset': 2, 
-                            'y_offset': 2,
-                            'url': photo_url  # Clickable link on the image
-                        })
+                        sisipkan_gambar(doc_sheet, doc_row, col_idx, thumb_buf, posisi_gambar,
+                                        doc_thumbnail_format, (97, 98), url=photo_url)
                     except Exception as e:
-                        # Fallback: just write clickable link text
-                        logger.warning(f"Could not embed photo thumbnail: {e}")
-                        doc_sheet.write_url(doc_row, col_idx, photo_url, link_format, f"Foto {pi+1}")
+                        logger.warning("Tidak dapat menyisipkan foto checklist: %s", e)
+                        if photo_url:
+                            doc_sheet.write_url(doc_row, col_idx, photo_url, link_format, f"Foto {pi+1}")
+                        else:
+                            doc_sheet.write_blank(doc_row, col_idx, None, doc_thumbnail_format)
                 else:
                     doc_sheet.write(doc_row, col_idx, "", doc_thumbnail_format)
             
@@ -1456,12 +1502,17 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token=""):
             tr = write_tim_section(tim_sheet, tr, 'TIM PENDUKUNG (EKSTERNAL)', act_data.get('tim_pendukung', []),
                                    ['nama', 'jabatan', 'nip', 'dari_pihak'], has_dari_pihak=True)
     
+    if khusus:
+        await asyncio.to_thread(tulis_lembar_marker, ringkasan, rincian, daftar_tiang,
+                                galeri, posisi_gambar, header_format, cell_format)
     return await asyncio.to_thread(_tutup_dan_ambil, workbook, buffer)
 
 
 @exports_router.get("/export/xlsx")
 @limiter.limit("3/minute")
 async def export_xlsx(request: Request, activity_id: Optional[str] = None, base_url: str = "",
+                      posisi_gambar: PosisiGambar = "di_luar", gambar_marker: bool = False,
+                      tata_letak: TataLetakAset = "aset",
                       filter_aset: dict = Depends(filter_aset_ekspor),
                       tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
                       _user: dict = Depends(require_user)):
@@ -1469,6 +1520,8 @@ async def export_xlsx(request: Request, activity_id: Optional[str] = None, base_
     await pastikan_akses_kegiatan_id(_user, activity_id)
     query = await scope_query_aset(_user, _query_ekspor(filter_aset, activity_id))
     query = await terapkan_filter_psp(_user, query, nomor_psp_filter(tambahan))
+    if tata_letak == "marker_khusus":
+        query = query_marker_khusus(query)
     total = await db.assets.count_documents(query)
     if total == 0:
         raise HTTPException(status_code=404, detail="Tidak ada data untuk diexport")
@@ -1479,7 +1532,8 @@ async def export_xlsx(request: Request, activity_id: Optional[str] = None, base_
                     f"(maks {MAX_FOTO_EXPORT_ASSETS}). Persempit filter/kegiatan, "
                     "atau gunakan Ekspor CSV (ringan, tanpa foto)."))
 
-    data = await bangun_xlsx_bytes(query, activity_id, base_url, _token_media(_user))
+    data = await bangun_xlsx_bytes(query, activity_id, base_url, _token_media(_user),
+                                  posisi_gambar=posisi_gambar, gambar_marker=gambar_marker, tata_letak=tata_letak)
     logger.info(f"📤 Exported {total} assets to Excel (activity_id={activity_id})")
     return StreamingResponse(
         io.BytesIO(data),
@@ -1502,6 +1556,8 @@ _EKSPOR_SEM = asyncio.Semaphore(2)
 @limiter.limit("6/minute")
 async def export_xlsx_async(request: Request, activity_id: Optional[str] = None,
                             base_url: str = "",
+                            posisi_gambar: PosisiGambar = "di_luar", gambar_marker: bool = False,
+                            tata_letak: TataLetakAset = "aset",
                             filter_aset: dict = Depends(filter_aset_ekspor),
                             tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
                             _user: dict = Depends(require_user)):
@@ -1511,6 +1567,8 @@ async def export_xlsx_async(request: Request, activity_id: Optional[str] = None,
     await pastikan_akses_kegiatan_id(_user, activity_id)
     query = await scope_query_aset(_user, _query_ekspor(filter_aset, activity_id))
     query = await terapkan_filter_psp(_user, query, nomor_psp_filter(tambahan))
+    if tata_letak == "marker_khusus":
+        query = query_marker_khusus(query)
     total = await db.assets.count_documents(query)
     if total == 0:
         raise HTTPException(status_code=404, detail="Tidak ada data untuk diexport")
@@ -1527,7 +1585,8 @@ async def export_xlsx_async(request: Request, activity_id: Optional[str] = None,
             raise HTTPException(503, "Worker ekspor memerlukan budget global yang telah diverifikasi.")
         from pydantic import ValidationError
         try:
-            parameters = parameters_from_query(request.query_params, activity_id or "", base_url)
+            parameters = parameters_from_query(request.query_params, activity_id or "", base_url,
+                                               posisi_gambar=posisi_gambar, gambar_marker=gambar_marker, tata_letak=tata_letak)
         except ValidationError:
             raise HTTPException(422, "Parameter ekspor tidak valid atau melebihi batas.")
         return await submit(parameters, _user, total, db)
@@ -1541,14 +1600,16 @@ async def export_xlsx_async(request: Request, activity_id: Optional[str] = None,
         status="queued", progress=0, done=False, total=total, nama_file=nama)
     t = asyncio.create_task(
         _jalankan_ekspor_xlsx(job_id, query, activity_id or "", base_url, nama,
-                              _token_media(_user), str(_user.get("id") or _user.get("username")), kode_satker_user(_user)))
+                              _token_media(_user), str(_user.get("id") or _user.get("username")), kode_satker_user(_user),
+                              posisi_gambar=posisi_gambar, gambar_marker=gambar_marker, tata_letak=tata_letak))
     _EKSPOR_TASKS.add(t)
     t.add_done_callback(_EKSPOR_TASKS.discard)
     return {"job_id": job_id, "total": total,
             "message": f"Ekspor Excel dimulai untuk {total} aset."}
 
 
-async def _jalankan_ekspor_xlsx(job_id, query, activity_id, base_url, nama, token="", owner_id="", kode_satker=""):
+async def _jalankan_ekspor_xlsx(job_id, query, activity_id, base_url, nama, token="", owner_id="", kode_satker="",
+                               **opsi):
     """Worker job latar: rakit XLSX (reuse bangun_xlsx_bytes) → GridFS."""
     from log_setup import set_job_id
     from jobs import update_job, simpan_artifact, denyut_job
@@ -1565,7 +1626,7 @@ async def _jalankan_ekspor_xlsx(job_id, query, activity_id, base_url, nama, toke
                                  message="Merakit workbook Excel...")
                 from export_budget import run_budgeted
                 data = await run_budgeted(
-                    lambda: bangun_xlsx_bytes(query, activity_id, base_url, token),
+                    lambda: bangun_xlsx_bytes(query, activity_id, base_url, token, **opsi),
                     owner_id or job_id, kode_satker, wait_seconds=1800)
                 await update_job(job_id, progress=90, message="Menyimpan hasil...")
                 await simpan_artifact(job_id, data, nama, _XLSX_MIME)

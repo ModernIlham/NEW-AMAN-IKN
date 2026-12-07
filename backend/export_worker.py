@@ -20,6 +20,7 @@ from pymongo import ReturnDocument
 
 from export_budget import POOL_ID, QUEUE_LIMIT, process_identity, process_dead, run_budgeted
 from asset_filter_details import DetailFilterAset, nomor_psp_filter
+from marker_export import PosisiGambar, TataLetakAset, query_marker_khusus
 
 logger = logging.getLogger(__name__)
 PROTOCOL = "export_v1"
@@ -84,6 +85,9 @@ class ExportParameters(BaseModel):
     activity_id: str = Field(default="", max_length=128)
     base_url: str = Field(default="", max_length=512)
     filters: ExportFilters = Field(default_factory=ExportFilters)
+    posisi_gambar: PosisiGambar = "di_luar"
+    gambar_marker: bool = False
+    tata_letak: TataLetakAset = "aset"
 
     @field_validator("base_url")
     @classmethod
@@ -110,13 +114,13 @@ class JobSpec(BaseModel):
     parameters: ExportParameters
 
 
-def parameters_from_query(query, activity_id="", base_url=""):
+def parameters_from_query(query, activity_id="", base_url="", **opsi):
     values = {}
     for name, field in ExportFilters.model_fields.items():
         if name not in query:
             continue
         values[name] = query.getlist(name) if isinstance(field.default_factory, type) and field.default_factory is list else query.get(name)
-    return ExportParameters(activity_id=activity_id or "", base_url=base_url, filters=ExportFilters.model_validate(values))
+    return ExportParameters(activity_id=activity_id or "", base_url=base_url, filters=ExportFilters.model_validate(values), **opsi)
 
 
 async def reauthorize(spec, database):
@@ -209,10 +213,14 @@ async def _render(spec, user, database):
     query = await scope_query_aset(user, _query_ekspor(
         build_asset_search_query(**lama, tambahan=filters), spec.parameters.activity_id))
     query = await terapkan_filter_psp(user, query, nomor_psp_filter(filters))
+    if spec.parameters.tata_letak == "marker_khusus":
+        query = query_marker_khusus(query)
     count = await database.assets.count_documents(query)
     if not count or count > MAX_FOTO_EXPORT_ASSETS:
         raise HTTPException(400, "Jumlah aset ekspor berubah atau melebihi batas; jadwalkan ulang dengan filter baru.")
-    return await bangun_xlsx_bytes(query, spec.parameters.activity_id, spec.parameters.base_url, _token_media(user))
+    return await bangun_xlsx_bytes(query, spec.parameters.activity_id, spec.parameters.base_url, _token_media(user),
+                                  posisi_gambar=spec.parameters.posisi_gambar,
+                                  gambar_marker=spec.parameters.gambar_marker, tata_letak=spec.parameters.tata_letak)
 
 
 async def _publish(database, bucket, job, token, data):

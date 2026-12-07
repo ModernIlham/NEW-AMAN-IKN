@@ -342,12 +342,11 @@ def run(args):
         browser.call("Page.navigate", {"url": frontend})
         report["stage"] = "login"
         browser.wait("Boolean(document.querySelector('[data-testid=login-form]'))")
-        assert browser.js("""(() => {
-            const panel = document.querySelector('[data-testid=login-branding]');
-            return panel && getComputedStyle(panel).backgroundImage.includes('radial-gradient') &&
-                !panel.querySelector('canvas') && panel.getAnimations({subtree:true}).length === 0;
-        })()"""), "Latar dan judul login harus statis"
-        report["checks"].append("login_branding_static")
+        browser.wait("""(() => {
+            const air = document.querySelector('[data-testid=login-air]');
+            return air?.querySelector('canvas') && ['webgl', '2d'].includes(air.dataset.mode);
+        })()""")
+        report["checks"].append("login_permukaan_air_local")
         browser.input(testid("username-input"), account["username"])
         browser.input(testid("password-input"), account["password"])
         browser.click(testid("submit-button"))
@@ -379,6 +378,21 @@ def run(args):
         browser.input(testid("search-input"), fixture_name)
         browser.wait("document.querySelectorAll('[data-scroll-asset-id]').length===2", 45)
         report["checks"].append("module_activity_list")
+        report["stage"] = "opsi_ekspor_aset"
+        browser.press('button[title="Export data"]', "Enter", "Enter", 13)
+        browser.click(testid("export-xlsx-btn"))
+        browser.wait("!!document.querySelector('[data-testid=opsi-ekspor-aset]')")
+        browser.click('[data-testid=opsi-ekspor-aset] input[name=posisi-gambar-ekspor]:nth-of-type(1):not(:checked)')
+        assert browser.js("""(() => {
+            const form = document.querySelector('[data-testid=opsi-ekspor-aset]');
+            return form.textContent.includes('Marker Foto Sampul') && form.textContent.includes('Marker khusus') &&
+                form.querySelectorAll('input[name=posisi-gambar-ekspor]').length===2 &&
+                form.querySelector('input[type=checkbox]') !== null;
+        })()""")
+        browser.press(testid("konfirmasi-ekspor-aset"), "Escape", "Escape", 27)
+        browser.wait("!document.querySelector('[data-testid=opsi-ekspor-aset]')")
+        report["checks"].append("excel_dialog_placement_and_marker_columns")
+
         report["stage"] = "advanced_filter_auto_refresh"
         browser.click(testid("advanced-filter-btn"))
         browser.input(testid("filter-jenis-garansi"), "Pabrikan")
@@ -857,12 +871,41 @@ def run(args):
         assert browser.js("!document.querySelector('.leaflet-popup-scrolled')")
         report["checks"].append("max_zoom_same_coordinates_touch_keeps_markers_and_popup")
         aset_tunggal_id = next(aid for aid in created_ids if asset(aid)["asset_name"] == nama_rambu + " 2")
+        browser.js("""window.popupRambuSebelum=document.querySelector('.leaflet-popup');
+            const aksi=document.querySelector('[data-testid=map-rambu-toggle-style]');
+            if (aksi.nextElementSibling.textContent !== 'Edit Aset') throw new Error('Tombol gaya bukan di kiri Edit');""")
         browser.click(testid("map-rambu-toggle-style"))
+        browser.wait("""document.querySelector('.leaflet-popup')===window.popupRambuSebelum &&
+            document.querySelector('[data-testid=map-rambu-toggle-style]')?.title.includes('khusus rambu')""")
+        report["checks"].append("rambu_popup_keeps_dialog_open_when_switching_style")
+
         deadline = time.monotonic() + 25
         while json.loads(asset(aset_tunggal_id)["marker_pin"]).get("gayaFoto") != "standar":
             assert time.monotonic() < deadline, "Gaya foto dari popup belum tersimpan di server"
             time.sleep(.2)
         report["checks"].append("rambu_popup_updates_photo_style_on_server")
+        report["stage"] = "marker_report_real_api"
+        from zipfile import ZipFile
+        from openpyxl import load_workbook
+        lingkup = {"activity_id": account["activity_id"], "search": nama_rambu, "tata_letak": "marker_khusus"}
+        response = HTTP.get(backend + "/api/export/xlsx", params={
+            **lingkup, "posisi_gambar": "di_dalam", "gambar_marker": "true",
+        }, headers=headers, timeout=45)
+        assert response.status_code == 200, "Ekspor Excel marker gagal"
+        with ZipFile(BytesIO(response.content)) as arsip:
+            assert any("richData/" in path for path in arsip.namelist())
+        buku = load_workbook(BytesIO(response.content), read_only=True)
+        try:
+            jumlah_daun = sorted(row[7] for row in buku["Ringkasan Tiang"].iter_rows(min_row=2, values_only=True))
+            assert jumlah_daun == [1, 3], "Jumlah daun per tiang pada Excel tidak tepat"
+            assert buku["Rincian Daun"].max_row == 5
+            assert buku["Data Aset"]["BG1"].value == "Marker Khusus"
+        finally:
+            buku.close()
+        response = HTTP.get(backend + "/api/export/pdf", params=lingkup, headers=headers, timeout=45)
+        assert response.status_code == 200 and response.content.startswith(b"%PDF-"), "Ekspor PDF marker gagal"
+        report["checks"].append("marker_report_excel_and_pdf_readback")
+
         report["seconds"] = round(time.monotonic() - started, 2)
         report["ok"] = True
         report["stage"] = "completed"

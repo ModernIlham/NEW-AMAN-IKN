@@ -180,7 +180,7 @@ def parse_excel_content(content: bytes) -> tuple:
     # (~10x memori nilai mentahnya) padahal fungsi ini hanya butuh nilai.
     wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True,
                                 data_only=True)
-    ws = wb.active
+    ws = wb["Data Aset"] if "Data Aset" in wb.sheetnames else wb.active
     # Metadata dimensi file bisa berbohong ("mengaku 1 baris") dan mode
     # read-only MEMPERCAYAINYA — pelajaran nyata dari ekspor SIMAN di
     # siman.py. Reset memaksa openpyxl menghitung ulang dari isi nyata.
