@@ -29,6 +29,7 @@ import {
 import { perluLaciAlat, ringkasAlatAktif } from "@/lib/alatPeta";
 import { JARAK_DARI_MARKER, kotakLabel, pasangLebarLabel, pilihLabelTampil } from "@/lib/petaLabel";
 import { opsiPinDesain } from "../lib/markerPin";
+import { pasangKlikClusterMaks } from "../lib/klikClusterPeta";
 import { nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../lib/markerRambu";
 import { pasangLokasiSaya } from "../lib/lokasiSayaPeta";
 import {
@@ -108,8 +109,8 @@ function previewIcon() {
   });
 }
 
-function buildCluster() {
-  return L.markerClusterGroup({
+function buildCluster(map) {
+  const layer = L.markerClusterGroup({
     maxClusterRadius: 44, spiderfyOnMaxZoom: true, spiderfyDistanceMultiplier: 3, showCoverageOnHover: false,
     zoomToBoundsOnClick: true, removeOutsideVisibleBounds: true, chunkedLoading: true,
     iconCreateFunction: (cluster) => {
@@ -123,6 +124,7 @@ function buildCluster() {
       });
     },
   });
+  return pasangKlikClusterMaks(layer, map);
 }
 
 function fmtWaktu(iso) {
@@ -555,7 +557,7 @@ export default function PetaKolaborasiPage() {
     };
     map.on("zoomend moveend", updateScale); updateScale();
 
-    layerRef.current = (clusterOnRef.current ? buildCluster() : L.layerGroup()).addTo(map);
+    layerRef.current = (clusterOnRef.current ? buildCluster(map) : L.layerGroup()).addTo(map);
     mapRef.current = map;
     setTimeout(() => map.invalidateSize(), 60);
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => map.invalidateSize()) : null;
@@ -901,7 +903,7 @@ export default function PetaKolaborasiPage() {
     const on = !clusterOnRef.current;
     clusterOnRef.current = on; setClusterOn(on);
     const old = layerRef.current;
-    const next = on ? buildCluster() : L.layerGroup();
+    const next = on ? buildCluster(map) : L.layerGroup();
     for (const entry of markersRef.current.values()) {
       try { if (old) old.removeLayer(entry.marker); } catch { /* noop */ }
       next.addLayer(entry.marker);

@@ -28,6 +28,7 @@ import { CONDITION_COLORS, STATUS_COLORS } from "../../lib/warnaAset";
 import { JARAK_DARI_MARKER, kotakLabel, pasangLebarLabel, pilihLabelTampil } from "../../lib/petaLabel";
 import { parseKoordinat, punyaKoordinat } from "../../lib/koordinatAset";
 import { opsiPinDesain } from "../../lib/markerPin";
+import { pasangKlikClusterMaks } from "../../lib/klikClusterPeta";
 import { nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../../lib/markerRambu";
 import { pasangLokasiSaya } from "../../lib/lokasiSayaPeta";
 import { siapkanTitikAset, arahDerajat, mataAngin, cukupPresisi, AKURASI_TITIK_M, urlGoogleMaps } from "../../lib/asetTerdekat";
@@ -206,6 +207,15 @@ function assetMarkerIcon(row, { color, hasPhoto, complete, selected, style, jmlK
   });
 }
 
+function bukaPopupMarker(marker, map) {
+  // Popup tinggi dapat mendorong titik induk keluar viewport saat auto-pan.
+  // Leaflet menghapus cluster di luar viewport perangkat sentuh.
+  const popup = marker.getPopup();
+  const tinggiIkon = L.point(marker.options.icon.options.iconAnchor || [0, 0]).y;
+  popup.options.maxHeight = Math.max(80, Math.min(360, map.getSize().y - tinggiIkon - 110));
+  marker.openPopup();
+}
+
 function esc(str) {
   return String(str ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -252,7 +262,7 @@ function buildClusterLayer(map) {
       if (spanPx < 60) cl.spiderfy();
     } catch { /* bounds belum siap — abaikan */ }
   });
-  return layer;
+  return pasangKlikClusterMaks(layer, map);
 }
 
 /**
@@ -723,7 +733,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
       const terkini = markerIdAsetRef.current.get(row.id) ?? row.id;
       if (markersRef.current.get(terkini) !== entry || entry.deleted) return;
       entry.popupAssetId = row.id;
-      entry.marker.openPopup();
+      bukaPopupMarker(entry.marker, map);
       entry.marker.getPopup()?.update();
     };
     if (dikelompokkan) layer.zoomToShowLayer(entry.marker, bukaPopup);
@@ -1535,7 +1545,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
         if (selectModeRef.current && toggleMarkerRef.current) {
           toggleMarkerRef.current(entry.rambu?.anggota.map(aset => aset.id) || [entry.row.id]);
         } else if (adaPengukuran && !entry.rambu && !marker._spiderLeg) marker.closePopup();
-        else marker.openPopup();
+        else bukaPopupMarker(marker, map);
       });
 
       marker.on("dragstart", () => jarakPinRef.current?.mulaiGeser(key));

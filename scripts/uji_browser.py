@@ -204,11 +204,13 @@ class Browser:
             self.call("Input.dispatchKeyEvent", event)
 
     def tap(self, selector):
-        box = self.js(f"""(() => {{
-            const r=document.querySelector({json.dumps(selector)}).getBoundingClientRect();
-            return {{x:r.left+r.width/2,y:r.top+r.height/2}};
+        target = self.js(f"""(() => {{
+            const el=document.querySelector({json.dumps(selector)});
+            const r=el.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
+            return {{x,y,hit:el.contains(document.elementFromPoint(x,y))}};
         }})()""")
-        self.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [box]})
+        assert target.pop("hit"), f"Target ketukan tidak dapat dijangkau: {selector}, {target}"
+        self.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [target]})
         self.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
 
     def input(self, selector, value):
@@ -805,6 +807,7 @@ def run(args):
         browser.wait("document.querySelector('[data-testid=map-rambu-detail]')?.textContent.includes("
                      + json.dumps(nama_rambu + " 2") + ")")
         report["checks"].append("different_pole_types_at_same_coordinate_remain_separate")
+        report["stage"] = "max_zoom_cluster_touch"
         browser.click(".leaflet-popup-close-button")
         browser.click(testid("asset-map-cluster-toggle"))
         browser.call("Emulation.setDeviceMetricsOverride", {"width": 390,
@@ -818,14 +821,23 @@ def run(args):
                 browser.click(testid("konfirmasi-keluar-draf"))
             browser.wait(f"!{aktif_sidebar}")
         browser.js("document.querySelector('.leaflet-container').scrollIntoView({block:'center'})")
+        browser.press(testid("asset-map-mobile-menu"), "Enter", "Enter", 13)
+        browser.click(testid("map-menu-refresh"))
+        cluster = ".aman-cluster.leaflet-marker-icon"
+        browser.wait("!document.querySelector('[data-testid=asset-map-mobile-menu] .animate-spin') && "
+                     "!!document.querySelector('.aman-cluster.leaflet-marker-icon')")
         for _ in range(6):
             if browser.js("document.querySelector('.leaflet-control-zoom-in').classList.contains('leaflet-disabled')"):
                 break
-            browser.click(".leaflet-control-zoom-in")
-            time.sleep(.35)
+            titik = browser.js("""(() => {
+                const el=document.querySelector('.aman-cluster.leaflet-marker-icon');
+                const r=el.getBoundingClientRect();
+                return {x:r.left+r.width/2,y:r.top+r.height/2};
+            })()""")
+            browser.call("Input.dispatchMouseEvent", {"type": "mouseWheel", **titik, "deltaX": 0, "deltaY": -180})
+            time.sleep(.45)
         assert browser.js("document.querySelector('.leaflet-control-zoom-in').classList.contains('leaflet-disabled')")
-        browser.wait("!!document.querySelector('.aman-cluster.leaflet-marker-icon')")
-        browser.tap(".aman-cluster.leaflet-marker-icon")
+        browser.tap(cluster)
         browser.wait("!!document.querySelector(" + json.dumps(marker_tiga) + ") && !!document.querySelector(" + json.dumps(marker_tunggal) + ")")
         time.sleep(.3)
         browser.tap(marker_tunggal + " svg[data-rambu-gambar]")
