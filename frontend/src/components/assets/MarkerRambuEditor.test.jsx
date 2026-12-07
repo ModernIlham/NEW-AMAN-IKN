@@ -2,7 +2,10 @@ import React, { useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import MarkerRambuEditor from "./MarkerRambuEditor";
 import { bacaMarkerRambu } from "../../lib/markerRambu";
+import { muatGaleriBersama } from "../../lib/galeriRambu";
 import { siapkanIkonPin } from "../../lib/markerPin";
+
+jest.mock("../../lib/galeriRambu", () => ({ ...jest.requireActual("../../lib/galeriRambu"), muatGaleriBersama: jest.fn() }));
 
 jest.mock("../../lib/markerPin", () => ({ ...jest.requireActual("../../lib/markerPin"), siapkanIkonPin: jest.fn() }));
 
@@ -75,4 +78,22 @@ test("foto tersimpan dipilih melalui strip foto aset dan outline bisa diubah", a
   } finally {
     global.fetch = fetchSebelum;
   }
+});
+
+test("galeri bersama menyimpan ID foto dan hak pengelolaan hanya tampil di galeri daun", async () => {
+  const id = "b".repeat(64);
+  muatGaleriBersama.mockResolvedValue({ foto: [{ id, nama: "Simpang" }], boleh_kelola: true });
+  const ubah = jest.fn();
+  render(<MarkerRambuEditor value={JSON.stringify({
+    v: 1, mode: "rambu", tiang: "tunggal", daun: [{ bentuk: "kotak", papan: "horizontal" }],
+  })} onChange={ubah} />);
+  const [daun, papan] = screen.getAllByText("Galeri rambu", { exact: false }).filter(e => e.tagName === "SUMMARY");
+  // Toggle asli pada details mengubah status open sebelum mengirim event.
+  daun.parentElement.open = true;
+  papan.parentElement.open = true;
+  fireEvent(daun.parentElement, new Event("toggle", { bubbles: true }));
+  fireEvent(papan.parentElement, new Event("toggle", { bubbles: true }));
+  fireEvent.click(await screen.findByRole("button", { name: "Pilih Simpang untuk galeri daun 1" }));
+  expect(bacaMarkerRambu(ubah.mock.lastCall[0]).daun[0]).toMatchObject({ galeri: id, gambar: "" });
+  expect(screen.getAllByRole("button", { name: "Tambah ke galeri rambu" })).toHaveLength(1);
 });

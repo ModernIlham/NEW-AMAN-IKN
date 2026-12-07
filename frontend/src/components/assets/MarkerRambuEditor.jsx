@@ -1,31 +1,45 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, ImagePlus, Images, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ImagePlus, Images, Trash2, Upload, X } from "lucide-react";
 import {
   BATAS_DAUN_RAMBU, BENTUK_RAMBU, DAUN_BAWAAN, HURUF_PAPAN, konfigurasiRambu, enkodeRambu,
-  MAKS_GAMBAR_RAMBU, MAKS_JSON_RAMBU, opsiMarkerRambu, PAPAN_RAMBU, TIANG_RAMBU, tataHurufPapan,
+  MAKS_GAMBAR_RAMBU, MAKS_JSON_RAMBU, opsiMarkerRambu, PAPAN_RAMBU, TIANG_RAMBU, tataHurufPapan, sumberGambarRambu,
 } from "../../lib/markerRambu";
 import { siapkanIkonPin } from "../../lib/markerPin";
-import { bacaGaleriRambu, hapusFotoGaleriRambu, lingkupGaleriRambu, simpanFotoGaleriRambu } from "../../lib/galeriRambu";
+import {
+  arsipFotoBersama, bacaGaleriRambu, gambarGaleriRambu, lingkupGaleriRambu,
+  muatGaleriBersama, tambahFotoBersama, urutkanFotoBersama,
+} from "../../lib/galeriRambu";
 
 const field = "block min-w-0 space-y-1 text-xs";
 const pilihan = "w-full min-w-0 rounded-md border border-border bg-background px-2 py-2 text-xs";
 
-function PilihGaleriRambu({ label, gambar, disabled, onFile, onRemove, fotoAset, onFoto, onTambahFoto, galeri, onPilihGaleri }) {
+function PilihGaleriRambu({ label, gambar, disabled, onFile, onRemove, fotoAset, onFoto, galeri, idFoto, onPilihGaleri, aksiGaleri, kelolaDiSini = false }) {
   const input = useRef(null);
   const [pilihanFoto, setPilihanFoto] = useState(null);
+  const [kelola, setKelola] = useState(false);
+  const [dipilih, setDipilih] = useState("");
+  const [cari, setCari] = useState("");
+  const unggahGaleri = useRef(null);
+  const indexKelola = galeri.foto.findIndex(f => f.id === dipilih);
+  const ubahUrutan = arah => {
+    const urutan = galeri.foto.map(f => f.id);
+    const tujuan = indexKelola + arah;
+    [urutan[indexKelola], urutan[tujuan]] = [urutan[tujuan], urutan[indexKelola]];
+    aksiGaleri.urut(urutan);
+  };
   return <div className="space-y-1 rounded-lg bg-muted/45 p-1.5"><div className="flex items-center gap-1.5">
     <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-md border border-border bg-background text-muted-foreground">
       {gambar ? <img className="h-full w-full object-contain" alt="" src={gambar} /> : <Images className="h-4 w-4" />}
     </span>
     <span className="min-w-0 flex-1 truncate px-0.5 text-xs font-medium">{label}</span>
     <button type="button" disabled={disabled} className="grid h-9 w-9 shrink-0 place-items-center rounded-md text-primary hover:bg-background"
-      aria-label={label} title="Ambil gambar dari perangkat" onClick={() => input.current?.click()}><ImagePlus className="h-4 w-4" /></button>
+      aria-label={`Unggah khusus ${label.toLowerCase()}`} title="Unggah untuk marker ini saja" onClick={() => input.current?.click()}><Upload className="h-4 w-4" /></button>
     <input ref={input} className="hidden" type="file" aria-label={`Unggah ${label.toLowerCase()}`} accept="image/*"
       onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; if (file) onFile(file); }} />
     {gambar && <button type="button" className="grid h-9 w-9 shrink-0 place-items-center rounded-md text-destructive hover:bg-background"
       aria-label={`Hapus gambar ${label.toLowerCase()}`} onClick={onRemove}><X className="h-4 w-4" /></button>}
   </div>
-    {(fotoAset.length > 0 || onTambahFoto) && <details className="group rounded-md border border-border bg-background px-2">
+    {fotoAset.length > 0 && <details className="group rounded-md border border-border bg-background px-2">
       <summary className="flex min-h-8 cursor-pointer list-none items-center gap-1.5 text-xs [&::-webkit-details-marker]:hidden">
         <ChevronDown className="h-3.5 w-3.5 shrink-0 -rotate-90 text-muted-foreground group-open:rotate-0" />
         <span className="flex-1">Pilih dari foto aset</span>
@@ -44,20 +58,47 @@ function PilihGaleriRambu({ label, gambar, disabled, onFile, onRemove, fotoAset,
             {terpilih && <Check className="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-tl bg-primary text-primary-foreground" />}
           </button>;
         })}
-        {onTambahFoto && fotoAset.length < 6 && <button type="button" onClick={onTambahFoto}
-          className="grid h-11 w-11 place-items-center rounded-md border border-dashed border-primary/45 text-primary hover:bg-muted"
-          aria-label="Tambah foto aset" title="Tambah foto aset"><ImagePlus className="h-4 w-4" /></button>}
       </div>
     </details>}
-    {galeri.length > 0 && <details className="rounded-md border border-border bg-background px-2">
-      <summary className="min-h-8 cursor-pointer py-1.5 text-xs">Pilih dari galeri rambu</summary>
-      <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto pb-2">
-        {galeri.map(foto => <button key={foto.id} type="button" disabled={disabled}
-          className={`h-11 w-11 overflow-hidden rounded-md border ${foto.gambar === gambar ? "border-primary ring-1 ring-primary" : "border-border opacity-50"}`}
-          title={foto.nama} aria-label={`Pilih ${foto.nama} untuk ${label.toLowerCase()}`} aria-pressed={foto.gambar === gambar}
-          onClick={() => onPilihGaleri(foto.gambar)}><img src={foto.gambar} alt="" loading="lazy" className="h-full w-full object-contain" /></button>)}
+    <details className="rounded-md border border-border bg-background px-2" onToggle={e => { if (e.currentTarget.open) aksiGaleri.muat(); }}>
+      <summary className="min-h-8 cursor-pointer py-1.5 text-xs font-medium">Galeri rambu <span className="ml-1 text-muted-foreground">{galeri.foto.length}</span></summary>
+      <div className="space-y-1.5 pb-2">
+        <div className="flex items-center gap-1">
+          <input type="search" value={cari} onChange={e => setCari(e.target.value)}
+            placeholder="Cari foto rambu" aria-label={`Cari foto untuk ${label.toLowerCase()}`} className={`${pilihan} flex-1`} />
+          {kelolaDiSini && galeri.boleh_kelola && <>
+            <button type="button" className="grid h-9 w-9 shrink-0 place-items-center rounded border border-border text-primary" title="Tambah ke galeri bersama"
+              aria-label="Tambah ke galeri rambu" onClick={() => unggahGaleri.current?.click()}><ImagePlus className="h-4 w-4" /></button>
+            <input ref={unggahGaleri} className="hidden" type="file" accept="image/*" multiple aria-label="Unggah ke galeri rambu"
+              onChange={e => { const berkas = Array.from(e.target.files || []); e.target.value = ""; aksiGaleri.tambah(berkas); }} />
+            <button type="button" aria-pressed={kelola} onClick={() => setKelola(v => !v)}
+              className="h-9 rounded border border-border px-2 text-xs aria-pressed:bg-muted">Atur</button>
+          </>}
+        </div>
+        {galeri.galat && <p role="status" className="text-xs text-destructive">{galeri.galat} <button type="button" className="underline" onClick={() => aksiGaleri.muat(true)}>Coba lagi</button></p>}
+        {!galeri.foto.length && !galeri.galat && <p className="text-xs text-muted-foreground">Galeri rambu kosong.</p>}
+        <div className="grid max-h-44 grid-cols-[repeat(auto-fill,minmax(2.375rem,1fr))] gap-1 overflow-y-auto p-0.5">
+          {galeri.foto.filter(f => f.nama.toLocaleLowerCase("id").includes(cari.trim().toLocaleLowerCase("id"))).map(foto => {
+            const aktif = kelola ? foto.id === dipilih : foto.id === idFoto;
+            return <button key={foto.id} type="button" disabled={disabled} title={foto.nama}
+              className={`aspect-square overflow-hidden rounded border ${aktif ? "border-primary ring-1 ring-primary" : "border-border"}`}
+              aria-label={`Pilih ${foto.nama} untuk ${label.toLowerCase()}`} aria-pressed={aktif}
+              onClick={() => kelola ? setDipilih(foto.id) : onPilihGaleri(foto.id)}>
+              <img src={gambarGaleriRambu(foto.id)} alt="" loading="lazy" className="h-full w-full object-contain" />
+            </button>;
+          })}
+        </div>
+        {kelola && kelolaDiSini && galeri.boleh_kelola && <>
+          {indexKelola >= 0 && <div className="flex items-center gap-1 text-xs">
+            <span className="min-w-0 flex-1 truncate">{galeri.foto[indexKelola].nama}</span>
+            <button type="button" className="p-2 disabled:opacity-35" disabled={indexKelola === 0} aria-label="Geser foto lebih awal" onClick={() => ubahUrutan(-1)}><ArrowLeft className="h-4 w-4" /></button>
+            <button type="button" className="p-2 disabled:opacity-35" disabled={indexKelola === galeri.foto.length - 1} aria-label="Geser foto lebih akhir" onClick={() => ubahUrutan(1)}><ArrowRight className="h-4 w-4" /></button>
+            <button type="button" className="p-2 text-destructive" aria-label="Arsipkan foto dari galeri" onClick={() => aksiGaleri.arsip(dipilih)}><Trash2 className="h-4 w-4" /></button>
+          </div>}
+          <button type="button" className="text-xs text-primary underline" onClick={aksiGaleri.impor}>Impor galeri lama perangkat ini</button>
+        </>}
       </div>
-    </details>}
+    </details>
   </div>;
 }
 
@@ -83,14 +124,18 @@ async function ambilFotoAset(foto) {
   throw new Error("Foto aset belum tersedia. Hubungkan internet untuk memuat foto.");
 }
 
-export default function MarkerRambuEditor({ value, onChange, onBusyChange, disabled, color, scopeKey, fotoAset = [], onTambahFoto }) {
+export default function MarkerRambuEditor({ value, onChange, onBusyChange, disabled, color, scopeKey, fotoAset = [] }) {
   const d = konfigurasiRambu(value);
   const [busy, setBusy] = useState(false);
   const [galat, setGalat] = useState("");
-  const [koleksi, setKoleksi] = useState({ lingkup: "", foto: [] });
-  const lingkup = lingkupGaleriRambu();
-  const galeri = koleksi.lingkup === lingkup ? koleksi.foto : [];
-  const inputKoleksi = useRef(null);
+  const [galeri, setGaleri] = useState({ foto: [], boleh_kelola: false, galat: "" });
+  const galeriDimuat = useRef(false);
+  const muat = async (paksa = false) => {
+    if (galeriDimuat.current && !paksa) return;
+    galeriDimuat.current = true;
+    try { setGaleri({ ...(await muatGaleriBersama()), galat: "" }); }
+    catch { setGaleri(prev => ({ ...prev, galat: "Galeri rambu belum dapat dimuat." })); }
+  };
   const tiketRef = useRef(0);
   useEffect(() => {
     tiketRef.current += 1;
@@ -98,13 +143,6 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
     setGalat("");
     return () => { tiketRef.current += 1; };
   }, [scopeKey]);
-  useEffect(() => {
-    let aktif = true;
-    bacaGaleriRambu(lingkup)
-      .then(foto => { if (aktif) setKoleksi({ lingkup, foto }); })
-      .catch(() => {});
-    return () => { aktif = false; };
-  }, [lingkup]);
   useEffect(() => { onBusyChange?.(busy); return () => onBusyChange?.(false); }, [busy, onBusyChange]);
   const ubah = patch => {
     const encoded = enkodeRambu({ ...d, ...patch });
@@ -123,46 +161,47 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
     try {
       const file = sumber instanceof Blob ? sumber : await ambilFotoAset(sumber);
       const gambar = await siapkanIkonPin(file, { maksByte: MAKS_GAMBAR_RAMBU, maksDimensi: 8192, fotoAset: true });
-      if (tiketRef.current === tiket && ubahDaun(i, { [key]: gambar, ...(key === "gambar" ? { jenis: "" } : {}) })) return gambar;
+      if (tiketRef.current === tiket && ubahDaun(i, { [key]: gambar, ...(key === "gambar" ? { jenis: "", galeri: "" } : { galeriPapan: "" }) })) return gambar;
     } catch (error) {
       if (tiketRef.current === tiket) setGalat(error.message);
     } finally {
       if (tiketRef.current === tiket) setBusy(false);
     }
   };
-  const tambahKoleksi = async e => {
-    const files = Array.from(e.target.files || []);
-    e.target.value = "";
-    if (!files.length || !lingkup || busy) return;
+  const kelolaGaleri = async kerja => {
+    if (!galeri.boleh_kelola || busy) return;
     const tiket = ++tiketRef.current;
     setBusy(true);
     setGalat("");
-    try {
-      const foto = [], galatBerkas = [];
-      for (const file of files) {
-        try {
-          const gambar = await siapkanIkonPin(file, { maksByte: MAKS_GAMBAR_RAMBU, maksDimensi: 8192, fotoAset: true });
-          foto.push({ nama: file.name, gambar });
-        } catch (error) { galatBerkas.push(`${file.name}: ${error.message}`); }
-      }
-      if (tiketRef.current !== tiket || lingkup !== lingkupGaleriRambu()) return;
-      if (foto.length) await simpanFotoGaleriRambu(lingkup, foto);
-      const terbaru = await bacaGaleriRambu(lingkup);
-      if (tiketRef.current === tiket) {
-        setKoleksi({ lingkup, foto: terbaru });
-        setGalat(galatBerkas.join(" · "));
-      }
-    } catch {
-      if (tiketRef.current === tiket) setGalat("Galeri rambu tidak dapat disimpan di perangkat ini.");
+    try { await kerja(); }
+    catch (error) {
+      if (tiket === tiketRef.current) setGalat(error?.response?.data?.detail || error.message);
     } finally {
-      if (tiketRef.current === tiket) setBusy(false);
+      if (tiket === tiketRef.current) {
+        await muat(true);
+        if (tiket === tiketRef.current) setBusy(false);
+      }
     }
   };
-  const hapusKoleksi = async id => {
-    try {
-      await hapusFotoGaleriRambu(lingkup, id);
-      if (lingkup === lingkupGaleriRambu()) setKoleksi({ lingkup, foto: await bacaGaleriRambu(lingkup) });
-    } catch { setGalat("Foto di galeri rambu tidak dapat dihapus."); }
+  const aksiGaleri = {
+    muat,
+    tambah: berkas => berkas.length > 0 && kelolaGaleri(async () => {
+      const gagal = [];
+      for (const file of berkas) {
+        try {
+          const gambar = await siapkanIkonPin(file, { maksByte: MAKS_GAMBAR_RAMBU, maksDimensi: 8192, fotoAset: true });
+          await tambahFotoBersama({ gambar, nama: file.name.slice(0, 200) });
+        } catch (error) { gagal.push(`${file.name}: ${error?.response?.data?.detail || error.message}`); }
+      }
+      if (gagal.length) throw new Error(gagal.join(" · "));
+    }),
+    urut: ids => kelolaGaleri(() => urutkanFotoBersama(ids)),
+    arsip: id => kelolaGaleri(() => arsipFotoBersama(id)),
+    impor: () => kelolaGaleri(async () => {
+      const lama = await bacaGaleriRambu(lingkupGaleriRambu());
+      if (!lama.length) throw new Error("Galeri lama di perangkat ini kosong.");
+      for (const { nama, gambar } of lama) await tambahFotoBersama({ nama: nama.slice(0, 200), gambar });
+    }),
   };
   const preview = opsiMarkerRambu({ konfigurasi: d, daun: d.daun, jumlahDaun: d.daun.length }, { color });
 
@@ -181,20 +220,6 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
       </div>
       {busy && <p role="status" className="text-xs text-muted-foreground">Menyiapkan gambar rambu…</p>}
       {galat && <p role="alert" className="text-xs text-destructive">{galat}</p>}
-      {lingkup && <details className="rounded-md border border-border px-2 py-1 text-xs">
-        <summary className="min-h-8 cursor-pointer py-1.5 font-medium">Galeri rambu di perangkat ini</summary>
-        <input ref={inputKoleksi} className="hidden" type="file" accept="image/*" multiple aria-label="Unggah ke galeri rambu" onChange={tambahKoleksi} />
-        <div className="flex max-h-40 flex-wrap gap-2 overflow-y-auto py-1.5">
-          <button type="button" onClick={() => inputKoleksi.current?.click()} className="flex min-h-11 items-center gap-1.5 rounded-md border border-dashed border-primary/45 px-2 text-primary">
-            <ImagePlus className="h-4 w-4" />Tambah foto
-          </button>
-          {galeri.map(foto => <span key={foto.id} className="relative h-11 w-11 rounded border border-border">
-            <img src={foto.gambar} alt={foto.nama} loading="lazy" className="h-full w-full object-contain" />
-            <button type="button" onClick={() => hapusKoleksi(foto.id)} aria-label={`Hapus ${foto.nama} dari galeri rambu`}
-              className="absolute right-0 top-0 grid h-5 w-5 place-items-center rounded-bl bg-background text-destructive"><X className="h-3.5 w-3.5" /></button>
-          </span>)}
-        </div>
-      </details>}
       <label className={field}>Jenis tiang
         <select className={pilihan} value={d.tiang} onChange={e => ubah({ tiang: e.target.value, ...(e.target.value === "gawang" ? { susunan: "standar" } : {}) })}>
           {Object.entries(TIANG_RAMBU).map(([key, label]) => <option key={key} value={key} disabled={key !== "gawang" && d.daun.length > BATAS_DAUN_RAMBU}>{label}</option>)}
@@ -226,9 +251,9 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
           <OpsiOutline label="Outline luar" nama="outlineLuar" index={i} aktif={daun.outlineLuar}
             warna={daun.warnaOutlineLuar || "#ffffff"} onChange={patch => ubahDaun(i, patch)} />
         </div>
-        <PilihGaleriRambu label={`Galeri daun ${i + 1}`} gambar={daun.gambar} disabled={busy} fotoAset={fotoAset} onTambahFoto={onTambahFoto}
-          galeri={galeri} onPilihGaleri={gambar => ubahDaun(i, { gambar, jenis: "" })}
-          onFoto={foto => unggah(i, "gambar", foto)} onFile={file => unggah(i, "gambar", file)} onRemove={() => ubahDaun(i, { gambar: "" })} />
+        <PilihGaleriRambu label={`Galeri daun ${i + 1}`} gambar={sumberGambarRambu(daun.gambar, daun.galeri)} idFoto={daun.galeri} disabled={busy} fotoAset={fotoAset}
+          galeri={galeri} aksiGaleri={aksiGaleri} kelolaDiSini={i < 2} onPilihGaleri={galeri => ubahDaun(i, { galeri, gambar: "", jenis: "" })}
+          onFoto={foto => unggah(i, "gambar", foto)} onFile={file => unggah(i, "gambar", file)} onRemove={() => ubahDaun(i, { gambar: "", galeri: "" })} />
         <label className={field}>Papan tambahan {i + 1}
           <select className={pilihan} value={daun.papan} onChange={e => ubahDaun(i, { papan: e.target.value })}>
             <option value="">Tanpa papan tambahan</option>
@@ -236,9 +261,9 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
           </select>
         </label>
         {daun.papan && <div className="space-y-2 border-t border-border pt-2">
-          <PilihGaleriRambu label={`Galeri papan ${i + 1}`} gambar={daun.gambarPapan} disabled={busy} fotoAset={fotoAset} onTambahFoto={onTambahFoto}
-            galeri={galeri} onPilihGaleri={gambarPapan => ubahDaun(i, { gambarPapan })}
-            onFoto={foto => unggah(i, "gambarPapan", foto)} onFile={file => unggah(i, "gambarPapan", file)} onRemove={() => ubahDaun(i, { gambarPapan: "" })} />
+          <PilihGaleriRambu label={`Galeri papan ${i + 1}`} gambar={sumberGambarRambu(daun.gambarPapan, daun.galeriPapan)} idFoto={daun.galeriPapan} disabled={busy} fotoAset={fotoAset}
+            galeri={galeri} aksiGaleri={aksiGaleri} onPilihGaleri={galeriPapan => ubahDaun(i, { galeriPapan, gambarPapan: "" })}
+            onFoto={foto => unggah(i, "gambarPapan", foto)} onFile={file => unggah(i, "gambarPapan", file)} onRemove={() => ubahDaun(i, { gambarPapan: "", galeriPapan: "" })} />
           <label className={field}>Tulisan papan {i + 1}
             <input className={pilihan} value={daun.teksPapan} maxLength={120}
               style={tataHurufPapan(daun.hurufPapan)} onChange={e => ubahDaun(i, { teksPapan: e.target.value })} />

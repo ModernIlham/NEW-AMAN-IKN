@@ -768,11 +768,7 @@ def run(args):
         browser.wait("document.querySelectorAll(" + json.dumps(marker_dua) + ").length===1", 45)
         assert browser.js("document.querySelector(" + json.dumps(marker_dua)
                           + ").querySelectorAll('[data-rambu-daun]').length") == 2
-        assert browser.js("!!document.querySelector('[data-marker-badge=photo] svg')")
-        assert browser.js("(() => {const marker=document.querySelector(" + json.dumps(marker_dua)
-                          + ");const rail=marker.querySelector('[data-rambu-lencana]').getBoundingClientRect();"
-                          "const art=marker.querySelector('[data-rambu-gambar]').getBoundingClientRect();"
-                          "return rail.bottom<=art.top && marker.querySelectorAll('[data-rambu-lencana] [data-marker-badge]').length===1;})()")
+        assert browser.js("!document.querySelector('[data-rambu-tiang] [data-marker-badge=photo]')")
         browser.click(marker_dua)
         browser.wait("document.querySelector('.leaflet-popup-content')?.textContent.includes('Khusus bus')")
         browser.js("window.markerRambuUji = document.querySelector(" + json.dumps(marker_dua) + ").closest('.leaflet-marker-icon')")
@@ -826,17 +822,31 @@ def run(args):
         cluster = ".aman-cluster.leaflet-marker-icon"
         browser.wait("!document.querySelector('[data-testid=asset-map-mobile-menu] .animate-spin') && "
                      "!!document.querySelector('.aman-cluster.leaflet-marker-icon')")
-        for _ in range(6):
-            if browser.js("document.querySelector('.leaflet-control-zoom-in').classList.contains('leaflet-disabled')"):
+        def pusatkan_cluster():
+            pan_keys = (("ArrowLeft", 37), ("ArrowUp", 38), ("ArrowRight", 39), ("ArrowDown", 40))
+            for _ in range(14):
+                dx, dy = browser.js("""(() => {
+                    const m=document.querySelector('.aman-cluster.leaflet-marker-icon').getBoundingClientRect();
+                    const p=document.querySelector('.leaflet-container').getBoundingClientRect();
+                    return [m.left+m.width/2-(p.left+p.width/2), m.top+m.height/2-(p.top+p.height/2)];
+                })()""")
+                if abs(dx) <= 45 and abs(dy) <= 45:
+                    return
+                indeks = (0 if dx < 0 else 2) if abs(dx) >= abs(dy) else (1 if dy < 0 else 3)
+                key, code = pan_keys[indeks]
+                browser.press(".leaflet-container", key, key, code)
+                time.sleep(.35)
+            raise AssertionError("Cluster belum berada di tengah viewport sebelum ketukan")
+
+        zoom_in = ".leaflet-control-zoom-in"
+        zoom_maks = f"document.querySelector({json.dumps(zoom_in)}).classList.contains('leaflet-disabled')"
+        for _ in range(8):
+            pusatkan_cluster()
+            if browser.js(zoom_maks):
                 break
-            titik = browser.js("""(() => {
-                const el=document.querySelector('.aman-cluster.leaflet-marker-icon');
-                const r=el.getBoundingClientRect();
-                return {x:r.left+r.width/2,y:r.top+r.height/2};
-            })()""")
-            browser.call("Input.dispatchMouseEvent", {"type": "mouseWheel", **titik, "deltaX": 0, "deltaY": -180})
-            time.sleep(.45)
-        assert browser.js("document.querySelector('.leaflet-control-zoom-in').classList.contains('leaflet-disabled')")
+            browser.click(zoom_in)
+            time.sleep(.5)
+        browser.wait(zoom_maks)
         browser.tap(cluster)
         browser.wait("!!document.querySelector(" + json.dumps(marker_tiga) + ") && !!document.querySelector(" + json.dumps(marker_tunggal) + ")")
         time.sleep(.3)
@@ -844,7 +854,15 @@ def run(args):
         browser.wait("document.querySelector('[data-testid=map-rambu-detail]')?.textContent.includes("
                      + json.dumps(nama_rambu + " 2") + ")")
         assert browser.js("!!document.querySelector(" + json.dumps(marker_tiga) + ") && !!document.querySelector(" + json.dumps(marker_tunggal) + ")")
+        assert browser.js("!document.querySelector('.leaflet-popup-scrolled')")
         report["checks"].append("max_zoom_same_coordinates_touch_keeps_markers_and_popup")
+        aset_tunggal_id = next(aid for aid in created_ids if asset(aid)["asset_name"] == nama_rambu + " 2")
+        browser.click(testid("map-rambu-toggle-style"))
+        deadline = time.monotonic() + 25
+        while json.loads(asset(aset_tunggal_id)["marker_pin"]).get("gayaFoto") != "standar":
+            assert time.monotonic() < deadline, "Gaya foto dari popup belum tersimpan di server"
+            time.sleep(.2)
+        report["checks"].append("rambu_popup_updates_photo_style_on_server")
         report["seconds"] = round(time.monotonic() - started, 2)
         report["ok"] = True
         report["stage"] = "completed"

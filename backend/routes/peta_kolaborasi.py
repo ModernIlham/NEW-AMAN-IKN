@@ -707,6 +707,12 @@ async def lihat_peta(share_id: str, request: Request,
     usulan_geser = [k for k in kontrib
                     if k.get("jenis") == "geser" and _status_usulan(k) == "terbuka"]
     titik_aset = await _titik_aset(sh)
+    from marker_pin import id_galeri_dari_marker
+    ids = set().union(*(id_galeri_dari_marker(row.get("marker_pin")) for row in titik_aset))
+    galeri = {}
+    if ids:
+        async for foto in db.galeri_rambu.find({"_id": {"$in": list(ids)}}, {"gambar": 1}):
+            galeri[foto["_id"]] = foto["gambar"]
     return {
         "id": share_id,
         "judul": sh.get("judul") or "",
@@ -733,6 +739,7 @@ async def lihat_peta(share_id: str, request: Request,
         # peta hasil filter, kesimpulan itu keliru.
         "lingkup": "terpilih" if (sh.get("asset_ids") or []) else "semua",
         "titik_aset": titik_aset,
+        "galeri_rambu": galeri,
         "jumlah_titik_aset": len(titik_aset),
         "titik_kolaborasi": titik_kolaborasi,
         "komentar": komentar,

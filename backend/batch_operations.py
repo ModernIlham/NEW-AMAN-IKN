@@ -25,7 +25,7 @@ from inventarisasi_stempel import stempel
 from jenis_dokumen_pengadaan import (
     kosongkan_nomor_kontrak_non_kontrak, normalisasi_jenis_dokumen_pengadaan,
 )
-from marker_pin import bersihkan_marker_doc
+from marker_pin import bersihkan_marker_doc, normalisasi_marker_pin
 from shared_utils import (
     kode_satker_user, pastikan_akses_kegiatan_id,
     enforce_pegawai_terdaftar, store_photo_to_gridfs, delete_photo_from_gridfs,
@@ -44,7 +44,7 @@ MARKERS = "_batch_applications"
 REVISION = "_batch_revision"
 OPERATION_RE = re.compile(r"^b2_(\d{13})_([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$")
 SPECIAL_FIELDS = {"batch_photo", "batch_photos", "document_checklist_items", "clear_photos", "clear_document_checklist",
-                  "category_id"}
+                  "category_id", "rambu_style"}
 
 
 def now_utc():
@@ -157,6 +157,15 @@ async def normalize_updates(updates):
     await bersihkan_marker_doc(scalars)
     if scalars.get("pengguna_nip"):
         await enforce_pegawai_terdaftar(scalars["pengguna_nip"])
+    rambu_style = updates.get("rambu_style")
+    if rambu_style is not None and rambu_style not in ("rambu", "standar"):
+        if not isinstance(rambu_style, str):
+            error("invalid_rambu_style", "Pilihan desain rambu tidak valid.", 422)
+        template = {"marker_pin": rambu_style}
+        await bersihkan_marker_doc(template)
+        rambu_style = json.loads(template["marker_pin"] or "{}")
+        if rambu_style.get("mode") != "rambu":
+            error("invalid_rambu_style", "Gunakan desain Rambu Tidak Bersuar.", 422)
     photos = []
     if updates.get("batch_photo"):
         photos.append(updates["batch_photo"])
@@ -195,10 +204,10 @@ async def normalize_updates(updates):
                 error("invalid_checklist", "Dokumen kelengkapan harus berupa PDF baru dengan nama valid.", 400)
     if clear_photos and photos or clear_checklist and checklist:
         error("contradictory_updates", "Menghapus semua dan menambah lampiran harus dilakukan terpisah.", 400)
-    if not (scalars or photos or checklist or clear_photos or clear_checklist):
+    if not (scalars or photos or checklist or clear_photos or clear_checklist or rambu_style):
         error("empty_updates", "Tidak ada perubahan valid.", 400)
     return {"scalars": scalars, "photos": photos, "checklist": checklist,
-            "clear_photos": clear_photos, "clear_checklist": clear_checklist}
+            "clear_photos": clear_photos, "clear_checklist": clear_checklist, "rambu_style": rambu_style}
 
 
 def cas_filter(asset):
@@ -318,8 +327,37 @@ async def _prepare_photos(photos):
     return prepared
 
 
+def _gabungkan_desain_rambu(asset, fields, rambu_style):
+    kode = fields.get("asset_code", asset.get("asset_code", ""))
+    if not re.fullmatch(r"3180102(?:[0-9]{3})?", re.sub(r"[.\s-]", "", str(kode or ""))):
+        return
+    if not rambu_style and "marker_pin" not in fields:
+        return
+    try:
+        desain = json.loads(normalisasi_marker_pin(asset.get("marker_pin")) or "{}")
+    except ValueError:
+        desain = {}
+    pin = desain.get("pin") if desain.get("mode") == "rambu" else desain or None
+    if "marker_pin" in fields:
+        pin = json.loads(fields["marker_pin"] or "null")
+        if pin and pin.get("mode") == "rambu":
+            desain, pin = pin, pin.get("pin")
+    if isinstance(rambu_style, dict):
+        desain = dict(rambu_style)
+    elif desain.get("mode") != "rambu":
+        desain = {"v": 1, "mode": "rambu", "tiang": "tunggal", "daun": [{"bentuk": "kotak"}]}
+    if isinstance(rambu_style, str):
+        desain["gayaFoto"] = rambu_style
+    desain["pin"] = pin
+    try:
+        fields["marker_pin"] = normalisasi_marker_pin(json.dumps(desain, ensure_ascii=False, separators=(",", ":")))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 async def _asset_changes(asset, normalized, prepared, now_str, new_gids, checklist_staging=None):
     fields = copy.deepcopy(normalized["scalars"])
+    _gabungkan_desain_rambu(asset, fields, normalized.get("rambu_style"))
     if fields.keys() & {"jenis_dokumen_pengadaan", "nomor_kontrak"}:
         kosongkan_nomor_kontrak_non_kontrak(fields, asset)
     unset = sisip_geo_ke_update(asset, fields)

@@ -432,3 +432,28 @@ def test_final_proof_size_rejects_only_oversized_target_and_rolls_back_blob(data
         assert replay["results"] == result["results"]
         assert batch.store_photo_to_gridfs.await_count == 2
     run(scenario())
+
+
+def test_gaya_rambu_massal_mempertahankan_desain_dan_melewati_aset_lain(database):
+    import json
+
+    async def scenario():
+        desain = {"v": 1, "mode": "rambu", "tiang": "f", "daun": [{"bentuk": "wajik"}],
+                  "pin": {"mode": "text", "text": "R1"}}
+        await asset(database, "rambu", asset_code="3180102001", marker_pin=json.dumps(desain))
+        await asset(database, "lain")
+        req = await payload(database, ["rambu", "lain"], updates={"rambu_style": "standar"})
+        hasil = await batch.execute(req, USER)
+        assert hasil["applied"] == hasil["unchanged"] == 1
+        saved = json.loads((await database.assets.find_one({"id": "rambu"}))["marker_pin"])
+        assert saved["tiang"] == "f" and saved["gayaFoto"] == "standar" and saved["pin"]["text"] == "R1"
+        assert "marker_pin" not in await database.assets.find_one({"id": "lain"})
+        template = {"v": 1, "mode": "rambu", "tiang": "gawang", "penyangga": 3,
+                    "daun": [{"bentuk": "kotak"}, {"bentuk": "wajik", "outlineLuar": True}]}
+        req = await payload(database, ["rambu", "lain"], updates={"rambu_style": json.dumps(template)},
+                            versions={"rambu": 2, "lain": 1})
+        assert (await batch.execute(req, USER))["applied"] == 1
+        saved = json.loads((await database.assets.find_one({"id": "rambu"}))["marker_pin"])
+        assert saved["tiang"] == "gawang" and saved["penyangga"] == 3
+        assert saved["pin"]["text"] == "R1" and saved["daun"][1]["outlineLuar"] is True
+    run(scenario())
