@@ -199,7 +199,7 @@ class Browser:
         for kind in ("keyDown", "keyUp"):
             event = {"type": kind, "key": key,
                 "code": code, "windowsVirtualKeyCode": number, "nativeVirtualKeyCode": number}
-            if kind == "keyDown":
+            if kind == "keyDown" and (len(key) == 1 or key == "Enter"):
                 event["text"] = "\r" if key == "Enter" else key
             self.call("Input.dispatchKeyEvent", event)
 
@@ -448,6 +448,7 @@ def run(args):
             browser.click(testid("asset-category-picker"))
             picker = 'input[placeholder="Cari kode/deskripsi..."]'
             browser.wait(f"document.activeElement.matches({json.dumps(picker)})")
+            browser.input(picker, "")
             browser.press(picker, "B", "KeyB", 66, focus=False)
             browser.press(picker, "r", "KeyR", 82, focus=False)
             assert browser.js(f"document.activeElement.matches({json.dumps(picker)}) && document.activeElement.value==='Br'")
@@ -530,6 +531,7 @@ def run(args):
                 "height": 1000, "deviceScaleFactor": 1, "mobile": width < 1024})
             browser.click(testid("batch-category-select"))
             browser.wait(f"document.activeElement.matches({json.dumps(picker)})")
+            browser.input(picker, "")
             for digit in kode_batch:
                 browser.press(picker, digit, "Digit" + digit, ord(digit), focus=False)
             browser.wait(f"document.activeElement.value==={json.dumps(kode_batch)}")
@@ -540,11 +542,6 @@ def run(args):
             }})()""")
             if width != 1440:
                 browser.press(picker, "Escape", "Escape", 27, focus=False)
-                browser.wait(f"!document.querySelector({json.dumps(picker)})")
-                # The same query is retained while the picker is closed.
-                browser.click(testid("batch-category-select"))
-                browser.input(picker, "")
-                browser.press(picker, "Escape", "Escape", 27)
                 browser.wait(f"!document.querySelector({json.dumps(picker)})")
         browser.js(f"Array.from(document.querySelectorAll('[role=dialog] button')).find(b=>b.textContent.includes({json.dumps(category_batch)})).click()")
         browser.click(testid("batch-apply-btn"))
