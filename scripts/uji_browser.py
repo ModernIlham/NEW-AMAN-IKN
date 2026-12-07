@@ -347,6 +347,8 @@ def run(args):
             return air?.querySelector('canvas') && ['webgl', '2d'].includes(air.dataset.mode);
         })()""")
         report["checks"].append("login_permukaan_air_local")
+        browser.wait("Boolean(document.querySelector('[data-testid=login-branding] h1 span[aria-hidden=false]')?.textContent.includes('Terlacak'))")
+        report["checks"].append("login_judul_bergantian")
         browser.input(testid("username-input"), account["username"])
         browser.input(testid("password-input"), account["password"])
         browser.click(testid("submit-button"))
@@ -887,7 +889,7 @@ def run(args):
         report["stage"] = "marker_report_real_api"
         from zipfile import ZipFile
         from openpyxl import load_workbook
-        lingkup = {"activity_id": account["activity_id"], "search": nama_rambu, "tata_letak": "marker_khusus"}
+        lingkup = {"activity_id": account["activity_id"], "search": fixture_name, "tata_letak": "marker_khusus"}
         response = HTTP.get(backend + "/api/export/xlsx", params={
             **lingkup, "posisi_gambar": "di_dalam", "gambar_marker": "true",
         }, headers=headers, timeout=45)
@@ -900,10 +902,17 @@ def run(args):
             assert jumlah_daun == [1, 3], "Jumlah daun per tiang pada Excel tidak tepat"
             assert buku["Rincian Daun"].max_row == 5
             assert buku["Data Aset"]["BG1"].value == "Marker Khusus"
+            rows = list(buku["Data Aset"].iter_rows(min_row=2, values_only=True))
+            assert any(row[4] == fixture_name + " 0" and not row[59] for row in rows)
         finally:
             buku.close()
         response = HTTP.get(backend + "/api/export/pdf", params=lingkup, headers=headers, timeout=45)
         assert response.status_code == 200 and response.content.startswith(b"%PDF-"), "Ekspor PDF marker gagal"
+        from pypdf import PdfReader
+        teks_pdf = "\n".join(page.extract_text() for page in PdfReader(BytesIO(response.content)).pages)
+        for bagian in ("Ringkasan Tiang", "Detail per Aset", "Rincian Daun dan Papan Tambahan",
+                       "Harga Beli", "NUP", asset(created_ids[0])["asset_code"]):
+            assert bagian in teks_pdf, "Bagian laporan PDF marker tidak lengkap"
         report["checks"].append("marker_report_excel_and_pdf_readback")
 
         report["seconds"] = round(time.monotonic() - started, 2)

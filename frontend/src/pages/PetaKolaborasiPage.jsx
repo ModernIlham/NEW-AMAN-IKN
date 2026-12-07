@@ -30,6 +30,7 @@ import { perluLaciAlat, ringkasAlatAktif } from "@/lib/alatPeta";
 import { JARAK_DARI_MARKER, kotakLabel, pasangLebarLabel, pilihLabelTampil } from "@/lib/petaLabel";
 import { opsiPinDesain } from "../lib/markerPin";
 import { pasangKlikClusterMaks } from "../lib/klikClusterPeta";
+import { pasangSpiralMarker } from "../lib/spiralMarkerPeta";
 import { nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../lib/markerRambu";
 import { pasangLokasiSaya } from "../lib/lokasiSayaPeta";
 import {
@@ -111,7 +112,7 @@ function previewIcon() {
 
 function buildCluster(map) {
   const layer = L.markerClusterGroup({
-    maxClusterRadius: 44, spiderfyOnMaxZoom: true, spiderfyDistanceMultiplier: 3, showCoverageOnHover: false,
+    maxClusterRadius: 44, spiderfyOnMaxZoom: true, showCoverageOnHover: false,
     zoomToBoundsOnClick: true, removeOutsideVisibleBounds: true, chunkedLoading: true,
     iconCreateFunction: (cluster) => {
       const n = cluster.getChildCount();
@@ -124,7 +125,7 @@ function buildCluster(map) {
       });
     },
   });
-  return pasangKlikClusterMaks(layer, map);
+  return pasangKlikClusterMaks(pasangSpiralMarker(layer), map);
 }
 
 function fmtWaktu(iso) {

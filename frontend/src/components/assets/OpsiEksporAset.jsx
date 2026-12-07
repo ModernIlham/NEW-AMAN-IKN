@@ -24,7 +24,7 @@ export default function OpsiEksporAset({ format, onTutup, onEkspor }) {
         </label>
         <label className={opsiRadio}>
           <input type="radio" name="tata-letak-ekspor" checked={tataLetak === "marker_khusus"} onChange={() => setTataLetak("marker_khusus")} />
-          <span><span className="block font-medium">Marker khusus</span><span className="block text-xs text-muted-foreground">Rambu Tidak Bersuar dikelompokkan per tiang, dengan rincian setiap daun dan aset.</span></span>
+          <span><span className="block font-medium">Marker khusus</span><span className="block text-xs text-muted-foreground">Detail seluruh aset tetap disertakan, ditambah gambar tiang dan rincian daun Rambu Tidak Bersuar.</span></span>
         </label>
       </fieldset>
       {excel && <>

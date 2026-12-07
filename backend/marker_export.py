@@ -57,12 +57,6 @@ class SkemaMarker:
 
 
 RAMBU = SkemaMarker("Rambu Tidak Bersuar", "3180102")
-SKEMA_MARKER = (RAMBU,)
-
-
-def query_marker_khusus(query):
-    syarat = [{"asset_code": {"$regex": skema.pola_kode}} for skema in SKEMA_MARKER]
-    return {"$and": [query, {"$or": syarat}]}
 
 
 def baca_desain(value):
@@ -142,6 +136,9 @@ class DaftarTiang:
                                                            "location", "condition", "inventory_status", "marker_pin")},
                           "desain": desain})
         return t.identitas
+
+    def __bool__(self):
+        return bool(self._tiang)
 
     def __iter__(self):
         return iter(self._tiang.values())

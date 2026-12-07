@@ -9,6 +9,9 @@ import { getApiError } from "@/lib/utils";
 import { useTripleClick } from "@/hooks/useTripleClick";
 import { AssistedPasswordConfirmationField } from "@/components/ui/assisted-password-confirmation";
 import { LiquidEffectAnimation } from "@/components/ui/liquid-effect-animation";
+import { KataBerganti } from "@/components/ui/animated-hero";
+
+const SIFAT_JUDUL = ["Terpadu", "Terlacak", "Terhubung", "Tepercaya", "Tuntas"];
 import { galatPassword, statusSyaratPassword } from "@/lib/passwordRules";
 
 // Kemampuan yang BENAR-BENAR ada hari ini. Daftar lama masih menyebut "CRUD
@@ -281,7 +284,7 @@ export default function LoginPage({ onLogin, onShowInfo }) {
           <div className="space-y-6 max-w-lg">
             <h1 className="text-4xl xl:text-5xl font-bold text-white leading-tight">
               Pengelolaan BMN yang
-              <span className="block text-teal-300">Terpadu</span>
+              <KataBerganti kata={SIFAT_JUDUL} className="text-teal-300" />
             </h1>
             <p className="text-slate-300 text-lg">
               Satu pintu untuk seluruh daur hidup Barang Milik Negara — dari

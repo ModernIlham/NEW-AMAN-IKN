@@ -9,9 +9,9 @@ from mongomock_motor import AsyncMongoMockClient
 from openpyxl import load_workbook
 from PIL import Image
 
-from marker_export import DaftarTiang, GEOMETRI, desain_rambu, query_marker_khusus
+from marker_export import DaftarTiang, GEOMETRI, desain_rambu
 from marker_pin import IKON_PIN
-from marker_report import pdf_marker_khusus
+from marker_report import tabel_marker_khusus
 from routes import exports
 
 
@@ -43,7 +43,8 @@ def test_skema_group_ketat_dan_pdf_rincian():
     pertama, *_, gantry = list(daftar)
     assert [(a["NUP"], i) for a, i, _ in pertama.daun] == [("2", 1), ("10", 1), ("10", 2)]
     assert len(gantry.daun) == 8
-    assert pdf_marker_khusus(daftar, {}).startswith(b"%PDF-")
+    ringkasan, rincian = tabel_marker_khusus(daftar, {})
+    assert ringkasan._nrows == 8 and rincian._nrows == 17
 
 
 def test_xlsx_foto_dalam_dan_luar_sheet_marker_dan_referensi_arsip(monkeypatch):
@@ -61,7 +62,7 @@ def test_xlsx_foto_dalam_dan_luar_sheet_marker_dan_referensi_arsip(monkeypatch):
         await database.assets.insert_many([a, b, c])
         await database.galeri_rambu.insert_one({"_id": referensi, "gambar": gambar, "dihapus": True})
         for posisi in ("di_dalam", "di_luar"):
-            bytes_xlsx = await exports.bangun_xlsx_bytes(query_marker_khusus({}), base_url="https://fixture.test",
+            bytes_xlsx = await exports.bangun_xlsx_bytes({}, base_url="https://fixture.test",
                                posisi_gambar=posisi, gambar_marker=True, tata_letak="marker_khusus")
             with ZipFile(BytesIO(bytes_xlsx)) as arsip:
                 nama = arsip.namelist()
@@ -72,11 +73,13 @@ def test_xlsx_foto_dalam_dan_luar_sheet_marker_dan_referensi_arsip(monkeypatch):
                 if in_cell:
                     sheet = ElementTree.fromstring(arsip.read("xl/worksheets/sheet3.xml"))
                     image_cells = {cell.attrib["r"] for cell in sheet.findall(".//{*}c") if "vm" in cell.attrib}
-                    assert {"A2", "B2", "BE2", "BF2", "BG2"} <= image_cells
+                    assert {"A3", "B3", "BE3", "BF3", "BG3"} <= image_cells
             wb = load_workbook(BytesIO(bytes_xlsx), read_only=True)
             assert wb.sheetnames[:3] == ["Ringkasan Tiang", "Rincian Daun", "Data Aset"]
             assert wb["Ringkasan Tiang"]["H2"].value == 3
-            assert wb["Rincian Daun"].max_row == 4 and wb["Data Aset"].max_row == 3
+            assert wb["Rincian Daun"].max_row == 4 and wb["Data Aset"].max_row == 4
+            assert sorted(row[2] for row in wb["Data Aset"].iter_rows(min_row=2, values_only=True)) == [
+                "3.18.01.02.007", "3.18.01.02.007", "3150201002"]
             assert wb["Rincian Daun"]["I3"].value == "KHUSUS BUS"
             assert [wb["Data Aset"][p].value for p in ["BE1","BF1","BG1"]] == [
                 "Marker Pin", "Marker Foto Sampul", "Marker Khusus"]
