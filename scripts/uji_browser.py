@@ -822,31 +822,26 @@ def run(args):
         cluster = ".aman-cluster.leaflet-marker-icon"
         browser.wait("!document.querySelector('[data-testid=asset-map-mobile-menu] .animate-spin') && "
                      "!!document.querySelector('.aman-cluster.leaflet-marker-icon')")
-        # Centre the cluster first so zoom buttons exercise the same geographic
-        # location at every scale. Wheel dispatch differs in mobile emulation
-        # across Chromium builds and can scroll the dashboard instead.
-        pusat = browser.js("""(() => {
-            const marker=document.querySelector('.aman-cluster.leaflet-marker-icon').getBoundingClientRect();
-            const peta=document.querySelector('.leaflet-container').getBoundingClientRect();
-            return {
-                x:peta.left+peta.width/2, y:peta.top+peta.height/2-80,
-                dx:(peta.left+peta.width/2)-(marker.left+marker.width/2),
-                dy:(peta.top+peta.height/2)-(marker.top+marker.height/2),
-            };
-        })()""")
-        if abs(pusat["dx"]) + abs(pusat["dy"]) > 5:
-            browser.call("Input.dispatchMouseEvent", {"type": "mousePressed",
-                "x": pusat["x"], "y": pusat["y"], "button": "left", "buttons": 1, "clickCount": 1})
-            for bagian in range(1, 7):
-                browser.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "button": "left", "buttons": 1,
-                    "x": pusat["x"] + pusat["dx"] * bagian / 6, "y": pusat["y"] + pusat["dy"] * bagian / 6})
-                time.sleep(.04)
-            time.sleep(.25)
-            browser.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "button": "left", "buttons": 0,
-                "x": pusat["x"] + pusat["dx"], "y": pusat["y"] + pusat["dy"], "clickCount": 1})
+        def pusatkan_cluster():
+            pan_keys = (("ArrowLeft", 37), ("ArrowUp", 38), ("ArrowRight", 39), ("ArrowDown", 40))
+            for _ in range(14):
+                dx, dy = browser.js("""(() => {
+                    const m=document.querySelector('.aman-cluster.leaflet-marker-icon').getBoundingClientRect();
+                    const p=document.querySelector('.leaflet-container').getBoundingClientRect();
+                    return [m.left+m.width/2-(p.left+p.width/2), m.top+m.height/2-(p.top+p.height/2)];
+                })()""")
+                if abs(dx) <= 45 and abs(dy) <= 45:
+                    return
+                indeks = (0 if dx < 0 else 2) if abs(dx) >= abs(dy) else (1 if dy < 0 else 3)
+                key, code = pan_keys[indeks]
+                browser.press(".leaflet-container", key, key, code)
+                time.sleep(.35)
+            raise AssertionError("Cluster belum berada di tengah viewport sebelum ketukan")
+
         zoom_in = ".leaflet-control-zoom-in"
         zoom_maks = f"document.querySelector({json.dumps(zoom_in)}).classList.contains('leaflet-disabled')"
         for _ in range(8):
+            pusatkan_cluster()
             if browser.js(zoom_maks):
                 break
             browser.click(zoom_in)
