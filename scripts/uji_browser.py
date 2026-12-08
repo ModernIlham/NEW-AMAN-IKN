@@ -946,8 +946,6 @@ def run(args):
             const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
             return el.contains(document.elementFromPoint(x, y)) ? {{ x, y }} : null;
         }})()"""
-        browser.wait(f"Boolean({target_drag})")
-        posisi = browser.js(target_drag)
         aset_f = [aid for aid in created_ids if asset(aid)["asset_name"] in (nama_rambu + " 0", nama_rambu + " 1")]
         def koordinat(aset_id):
             row = asset(aset_id)
@@ -956,6 +954,13 @@ def run(args):
         assert len(aset_f) == 2 and awal == koordinat(aset_f[1]) == koordinat(aset_tunggal_id)
         browser.call("Network.emulateNetworkConditions", {"offline": True,
             "latency": 0, "downloadThroughput": 0, "uploadThroughput": 0})
+        # Banner offline mengubah tinggi toolbar dan peta; ukur posisi
+        # marker setelah layout baru tampil agar drag mengenai pin.
+        browser.wait("!navigator.onLine && document.body.textContent.includes('Mode offline aktif')")
+        browser.js("document.querySelector('.leaflet-container').scrollIntoView({block:'center'})")
+        time.sleep(.35)
+        browser.wait(f"Boolean({target_drag})")
+        posisi = browser.js(target_drag)
         browser.call("Input.dispatchMouseEvent", {"type": "mousePressed", "button": "left",
             "buttons": 1, "clickCount": 1, **posisi})
         for delta in (12, 28, 55):
