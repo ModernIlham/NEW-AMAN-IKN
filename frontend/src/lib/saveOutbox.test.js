@@ -1,6 +1,6 @@
 import "../uji/indexedDB";
 import { deleteDB, openDB } from "idb";
-import { appendOperation, readOperations, claimOperation, acknowledgeOperation, failOperation,
+import { appendOperation, appendOperations, readOperations, claimOperation, acknowledgeOperation, failOperation,
   retryOperations, cancelOperations, renumberOperation, OUTBOX_LEASE_MS } from "./saveOutbox";
 
 const row = (id, extra = {}) => ({ antreanId: id, statusKey: "asset", pemilik: "alice", satkerAktif: "s1",
@@ -134,4 +134,13 @@ test("retry otomatis menghormati Retry-After server", async () => {
   expect(await claimOperation("alice", "tab", deadline - 1)).toBeNull();
   const next = await claimOperation("alice", "tab", deadline + 1);
   expect(next.idempotencyKey).toBe(ticket.idempotencyKey);
+});
+
+test("satu geseran tiang masuk utuh atau batal seluruhnya di penyimpanan lokal", async () => {
+  const pertama = row("geser-1", { statusKey: "rambu-1", editId: "rambu-1" });
+  const kedua = row("geser-2", { statusKey: "rambu-2", editId: "rambu-2" });
+  await expect(appendOperations([pertama, { ...kedua, antreanId: pertama.antreanId }], "tab")).rejects.toThrow();
+  expect((await readOperations("alice")).items).toEqual([]);
+  await appendOperations([pertama, kedua], "tab");
+  expect((await readOperations("alice")).items.map(item => item.editId)).toEqual(["rambu-1", "rambu-2"]);
 });

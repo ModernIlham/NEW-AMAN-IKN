@@ -9,7 +9,7 @@ import { idPenggunaAktif } from "../lib/pemilikAntrean";
 import { keputusanGagalTulisAntrean } from "../lib/idbErrors";
 import { patchTidakBertabrakan } from "../lib/assetFormData";
 import {
-  operationId, appendOperation, readOperations, claimOperation, renewOperation,
+  operationId, appendOperation, appendOperations, readOperations, claimOperation, renewOperation,
   acknowledgeOperation, failOperation, rebaseOperation, retryOperations, cancelOperations, renumberOperation, hasMediaMutation,
 } from "../lib/saveOutbox";
 
@@ -259,44 +259,51 @@ export function useOptimisticQueue(options) {
   }, [owner, processTicket, refresh, storageError]);
   pumpRef.current = pump;
 
-  const enqueue = useCallback(input => {
-    const record = { ...input, statusKey: input.isEdit ? input.editId : input.tempId,
+  const enqueueBatch = useCallback(inputs => {
+    const records = inputs.map(input => ({ ...input, statusKey: input.isEdit ? input.editId : input.tempId,
       pemilik: owner, satkerAktif: input.satkerAktif ?? getSatkerAktif(),
-      antreanId: operationId(), idempotencyKey: input.idempotencyKey || operationId(), queuedAt: new Date().toISOString() };
-    let resolve, reject;
-    const completion = new Promise((ok, fail) => { resolve = ok; reject = fail; });
-    completion.catch(() => {}); // callers may only await the local receipt
-    completions.current.set(record.antreanId, { resolve, reject });
-    volatile.current.set(record.antreanId, record);
-    pendingRef.current = [...pendingRef.current, record];
-    completion.persisted = (async () => {
+      antreanId: operationId(), idempotencyKey: input.idempotencyKey || operationId(), queuedAt: new Date().toISOString() }));
+    const receipts = records.map(record => {
+      let resolve, reject;
+      const completion = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+      completion.catch(() => {}); // callers may only await the local receipt
+      completions.current.set(record.antreanId, { resolve, reject });
+      volatile.current.set(record.antreanId, record);
+      // Release only an uncommitted attempt. Durable operations remain in the outbox.
+      completion.discardUncommitted = () => {
+        if (!record.localFailed) return;
+        volatile.current.delete(record.antreanId);
+        pendingRef.current = pendingRef.current.filter(item => item.antreanId !== record.antreanId);
+        completions.current.delete(record.antreanId);
+        if (!pendingRef.current.some(item => item.statusKey === record.statusKey)) {
+          setSyncStatuses(previous => { const next = { ...previous }; delete next[record.statusKey]; return next; });
+        }
+        if (!record.isEdit) callbacks.current.onItemDismissed?.(record.statusKey, record);
+      };
+      return completion;
+    });
+    pendingRef.current = [...pendingRef.current, ...records];
+    const persisted = (async () => {
       try {
         if (!owner) throw new Error("Masuk kembali sebelum menyimpan");
-        await appendOperation(record, worker.current);
-        volatile.current.delete(record.antreanId);
+        if (records.length === 1) await appendOperation(records[0], worker.current);
+        else await appendOperations(records, worker.current);
+        for (const record of records) volatile.current.delete(record.antreanId);
       } catch (error) {
-        record.localFailed = true;
+        for (const record of records) {
+          record.localFailed = true;
+          completions.current.get(record.antreanId)?.reject(error);
+        }
         storageError(error);
-        reject(error);
         throw error;
       }
       refresh().then(pump).catch(storageError);
     })();
-    completion.persisted.catch(() => {});
-    // The caller still owns the form/draft when this receipt fails. Release
-    // only this uncommitted attempt before resubmitting, never a durable op.
-    completion.discardUncommitted = () => {
-      if (!record.localFailed) return;
-      volatile.current.delete(record.antreanId);
-      pendingRef.current = pendingRef.current.filter(item => item.antreanId !== record.antreanId);
-      completions.current.delete(record.antreanId);
-      if (!pendingRef.current.some(item => item.statusKey === record.statusKey)) {
-        setSyncStatuses(previous => { const next = { ...previous }; delete next[record.statusKey]; return next; });
-      }
-      if (!record.isEdit) callbacks.current.onItemDismissed?.(record.statusKey, record);
-    };
-    return completion;
+    persisted.catch(() => {});
+    for (const receipt of receipts) receipt.persisted = persisted;
+    return receipts;
   }, [owner, refresh, pump, storageError]);
+  const enqueue = useCallback(input => enqueueBatch([input])[0], [enqueueBatch]);
 
   // `version` opsional: panel Perlu Tindakan memuat baris terbaru dari server
   // lalu menyerahkan versinya langsung — baris aset itu belum tentu ada di
@@ -389,6 +396,6 @@ export function useOptimisticQueue(options) {
   const consumeRefreshFlag = useCallback(() => { const needed = needsRefresh.current; needsRefresh.current = false; return needed; }, []);
   const getPendingItems = useCallback(() => pendingRef.current, []);
   const summary = useMemo(() => summarizeSyncStatuses(syncStatuses), [syncStatuses]);
-  return { syncStatuses, queueLength, enqueue, retry, dismiss, flushPending, consumeRefreshFlag,
+  return { syncStatuses, queueLength, enqueue, enqueueBatch, retry, dismiss, flushPending, consumeRefreshFlag,
     getPendingItems, isIdle: !Object.values(syncStatuses).some(s => ["queued", "saving"].includes(s.status)), ...summary };
 }

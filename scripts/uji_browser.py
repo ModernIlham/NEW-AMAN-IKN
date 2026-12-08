@@ -930,6 +930,59 @@ def run(args):
         (output / "rekap-marker-khusus.pdf").write_bytes(response.content)
         report["checks"].append("rekap_marker_report_uses_asset_layout")
 
+        report["stage"] = "drag_grouped_road_sign_offline"
+        browser.call("Emulation.setDeviceMetricsOverride", {"width": 1440,
+            "height": 1000, "deviceScaleFactor": 1, "mobile": False})
+        browser.call("Emulation.setTouchEmulationEnabled", {"enabled": False})
+        if browser.visible(".leaflet-popup-close-button"):
+            browser.click(".leaflet-popup-close-button")
+        browser.wait("!document.querySelector('.leaflet-popup')")
+        browser.click(testid("asset-map-cluster-toggle"))
+        selector = marker_tiga + " svg[data-rambu-gambar]"
+        target_drag = f"""(() => {{
+            const el = document.querySelector({json.dumps(selector)})?.closest('.leaflet-marker-draggable');
+            if (!el) return null;
+            const rect = el.getBoundingClientRect();
+            const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+            return el.contains(document.elementFromPoint(x, y)) ? {{ x, y }} : null;
+        }})()"""
+        aset_f = [aid for aid in created_ids if asset(aid)["asset_name"] in (nama_rambu + " 0", nama_rambu + " 1")]
+        def koordinat(aset_id):
+            row = asset(aset_id)
+            return float(row["koordinat_latitude"]), float(row["koordinat_longitude"])
+        awal = koordinat(aset_f[0])
+        assert len(aset_f) == 2 and awal == koordinat(aset_f[1]) == koordinat(aset_tunggal_id)
+        browser.call("Network.emulateNetworkConditions", {"offline": True,
+            "latency": 0, "downloadThroughput": 0, "uploadThroughput": 0})
+        # Banner offline mengubah tinggi toolbar dan peta; ukur posisi
+        # marker setelah layout baru tampil agar drag mengenai pin.
+        browser.wait("!navigator.onLine && document.body.textContent.includes('Mode offline aktif')")
+        browser.js("document.querySelector('.leaflet-container').scrollIntoView({block:'center'})")
+        time.sleep(.35)
+        browser.wait(f"Boolean({target_drag})")
+        posisi = browser.js(target_drag)
+        browser.call("Input.dispatchMouseEvent", {"type": "mousePressed", "button": "left",
+            "buttons": 1, "clickCount": 1, **posisi})
+        for delta in (12, 28, 55):
+            browser.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "button": "left",
+                "buttons": 1, "x": posisi["x"] + delta, "y": posisi["y"] + delta})
+        browser.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "button": "left",
+            "buttons": 0, "clickCount": 1, "x": posisi["x"] + 55, "y": posisi["y"] + 55})
+        browser.wait("document.body.textContent.includes('Koordinat 2 aset pada tiang ini masuk antrean sinkronisasi')")
+        assert all(koordinat(aid) == awal for aid in aset_f)
+        browser.call("Network.emulateNetworkConditions", {"offline": False,
+            "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
+        deadline = time.monotonic() + 40
+        while True:
+            satu, dua = (koordinat(aid) for aid in aset_f)
+            if satu == dua and satu != awal:
+                break
+            assert time.monotonic() < deadline, "Kedua aset rambu harus tersinkron ke titik baru yang sama"
+            time.sleep(.25)
+        assert koordinat(aset_tunggal_id) == awal, "Tiang lain pada titik lama harus tetap di tempat"
+        browser.wait("Boolean(document.querySelector(" + json.dumps(selector) + "))")
+        report["checks"].append("grouped_road_sign_drag_offline_syncs_all_its_assets")
+
         report["seconds"] = round(time.monotonic() - started, 2)
         report["ok"] = True
         report["stage"] = "completed"

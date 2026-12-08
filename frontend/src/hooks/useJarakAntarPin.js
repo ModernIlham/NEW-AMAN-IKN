@@ -255,6 +255,15 @@ function pasangJarakAntarPin(map, markersRef, jumlahTetangga) {
       if (!simpanJejak) asal = null;
       perbarui();
     },
+    pindahSumber(lama, baru) {
+      const sumber = markersRef.current.get(baru);
+      if (idAktif !== lama || !sumber) return;
+      markerAktif?.off("move add remove", perbarui);
+      idAktif = baru;
+      markerAktif = sumber.marker;
+      markerAktif.on("move add remove", perbarui);
+      perbarui();
+    },
     perbarui,
     lepas() {
       map.off("click", bersihkan);

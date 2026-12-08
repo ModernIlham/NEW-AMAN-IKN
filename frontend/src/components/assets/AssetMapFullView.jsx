@@ -52,10 +52,11 @@ import useKelompokOrang, { bacaKelompok } from "../../hooks/useKelompokOrang";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-function ubahKoordinatBaris(rows, asset, lat, lng) {
+function ubahKoordinatBaris(rows, assets, lat, lng) {
   const koordinat = { koordinat_latitude: lat, koordinat_longitude: lng };
-  if (!rows.some((row) => row.id === asset.id)) return [...rows, { ...asset, ...koordinat }];
-  return rows.map((row) => row.id === asset.id ? { ...row, ...koordinat } : row);
+  const dipindah = new Map(assets.map(row => [row.id, row]));
+  const baru = rows.map(row => dipindah.delete(row.id) ? { ...row, ...koordinat } : row);
+  return [...baru, ...Array.from(dipindah.values(), row => ({ ...row, ...koordinat }))];
 }
 
 // Batas aman jumlah id terpilih yang boleh dikirim di URL ekspor terseleksi
@@ -279,6 +280,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
   onAssetUpdated,
   onDeleteAsset,      // async (id) => bool — hapus aset (konfirmasi di pemanggil)
   onSaveMarkerStyle,
+  onSaveGroupCoords,
   onSaveCoords,       // (row, lat, lng) => Promise — selesai setelah antrean lokal tersimpan
   buildParams,        // () => URLSearchParams — filter aktif dashboard (tanpa page)
   clientFilter,       // (rows) => rows — filter yang sama utk data snapshot offline
@@ -423,9 +425,11 @@ const AssetMapFullView = memo(function AssetMapFullView({
   const onDeleteRef = useRef(onDeleteAsset);
   const simpanGayaRef = useRef(onSaveMarkerStyle);
   const pindahPopupRef = useRef(null);
+  const pindahJejakRef = useRef(null);
   const gayaDisimpanRef = useRef(new Set());
   useEffect(() => { simpanGayaRef.current = onSaveMarkerStyle; }, [onSaveMarkerStyle]);
   const onSaveRef = useRef(onSaveCoords);
+  const onSaveGroupRef = useRef(onSaveGroupCoords);
   const deletedIdsRef = useRef(new Set()); // id aset terhapus → pin diberi tanda silang
   const onCloseRef = useRef(onClose);
   const onQuickAddRef = useRef(onQuickAdd);
@@ -436,7 +440,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
   // popup yang sedang terbuka dan drag yang sedang berjalan.
   const komentarRef = useRef({});
   const onHapusKomentarRef = useRef(null);
-  useEffect(() => { onEditRef.current = onEditAsset; onDeleteRef.current = onDeleteAsset; onSaveRef.current = onSaveCoords; onCloseRef.current = onClose; onQuickAddRef.current = onQuickAdd; });
+  useEffect(() => { onEditRef.current = onEditAsset; onDeleteRef.current = onDeleteAsset; onSaveRef.current = onSaveCoords; onSaveGroupRef.current = onSaveGroupCoords; onCloseRef.current = onClose; onQuickAddRef.current = onQuickAdd; });
 
   // Ambil komentar sekali per kegiatan. Gagal = diam: komentar lapangan itu
   // tambahan, bukan syarat peta bisa dipakai.
@@ -1092,7 +1096,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
       entry.marker.setLatLng([entry.lat, entry.lng]);
       layerRef.current?.refreshClusters?.(entry.marker);
     }
-    setRows((prev) => ubahKoordinatBaris(prev, row, newLat, newLng));
+    setRows((prev) => ubahKoordinatBaris(prev, [row], newLat, newLng));
     setTujuanPandu((t) => (t?.id === row.id ? { ...t, koordinat_latitude: newLat, koordinat_longitude: newLng } : t));
     toast.success(`Titik "${row.asset_name || row.asset_code}" ${geser !== null ? `dipindah ${formatJarak(geser)} ` : ""}ke lokasi Anda (GPS ±${Math.round(saya.accuracy)} m)`
       + (navigator.onLine ? "" : " — masuk antrean, tersinkron saat online"));
@@ -1546,7 +1550,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
       const anggota = rambu?.anggota || [row];
       const bersama = anggota.length > 1;
       const key = rambu?.key ?? row.id;
-      const draggable = !!canDrag && !bersama;
+      const draggable = !!canDrag && Boolean(bersama ? onSaveGroupCoords : onSaveCoords);
       if (rambu) anggota.forEach(aset => alamat.set(aset.id, key));
       const offset = !clusterOn ? (rambu?.posisiSejajar || 0) : 0;
       seen.add(key);
@@ -1571,7 +1575,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
           || rambu.anggota.some((aset, i) => aset !== existing.rambu?.anggota[i]));
         existing.row = row;
         existing.rambu = rambu;
-        if (!jarakPinRef.current?.sedangDigeser(key) && (existing.lat !== lat || existing.lng !== lng)) {
+        if (!existing.asetSaatMulaiGeser && !existing.menyimpanGeseran && (existing.lat !== lat || existing.lng !== lng)) {
           existing.marker.setLatLng([lat, lng]);
           layer.refreshClusters?.(existing.marker);
         }
@@ -1585,7 +1589,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
         if (existing.draggable !== draggable) {
           existing.marker.options.draggable = draggable;
           const d = existing.marker.dragging;
-          if (d) { if (draggable) d.enable(); else d.disable(); }
+          if (d) { if (draggable && !existing.menyimpanGeseran) d.enable(); else d.disable(); }
           existing.draggable = draggable;
         }
         continue;
@@ -1606,38 +1610,63 @@ const AssetMapFullView = memo(function AssetMapFullView({
         else marker.openPopup();
       });
 
-      marker.on("dragstart", () => jarakPinRef.current?.mulaiGeser(key));
+      marker.on("dragstart", () => {
+        entry.asetSaatMulaiGeser = entry.rambu?.anggota || [entry.row];
+        jarakPinRef.current?.mulaiGeser(key);
+      });
       marker.on("drag", () => jarakPinRef.current?.saatGeser(key));
       marker.on("dragend", async () => {
-        if (entry.rambu?.anggota.length > 1) {
-          marker.setLatLng([entry.lat, entry.lng]);
-          jarakPinRef.current?.selesaiGeser(key);
-          return;
-        }
+        const aset = entry.asetSaatMulaiGeser;
+        entry.asetSaatMulaiGeser = null;
+        if (!aset || entry.menyimpanGeseran) return;
         const ll = marker.getLatLng();
         const newLat = ll.lat.toFixed(6);
         const newLng = ll.lng.toFixed(6);
-        const aset = entry.row;
-        let receipt;
+        const bersama = aset.length > 1;
+        let receipts;
+        entry.menyimpanGeseran = true;
+        marker.dragging?.disable();
         try {
-          receipt = await onSaveRef.current?.(aset, newLat, newLng);
+          receipts = bersama ? await onSaveGroupRef.current(aset, newLat, newLng)
+            : [await onSaveRef.current(aset[0], newLat, newLng)];
         } catch {
           marker.setLatLng([entry.lat, entry.lng]);
           jarakPinRef.current?.selesaiGeser(key);
           return;
+        } finally {
+          entry.menyimpanGeseran = false;
+          if (entry.draggable) marker.dragging?.enable();
         }
         entry.lat = parseFloat(newLat); entry.lng = parseFloat(newLng);
+        marker.setLatLng([entry.lat, entry.lng]);
         jarakPinRef.current?.selesaiGeser(key, true);
         layerRef.current?.refreshClusters?.(marker);
+        if (entry.rambu && (parseCoord(aset[0].koordinat_latitude) !== entry.lat
+            || parseCoord(aset[0].koordinat_longitude) !== entry.lng)) {
+          pindahJejakRef.current = { id: aset[0].id, key };
+        }
         setRows(prev => ubahKoordinatBaris(prev, aset, newLat, newLng));
-        toast.success(`Koordinat "${aset.asset_name || aset.asset_code}" masuk antrean sinkronisasi`);
-        terimaVersiTitik(receipt, aset.id, newLat, newLng);
+        toast.success(bersama ? `Koordinat ${aset.length} aset pada tiang ini masuk antrean sinkronisasi`
+          : `Koordinat "${aset[0].asset_name || aset[0].asset_code}" masuk antrean sinkronisasi`);
+        receipts.forEach((receipt, i) => terimaVersiTitik(receipt, aset[i].id, newLat, newLng));
+        if (bersama) {
+          Promise.allSettled(receipts.map(receipt => receipt.confirmation)).then(hasil => {
+            if (hasil.some(item => item.status === "rejected")) {
+              toast.error("Sinkronisasi koordinat tiang perlu diperiksa di Perlu Tindakan.");
+            }
+          });
+        }
       });
 
       marker.addTo(layer);
       markersRef.current.set(key, entry);
     }
     markerIdAsetRef.current = alamat;
+    const jejak = pindahJejakRef.current;
+    if (jejak && alamat.get(jejak.id) !== jejak.key) {
+      pindahJejakRef.current = null;
+      jarakPinRef.current?.pindahSumber(jejak.key, alamat.get(jejak.id));
+    }
 
     // Buang pin milik baris yang tak tampil (filter kelompok/filter berubah).
     // KECUALI pin bersilang (aset baru dihapus): dibiarkan tampil sebagai
@@ -1678,7 +1707,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
       // pengguna dapat memperbesar manual hingga z22 untuk memisahkan pin.
       map.fitBounds(bounds, { padding: [30, 30], maxZoom: 19 });
     }
-  }, [barisMarker, canEdit, canDrag, buildPopupEl, terimaVersiTitik, selectedIds, markerStyle, komentarVersi, jarakPinRef, clusterOn]);
+  }, [barisMarker, canEdit, canDrag, onSaveGroupCoords, onSaveCoords, buildPopupEl, terimaVersiTitik, selectedIds, markerStyle, komentarVersi, jarakPinRef, clusterOn]);
 
   useEffect(() => {
     const map = mapRef.current;

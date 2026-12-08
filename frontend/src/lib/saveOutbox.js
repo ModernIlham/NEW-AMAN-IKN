@@ -62,25 +62,44 @@ function db() {
   return database;
 }
 export async function appendOperation(record, producer) {
+  const [state] = await appendOperations([record], producer);
+  return state;
+}
+
+export async function appendOperations(records, producer) {
   const connection = await db();
   const tx = connection.transaction([BODY, STATE, META], "readwrite");
   return abortOnFailure(tx, async () => {
-    const sequence = (await tx.objectStore(META).get("sequence") || 0) + 1;
-    const existing = await tx.objectStore(STATE).index("owner").getAll(record.pemilik || "");
-    const state = initial(record, sequence, producer);
-    const prior = existing.filter(s => s.resource === state.resource && pending(s))
-      .sort((a,b) => b.order - a.order)[0];
-    if (prior?.producer === producer) state.dependsOn = prior.antreanId;
-    await tx.objectStore(BODY).add(record);
-    await tx.objectStore(STATE).add(state);
-    await tx.objectStore(META).put(sequence, "sequence");
+    const meta = tx.objectStore(META);
+    const store = tx.objectStore(STATE);
+    let sequence = await meta.get("sequence") || 0;
+    const previous = new Map();
+    if (records.length) {
+      const existing = await store.index("owner").getAll(records[0].pemilik || "");
+      for (const state of existing) {
+        if (pending(state) && (!previous.has(state.resource) || previous.get(state.resource).order < state.order)) {
+          previous.set(state.resource, state);
+        }
+      }
+    }
+    const states = [];
+    for (const record of records) {
+      const state = initial(record, ++sequence, producer);
+      const prior = previous.get(state.resource);
+      if (prior?.producer === producer) state.dependsOn = prior.antreanId;
+      await tx.objectStore(BODY).add(record);
+      await store.add(state);
+      previous.set(state.resource, state);
+      states.push(state);
+    }
+    await meta.put(sequence, "sequence");
     await tx.done;
     if (!persistenceRequested) {
       persistenceRequested = true;
       try { globalThis.navigator?.storage?.persist?.().catch(() => {}); } catch { /* best effort */ }
     }
     notify();
-    return state;
+    return states;
   });
 }
 export async function readOperations(owner, cache = new Map()) {
