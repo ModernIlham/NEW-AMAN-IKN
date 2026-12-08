@@ -249,7 +249,23 @@ function gambarDaun(daun, x, y, ambilGaleri) {
   return `<g data-rambu-daun="${tanda}" transform="translate(${x} ${y})">${batasLuar}${preset}${papan}</g>`;
 }
 
-function tataRambu(d, daun) {
+const SETENGAH_LEBAR_DAUN = {
+  mendatar: 14, tegak: 8, wajik: 11, segitiga: 11, "segitiga-terbalik": 11,
+  "segi-lima": 11, "segi-enam": 12, silang: 13, panah: 14,
+};
+const SETENGAH_LEBAR_PRESET = {
+  bahaya: 11, prioritas: 10, parkir: 9.5, fasilitas: 13, jurusan: 14.5, nama_jalan: 14, wisata: 14.5,
+};
+
+function setengahLebarDaun(daun, ambilGaleri) {
+  const preset = memiliki(GAMBAR_DAUN, daun.jenis) && !sumberGambarRambu(daun.gambar, daun.galeri, ambilGaleri);
+  const lebar = preset ? SETENGAH_LEBAR_PRESET[daun.jenis] ?? 10
+    : SETENGAH_LEBAR_DAUN[daun.bentuk || BENTUK_DARI_PRESET[daun.jenis]] ?? 10;
+  const garis = daun.outlineLuar ? 2.5 : daun.outline === false ? 0 : 1.1;
+  return Math.max(lebar + garis, daun.papan === "horizontal" ? 13 : 0);
+}
+
+function tataRambu(d, daun, ambilGaleri) {
   if (d.tiang === "gawang") {
     const posisi = [];
     let y = 17;
@@ -269,6 +285,17 @@ function tataRambu(d, daun) {
   }
   const kupu = d.susunan === "kupu" && d.tiang !== "gawang";
   const dua = daun.length > 1;
+  if (kupu && d.tiang === "tunggal") {
+    const setengah = daun.map(item => setengahLebarDaun(item, ambilGaleri));
+    const arah = d.lengan === "kanan" ? 1 : -1;
+    const posisi = dua
+      ? [[42 + arah * (setengah[0] + 1.5), 17], [42 - arah * (setengah[1] + 1.5), 17]]
+      : [[42, 17]];
+    const ujung = 28 + Math.max(...daun.map(tinggiBawah));
+    const bentang = dua ? Math.max(...setengah) * 4 + 9 : setengah[0] * 2 + 6;
+    const sambungan = dua ? `M${posisi[0][0]} 17H${posisi[1][0]}` : "";
+    return { posisi, ujung, lebar: Math.max(34, Math.ceil(bentang)), rangka: `M42 17V${ujung}${sambungan}` };
+  }
   const xTiang = d.tiang === "f" && !kupu ? (d.lengan === "kiri" ? 70 : 14) : 42;
   const xDaun = d.tiang === "f" && !kupu ? (d.lengan === "kiri" ? 31 : 53) : 42;
   const sisi = kupu && d.lengan === "kanan" ? [61, 23] : [23, 61];
@@ -279,8 +306,6 @@ function tataRambu(d, daun) {
   let rangka = `M${xTiang} 16V${ujung}`;
   if (kupu && d.tiang === "f") {
     rangka += "M7 15H77M7 22H77";
-  } else if (kupu) {
-    rangka += "M8 20H76M13 20L42 34 71 20";
   } else if (d.tiang === "f") {
     const ujungLengan = d.lengan === "kiri" ? 9 : 75;
     posisi.forEach(([, y]) => { rangka += `M${xTiang} ${y-2}H${ujungLengan}M${xTiang} ${y+3}H${ujungLengan}`; });
@@ -290,7 +315,7 @@ function tataRambu(d, daun) {
 
 export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, complete = false, badge = 0, offset = 0, ambilGaleri } = {}) {
   const { konfigurasi: d = RAMBU_BAWAAN, daun, jumlahDaun } = rambu;
-  const { rangka, posisi, lebar: lebarRangka, ujung } = tataRambu(d, daun);
+  const { rangka, posisi, lebar: lebarRangka, ujung } = tataRambu(d, daun, ambilGaleri);
   const hitungKomentar = Math.max(0, Math.min(99, Number(badge) || 0));
   const lencanaDaun = rambu.anggota?.length > 1 && jumlahDaun >= 3;
   const tinggiLencana = lencanaDaun || hitungKomentar ? 20 : 0;

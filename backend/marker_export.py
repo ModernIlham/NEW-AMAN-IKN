@@ -347,6 +347,16 @@ def gambar_daun(daun, galeri):
     return _png(img)
 
 
+def _setengah_lebar_daun(daun, galeri):
+    foto = galeri.get(daun.get("galeri")) or daun.get("gambar")
+    bentuk = daun.get("bentuk") or "kotak"
+    if not foto and daun.get("jenis") in BENTUK_LAMA:
+        bentuk = BENTUK_LAMA[daun["jenis"]][0]
+    lebar = max(abs(x) for x, _ in _jejak(GEOMETRI["daun"][bentuk])[0]) * 2
+    garis = 5 if daun.get("outlineLuar") else 1.5 if daun.get("outline", True) else 0
+    return math.ceil(max(lebar + garis, 25 if daun.get("papan") == "horizontal" else 0))
+
+
 def gambar_tiang(desain, daun, galeri, *, laporan=False, warna="#64748b", skala=1):
     tiang, kupu = desain["tiang"], desain.get("susunan") == "kupu"
     gantry = tiang == "gawang"
@@ -359,10 +369,15 @@ def gambar_tiang(desain, daun, galeri, *, laporan=False, warna="#64748b", skala=
         x_tiang = 84
     x_daun = 64 if x_tiang == 144 else 105 if x_tiang == 24 else 84
     posisi = []
+    tunggal_kupu = tiang == "tunggal" and kupu
     for i in range(0, len(daun), 2 if baris_ganda else 1):
         sebelumnya = daun[max(0, i - (2 if baris_ganda else 1)):i]
         y = posisi[-1][1] + (80 if any(item.get("papan") for item in sebelumnya) else 53) if posisi else 44
-        if baris_ganda and i+1 < len(daun):
+        if tunggal_kupu and i+1 < len(daun):
+            arah = 1 if desain.get("lengan") == "kanan" else -1
+            posisi.extend((84 + arah * sisi * (_setengah_lebar_daun(daun[j], galeri) + 3), y)
+                          for j, sisi in ((i, 1), (i+1, -1)))
+        elif baris_ganda and i+1 < len(daun):
             posisi.extend([(44,y),(124,y)] if gantry or desain.get("lengan") == "kiri" else [(124,y),(44,y)])
         else:
             posisi.append((x_daun,y))
@@ -384,7 +399,11 @@ def gambar_tiang(desain, daun, galeri, *, laporan=False, warna="#64748b", skala=
     else:
         batang.append((x_tiang,39,x_tiang,tinggi-14))
     for y in sorted({y for _, y in posisi}):
-        if gantry or kupu:
+        if tunggal_kupu:
+            pusat = [x for x, baris in posisi if baris == y]
+            if len(pusat) == 2:
+                batang.append((pusat[0], y, pusat[1], y))
+        elif gantry or kupu:
             batang.extend([(10,y-5,158,y-5),(10,y+7,158,y+7)])
         elif tiang == "f":
             ujung = 14 if x_tiang == 144 else 154

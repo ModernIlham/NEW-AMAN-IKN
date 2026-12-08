@@ -82,16 +82,18 @@ test.each(["tunggal", "f", "gawang"])("layout %s menyediakan ruang sesuai papan 
   }
 });
 
-test("kupu-kupu menempatkan dua daun di kiri dan kanan untuk tiang tunggal maupun F", () => {
-  const daun = [{ bentuk: "kotak" }, { bentuk: "mendatar" }];
-  const html = ["tunggal", "f"].map(tiang => opsiMarkerRambu({
-    konfigurasi: { ...RAMBU_BAWAAN, tiang, susunan: "kupu" }, daun, jumlahDaun: 2,
-  }).html);
-  html.forEach(h => {
-    expect(h).toContain('translate(23 17)');
-    expect(h).toContain('translate(61 17)');
-  });
-  expect(html[1]).toContain("M7 15H77M7 22H77");
+test("tiang tunggal kupu-kupu merapatkan daun dan berhenti di tengah masing-masing daun", () => {
+  const daun = [{ bentuk: "kotak", outline: false }, { bentuk: "mendatar", outlineLuar: true, papan: "horizontal" }];
+  const buat = (tiang, lengan, bentuk = daun) => opsiMarkerRambu({
+    konfigurasi: { ...RAMBU_BAWAAN, tiang, susunan: "kupu", lengan }, daun: bentuk, jumlahDaun: bentuk.length,
+  }).html;
+  const kanan = buat("tunggal", "kanan");
+  expect(kanan).toContain('translate(53.5 17)');
+  expect(kanan).toContain('translate(24 17)');
+  expect(kanan).toContain("M42 17V50M53.5 17H24");
+  expect(buat("tunggal", "kiri")).toContain("M42 17V50M30.5 17H60");
+  expect(buat("tunggal", "kanan", daun.slice(0, 1))).toContain('d="M42 17V39"');
+  expect(buat("f", "kanan")).toContain("M7 15H77M7 22H77");
 });
 
 test.each(Object.keys(BENTUK_RAMBU))("bentuk %s memakai gambar galeri dan bingkai", bentuk => {
