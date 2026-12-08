@@ -530,7 +530,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   });
   refreshLocksRef.current = refreshLocks;
   const {
-    syncStatuses, enqueue: enqueueOptimistic, retry: retrySync, dismiss: dismissSync,
+    syncStatuses, enqueue: enqueueOptimistic, enqueueBatch, retry: retrySync, dismiss: dismissSync,
     queueLength, consumeRefreshFlag, pendingCount, isSyncing, actionCount, flushPending, getPendingItems,
   } = useOptimisticQueue({
     pastikanKunci: (assetId, signal) => lockAsset(assetId, { otomatis: true, signal }),
@@ -1139,32 +1139,45 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
 
   // Geser pin di Peta Aset → simpan koordinat baru otomatis lewat antrean
   // simpan yang sama dengan form (If-Match + Idempotency-Key + retry offline).
-  const handleMapPatch = useCallback(async (row, payload) => {
-    // Simpanan antrean melepas kunci baris saat selesai (onItemSaved) — jangan
-    // izinkan geser pin aset yang sedang dibuka di form edit sesi ini, dan
-    // hormati kunci sesi lain (error sinkron → pin di-revert oleh panel).
-    if (editAssetRef.current?.id === row.id) {
-      toast.error("Aset ini sedang dibuka di form edit — simpan/tutup form dulu");
-      throw new Error("row-open-in-form");
+  const handleMapPatchRows = useCallback(async (rows, payload) => {
+    for (const row of rows) {
+      // Tolak seluruh geseran sebelum menulis antrean bila salah satu aset
+      // sedang dibuka di form atau terkunci oleh sesi lain.
+      if (editAssetRef.current?.id === row.id) {
+        toast.error("Aset sedang dibuka di form edit. Simpan atau tutup form terlebih dahulu.");
+        throw new Error("row-open-in-form");
+      }
+      const lock = rowLocks[row.id];
+      if (lock && lock.session_id !== sessionId) {
+        toast.error(`Aset sedang diedit oleh ${lock.user_name}`);
+        throw new Error("row-locked");
+      }
     }
-    const lock = rowLocks[row.id];
-    if (lock && lock.session_id !== sessionId) {
-      toast.error(`Aset sedang diedit oleh ${lock.user_name}`);
-      throw new Error("row-locked");
+    const savings = enqueueBatch(rows.map(row => ({
+      tempId: row.id, payload, isEdit: true, editId: row.id, usePatch: true, baseVersion: row.version ?? 1,
+    })));
+    try {
+      await savings[0].persisted;
+    } catch (error) {
+      for (const saving of savings) saving.discardUncommitted();
+      throw error;
     }
-    const baseVersion = row.version ?? 1;
-    const saving = enqueueOptimistic({
-      tempId: row.id, payload, isEdit: true, editId: row.id, usePatch: true, baseVersion,
-    });
-    try { await saving.persisted; } catch (error) { saving.discardUncommitted(); throw error; }
-    setAssets(prev => prev.map(a => (a.id === row.id ? { ...a, ...payload } : a)));
-    setMobileAssets(prev => prev.map(a => (a.id === row.id ? { ...a, ...payload } : a)));
-    if (activity?.id) upsertSnapshotAsset(activity.id, { ...row, ...payload, id: row.id }, user?.id);
-    return { confirmation: saving };
-  }, [enqueueOptimistic, activity?.id, user?.id, rowLocks, sessionId]);
+    const ids = new Set(rows.map(row => row.id));
+    const perbarui = prev => prev.map(a => ids.has(a.id) ? { ...a, ...payload } : a);
+    setAssets(perbarui);
+    setMobileAssets(perbarui);
+    if (activity?.id) {
+      for (const row of rows) upsertSnapshotAsset(activity.id, { ...row, ...payload }, user?.id);
+    }
+    return savings.map(confirmation => ({ confirmation }));
+  }, [enqueueBatch, activity?.id, user?.id, rowLocks, sessionId]);
 
+  const handleMapPatch = useCallback(async (row, payload) => (await handleMapPatchRows([row], payload))[0],
+    [handleMapPatchRows]);
   const handleMapCoordsSave = useCallback((row, lat, lng) =>
     handleMapPatch(row, { koordinat_latitude: lat, koordinat_longitude: lng }), [handleMapPatch]);
+  const handleMapGroupCoordsSave = useCallback((rows, lat, lng) =>
+    handleMapPatchRows(rows, { koordinat_latitude: lat, koordinat_longitude: lng }), [handleMapPatchRows]);
   const handleMapMarkerSave = useCallback((row, marker_pin) =>
     handleMapPatch(row, { marker_pin }), [handleMapPatch]);
 
@@ -1818,6 +1831,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
                     onAssetUpdated={updated => onWsAssetChange("asset_updated", updated)}
                     onDeleteAsset={perms.canDelete ? handleDelete : undefined}
                     onSaveCoords={handleMapCoordsSave}
+                    onSaveGroupCoords={handleMapGroupCoordsSave}
                     onSaveMarkerStyle={handleMapMarkerSave}
                     buildParams={buildMapParams}
                     clientFilter={mapClientFilter}
