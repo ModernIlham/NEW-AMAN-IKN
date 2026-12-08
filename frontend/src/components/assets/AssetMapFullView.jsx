@@ -425,6 +425,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
   const onDeleteRef = useRef(onDeleteAsset);
   const simpanGayaRef = useRef(onSaveMarkerStyle);
   const pindahPopupRef = useRef(null);
+  const pindahJejakRef = useRef(null);
   const gayaDisimpanRef = useRef(new Set());
   useEffect(() => { simpanGayaRef.current = onSaveMarkerStyle; }, [onSaveMarkerStyle]);
   const onSaveRef = useRef(onSaveCoords);
@@ -1548,9 +1549,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
       if (lat === null || lng === null) continue;
       const anggota = rambu?.anggota || [row];
       const bersama = anggota.length > 1;
-      // Identitas marker tetap sama ketika seluruh tiang berpindah, sehingga
-      // jejak geser, garis ukur, dan popup tetap mengikuti marker yang sama.
-      const key = rambu ? `rambu:${JSON.stringify(anggota.map(aset => aset.id).sort())}` : row.id;
+      const key = rambu?.key ?? row.id;
       const draggable = !!canDrag && Boolean(bersama ? onSaveGroupCoords : onSaveCoords);
       if (rambu) anggota.forEach(aset => alamat.set(aset.id, key));
       const offset = !clusterOn ? (rambu?.posisiSejajar || 0) : 0;
@@ -1642,6 +1641,10 @@ const AssetMapFullView = memo(function AssetMapFullView({
         marker.setLatLng([entry.lat, entry.lng]);
         jarakPinRef.current?.selesaiGeser(key, true);
         layerRef.current?.refreshClusters?.(marker);
+        if (entry.rambu && (parseCoord(aset[0].koordinat_latitude) !== entry.lat
+            || parseCoord(aset[0].koordinat_longitude) !== entry.lng)) {
+          pindahJejakRef.current = { id: aset[0].id, key };
+        }
         setRows(prev => ubahKoordinatBaris(prev, aset, newLat, newLng));
         toast.success(bersama ? `Koordinat ${aset.length} aset pada tiang ini masuk antrean sinkronisasi`
           : `Koordinat "${aset[0].asset_name || aset[0].asset_code}" masuk antrean sinkronisasi`);
@@ -1659,6 +1662,11 @@ const AssetMapFullView = memo(function AssetMapFullView({
       markersRef.current.set(key, entry);
     }
     markerIdAsetRef.current = alamat;
+    const jejak = pindahJejakRef.current;
+    if (jejak && alamat.get(jejak.id) !== jejak.key) {
+      pindahJejakRef.current = null;
+      jarakPinRef.current?.pindahSumber(jejak.key, alamat.get(jejak.id));
+    }
 
     // Buang pin milik baris yang tak tampil (filter kelompok/filter berubah).
     // KECUALI pin bersilang (aset baru dihapus): dibiarkan tampil sebagai
