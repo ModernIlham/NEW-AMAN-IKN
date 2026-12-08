@@ -936,17 +936,18 @@ def run(args):
         browser.call("Emulation.setTouchEmulationEnabled", {"enabled": False})
         if browser.visible(".leaflet-popup-close-button"):
             browser.click(".leaflet-popup-close-button")
+        browser.wait("!document.querySelector('.leaflet-popup')")
         browser.click(testid("asset-map-cluster-toggle"))
         selector = marker_tiga + " svg[data-rambu-gambar]"
-        browser.wait("Boolean(document.querySelector(" + json.dumps(selector)
-                     + ")?.closest('.leaflet-marker-draggable'))")
-        posisi = browser.js(f"""(() => {{
-            const el = document.querySelector({json.dumps(selector)});
+        target_drag = f"""(() => {{
+            const el = document.querySelector({json.dumps(selector)})?.closest('.leaflet-marker-draggable');
+            if (!el) return null;
             const rect = el.getBoundingClientRect();
             const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-            return {{ x, y, hit: el.contains(document.elementFromPoint(x, y)) }};
-        }})()""")
-        assert posisi.pop("hit"), "Marker gabungan harus bisa dijangkau untuk digeser"
+            return el.contains(document.elementFromPoint(x, y)) ? {{ x, y }} : null;
+        }})()"""
+        browser.wait(f"Boolean({target_drag})")
+        posisi = browser.js(target_drag)
         aset_f = [aid for aid in created_ids if asset(aid)["asset_name"] in (nama_rambu + " 0", nama_rambu + " 1")]
         def koordinat(aset_id):
             row = asset(aset_id)
