@@ -231,12 +231,13 @@ export async function retryOperations(owner, { statusKey, auto = false, version 
     notify();
   });
 }
-export async function cancelOperations(owner, statusKey) {
+export async function cancelOperations(owner, statusKey, conflictId) {
   const connection = await db();
   const tx = connection.transaction([BODY, STATE], "readwrite");
   return abortOnFailure(tx, async () => {
     for (const state of await tx.objectStore(STATE).index("owner").getAll(owner)) {
       if (state.statusKey !== statusKey || !pending(state)) continue;
+      if (conflictId && (state.antreanId !== conflictId || state.status !== "conflict")) continue;
       Object.assign(state, { status: "cancelled", token: null, completedAt: Date.now() });
       await tx.objectStore(STATE).put(state);
       await tx.objectStore(BODY).delete(state.antreanId);

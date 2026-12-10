@@ -5281,10 +5281,74 @@ EXEC_DETAIL_FIELDS = [
 ]
 
 
+KOLOM_DATA_ASET = [
+    ("foto", "Foto", 8, ("photo_url",)),
+    ("stiker", "Stiker", 6, ("stiker_url",)),
+    ("identitas", "Identitas Barang", 12, ("asset_code", "nup", "category_label")),
+    ("nama", "Nama Barang", 12, ("asset_name", "brand_model")),
+    ("tahun", "Tahun", 4, ("year",)),
+    ("nilai", "Nilai (Rp)", 8, ("value_fmt",)),
+    ("kondisi", "Kondisi & Status", 14, ("condition_badge", "status_badge", "status_detail")),
+    ("lokasi", "Lokasi & Pengguna", 12, ("location", "user", "coords")),
+    ("dokumen", "Kelengkapan Dok.", 12, ("kelengkapan", "eselon1", "eselon2")),
+    ("catatan", "Keterangan", 8, ("notes",)),
+    ("detail", "Informasi Tambahan", 13, ("detail_lines",)),
+    ("id_tiang", "ID Tiang", 8, ("id_tiang",)),
+]
+KOLOM_MARKER_KHUSUS = [
+    ("foto", "Foto Cover", 8, ("cover",)),
+    ("stiker", "Stiker", 6, ("stiker",)),
+    ("marker_tiang", "Marker Tiang", 15, ("gambar",)),
+    ("id_tiang", "ID Tiang", 8, ("id_tiang",)),
+    ("identitas", "Identitas Barang", 13, ("identitas",)),
+    ("nama", "Nama Barang", 17, ("nama", "merk")),
+    ("tahun", "Tahun", 5, ("tahun",)),
+    ("nilai", "Nilai (Rp)", 8, ("nilai",)),
+    ("kondisi", "Kondisi & Status", 13, ("badges", "status", "detail")),
+    ("lokasi", "Lokasi & Pengguna", 13, ("lokasi", "pengguna", "koordinat")),
+    ("dokumen", "Kelengkapan Dok.", 10, ("dokumen", "eselon")),
+    ("catatan", "Keterangan", 9, ("catatan",)),
+    ("detail", "Informasi Tambahan", 13, ("detail_lines",)),
+]
+KOLOM_BARANG_SERUPA = [
+    ("foto", "Foto", 8, ("photo_url",)),
+    ("identitas", "Kode & Kategori", 13, ("asset_code", "category_label")),
+    ("nama", "Nama Barang", 17, ("asset_name", "brand_model")),
+    ("tahun", "Tahun", 5, ("year",)),
+    ("nup", "NUP", 12, ("nup_range",)),
+    ("jumlah", "Jumlah", 6, ("count",)),
+    ("harga_satuan", "Harga Satuan (Rp)", 9, ("unit_price_fmt",)),
+    ("nilai", "Total Nilai (Rp)", 9, ("group_value_fmt",)),
+    ("kondisi", "Kondisi", 10, ("kondisi_summary",)),
+    ("status", "Status Inventarisasi", 12, ("status_summary",)),
+    ("detail", "Informasi Tambahan", 13, ("detail_lines",)),
+]
+
+
 def _parse_detail_fields(detail_fields: str):
-    """Parse comma-separated detail_fields query param into a set of valid keys"""
-    valid = {k for k, _, _ in EXEC_DETAIL_FIELDS} | {"id_tiang"}
+    """Baca pilihan informasi tambahan dan kolom untuk kedua PDF."""
+    valid = ({k for k, _, _ in EXEC_DETAIL_FIELDS}
+             | {f"kolom_{k}" for k, *_ in KOLOM_DATA_ASET + KOLOM_BARANG_SERUPA + KOLOM_MARKER_KHUSUS}
+             | {"atur_kolom", "id_tiang"})
     return {f.strip() for f in (detail_fields or "").split(",") if f.strip()} & valid
+
+
+def _kolom_pdf(spesifikasi, rows, pilihan):
+    aktif = [("no", "No", 4)]
+    for key, label, width, fields in spesifikasi:
+        if key == "id_tiang" and "id_tiang" not in pilihan:
+            continue
+        if key not in {"detail", "id_tiang"} and not _pilih_kolom(pilihan, key):
+            continue
+        if any(row.get(field) and row[field] != "-" for row in rows for field in fields):
+            aktif.append((key, label, width))
+    total = sum(width for _, _, width in aktif)
+    return [{"key": key, "label": label, "width": 100 * width / total}
+            for key, label, width in aktif]
+
+
+def _pilih_kolom(pilihan, key):
+    return "atur_kolom" not in pilihan or f"kolom_{key}" in pilihan
 
 
 # ============================================================================
@@ -6021,30 +6085,40 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
             format_tanggal=_fmt_tanggal_id)
     else:
         _rows_src = []
-    khusus = tata_letak == "marker_khusus"
+    desain_per_aset = {}
+    if tata_letak == "marker_khusus" or "id_tiang" in detail_fields:
+        for a in _rows_src:
+            desain = desain_rambu(a)
+            if desain:
+                desain_per_aset[a["id"]] = desain
+    khusus = tata_letak == "marker_khusus" and bool(desain_per_aset)
+    gambar_marker = khusus and _pilih_kolom(detail_fields, "marker_tiang")
+    tampil_foto = _pilih_kolom(detail_fields, "foto")
+    tampil_stiker = _pilih_kolom(detail_fields, "stiker")
     koleksi_tiang, galeri, sudah_punya_sampul = {}, {}, set()
     for a in _rows_src:
-        desain = desain_rambu(a) if khusus or "id_tiang" in detail_fields else None
+        desain = desain_per_aset.get(a.get("id"))
         kunci_tiang = identitas_tiang(a, desain) if desain else None
         id_tiang = nomor_tiang(kunci_tiang) if kunci_tiang else ""
         if khusus and desain:
             koleksi_tiang.setdefault(kunci_tiang, DaftarTiang()).tambah(a, desain)
-            await muat_galeri(db, galeri, a.get("marker_pin"))
-        pakai_sampul = not khusus or kunci_tiang not in sudah_punya_sampul
-        photos = a.get("photos", []) or []
+            if gambar_marker:
+                await muat_galeri(db, galeri, a.get("marker_pin"))
+        pakai_sampul = tampil_foto and (not khusus or kunci_tiang not in sudah_punya_sampul)
+        photos = (a.get("photos", []) or []) if pakai_sampul or tampil_stiker else []
         cover_idx = a.get("thumbnail_index", 0) or 0
         photo_url = None
         if pakai_sampul and photos:
             photo_url = photos[cover_idx] if cover_idx < len(photos) else photos[0]
-        stiker_idx = None if khusus else a.get("stiker_photo_index")
+        stiker_idx = a.get("stiker_photo_index") if tampil_stiker else None
         stiker_url = photos[stiker_idx] if stiker_idx is not None and photos and stiker_idx < len(photos) else None
         # Fallback GridFS: aset hasil migrasi (photos kosong) — ambil blob pada
         # indeks yang sama (di-clamp), downscale 640px agar WeasyPrint hemat
         # memori. Gagal → photo_url "" (template menampilkan "No Foto").
-        if not photos and pakai_sampul:
+        if not photos and (pakai_sampul or stiker_idx is not None):
             try:
                 gids = [g for g in (a.get("photo_gridfs_ids") or []) if g]
-                if gids and not photo_url:
+                if pakai_sampul and gids:
                     gidx = max(0, min(int(cover_idx), len(gids) - 1))
                     photo_url = await _gridfs_photo_data_uri(gids[gidx]) or ""
                 if gids and not stiker_url and stiker_idx is not None:
@@ -6089,11 +6163,9 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
             tl = a.get("tindak_lanjut", "")
             if tl: detail_parts.append(f'<div class="cell-sub"><span class="label">Tindak Lanjut:</span> {_esc(tl)}</div>')
 
-        # Kolom tambahan opsional (di-toggle via query param detail_fields)
-        for key, label, field in EXEC_DETAIL_FIELDS:
-            if key in detail_fields:
-                val = a.get(field, "") or ""
-                if val: detail_parts.append(f'<div class="cell-sub"><span class="label">{_esc(label)}:</span> {_esc(val)}</div>')
+        detail_lines = [{"label": label, "value": str(a[field]).strip()}
+                        for key, label, field in EXEC_DETAIL_FIELDS
+                        if key in detail_fields and str(a.get(field) or "").strip()]
 
         doc_ck = a.get("document_checklist", []) or []
         checked = [d.get("name", "") for d in doc_ck if d.get("checked")]
@@ -6123,7 +6195,18 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
             "id_tiang": id_tiang,
             **({"kunci_tiang": kunci_tiang, "nilai": sp(a), "kondisi": condition, "status": a.get("status", "")}
                if khusus else {}),
+            "detail_lines": detail_lines,
         })
+
+    marker_groups = []
+    if khusus:
+        rentang = asset_groups or [{"start": 0, "end": len(asset_rows), "offset": row_slice[0] if row_slice else 0}]
+        for g in rentang:
+            rows = await asyncio.to_thread(
+                baris_pdf_marker, asset_rows[g["start"]:g["end"]], koleksi_tiang,
+                galeri, _compact_nup_ranges, gambar_marker=gambar_marker)
+            marker_groups.append({**g, "assets": rows})
+    semua_baris_marker = [a for g in marker_groups for a in g["assets"]]
 
     items_per_page = 140  # 70 per kolom * 2 kolom — selaras template (>=148 meluber)
     # ── Rencana tata letak tiap tabel distribusi ────────────────────────
@@ -6236,8 +6319,11 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
         "lbl_tahun_px": lbl_tahun_px, "lbl_eselon_px": lbl_eselon_px,
         "lbl_kondisi_px": lbl_kondisi_px,
         "assets": asset_rows, "asset_pages": asset_pages, "total_pages": total_pages,
-        "baris_marker": await asyncio.to_thread(baris_pdf_marker, asset_rows, koleksi_tiang, galeri,
-                                               _compact_nup_ranges) if khusus else [],
+        "baris_marker": semua_baris_marker,
+        "marker_groups": marker_groups,
+        "kolom_marker": _kolom_pdf(KOLOM_MARKER_KHUSUS, semua_baris_marker, detail_fields),
+        "kolom_data_aset": _kolom_pdf(KOLOM_DATA_ASET, asset_rows, detail_fields),
+        "ada_marker": any(RAMBU.cocok(a.get("asset_code")) for a in all_assets),
         "data_group_label": dap.GROUP_OPTIONS.get(data_group_by, ""),
         "asset_groups": [{**g, "assets": asset_rows[g["start"]:g["end"]]}
                          for g in asset_groups],
@@ -6370,8 +6456,10 @@ async def generate_executive_data_pdf(activity_id: str, page: int = 1, detail_fi
     template = env.get_template("executive_summary_data.html")
     html = template.render(
         chunk_assets=chunk_assets,
-        marker_khusus=tata_letak == "marker_khusus",
-        baris_marker=data.get("baris_marker", []),
+        marker_khusus=bool(data.get("marker_groups")),
+        marker_groups=data.get("marker_groups", []),
+        kolom_marker=data.get("kolom_marker", []),
+        kolom=data["kolom_data_aset"],
         chunk_groups=data.get("asset_groups", []),
         data_group_by=data_group_by,
         data_group_label=data.get("data_group_label", ""),
@@ -6388,7 +6476,7 @@ async def generate_executive_data_pdf(activity_id: str, page: int = 1, detail_fi
     # Offload render CPU-bound WeasyPrint ke thread agar tak memblok event loop.
     pdf_bytes = await asyncio.to_thread(lambda: weasyprint.HTML(string=html).write_pdf())
 
-    nama = "Data_Marker_Khusus" if tata_letak == "marker_khusus" else "Data_Aset"
+    nama = "Data_Marker_Khusus" if data.get("marker_groups") else "Data_Aset"
     filename = f"{nama}_{start_idx+1}-{end_idx}_{activity_id[:8]}.pdf"
     return StreamingResponse(io.BytesIO(pdf_bytes), media_type="application/pdf",
                              headers={"Content-Disposition": f'attachment; filename="{filename}"'})
@@ -6416,6 +6504,7 @@ async def executive_data_info(activity_id: str, detail_fields: str = "",
         pages.append({"page": p, "start": start, "end": end, "count": end - start + 1})
     
     return {"total_assets": total_assets, "total_pages": total_pages, "pages": pages,
+            "ada_marker": data.get("ada_marker", False),
             "filter_aktif": bool(filter_aset and filter_aset.aktif),
             "filter_ringkas": (filter_aset.ringkasan if filter_aset else "")}
 
@@ -6641,7 +6730,7 @@ async def _build_executive_grouped_data(activity_id: str, detail_fields=None,
     # dulu setiap kelompok jatuh ke dekode GridFS. Itu bukan kasus migrasi
     # langka seperti yang tertulis di komentar lama, melainkan jalur biasa.
     thumb_map = {}
-    if rep_ids:
+    if rep_ids and _pilih_kolom(detail_fields, "foto"):
         photo_pipeline = [
             {"$match": {"id": {"$in": rep_ids}}},
             {"$project": {"_id": 0, "id": 1,
@@ -6782,6 +6871,7 @@ async def _build_executive_grouped_data(activity_id: str, detail_fields=None,
         "sections": sections,
         "data_group_by": data_group_by,
         "data_group_label": dap.GROUP_OPTIONS.get(data_group_by, "") if data_group_by else "",
+        "kolom": _kolom_pdf(KOLOM_BARANG_SERUPA, rows, detail_fields),
         "total_groups": len(rows),
         "total_units": total_units,
         "total_value_fmt": fmt(total_value),

@@ -1,3 +1,4 @@
+{% from "_executive_columns.html" import rincian %}
 <!DOCTYPE html>
 <html lang="id">
 <head>
@@ -117,63 +118,65 @@
     {% for s in sections %}
     <table class="data-table">
         <colgroup>
-            {% for width in [4, 8, 13, 17, 12, 6, 9, 9, 10, 12] %}<col style="width:{{ width }}%;" />{% endfor %}
+            {% for c in kolom %}<col style="width:{{ c.width }}%;" />{% endfor %}
         </colgroup>
         <thead>
             {% if data_group_by and s.label %}
-            <tr><th colspan="10" class="group-heading">{{ data_group_label }}: {{ s.label }}
+            <tr><th colspan="{{ kolom|length }}" class="group-heading">{{ data_group_label }}: {{ s.label }}
                 <div class="group-meta">{{ s.total_groups }} kelompok - {{ s.total_units }} unit - Rp {{ s.value_fmt }}</div>
             </th></tr>
             {% endif %}
             <tr>
-                <th>No</th>
-                <th>Foto</th>
-                <th>Kode &amp; Kategori</th>
-                <th>Nama Barang</th>
-                <th>NUP</th>
-                <th>Jumlah</th>
-                <th>Harga Satuan (Rp)</th>
-                <th>Total Nilai (Rp)</th>
-                <th>Kondisi</th>
-                <th>Status Inventarisasi</th>
+                {% for c in kolom %}<th>{{ c.label }}</th>{% endfor %}
             </tr>
         </thead>
         <tbody>
             {% for r in s.rows %}
             <tr>
+                {% for c in kolom %}
+                {% if c.key == "no" %}
                 <td class="center">{{ r.no }}</td>
+                {% elif c.key == "foto" %}
                 <td class="photo-cell">
                     {% if r.photo_url %}<img src="{{ r.photo_url }}" class="photo-img" alt="Foto" />
                     {% else %}<div class="photo-empty">No Foto</div>{% endif %}
                     <div class="photo-nup">NUP terkecil</div>
                 </td>
+                {% elif c.key == "identitas" %}
                 <td>
                     <div class="cell-code">{{ r.asset_code }}</div>
                     <div class="cell-sub"><span class="label">Kat:</span> {{ r.category_label }}</div>
                 </td>
+                {% elif c.key == "nama" %}
                 <td>
                     <div class="cell-main">{{ r.asset_name }}</div>
-                    <div class="cell-sub"><span class="label">Merk:</span> {{ r.brand_model }} &nbsp;<span class="label">Thn:</span> {{ r.year }}</div>
-                    {% for dl in r.detail_lines %}
-                    <div class="cell-sub"><span class="label">{{ dl.label }}:</span> {{ dl.value }}</div>
-                    {% endfor %}
+                    <div class="cell-sub"><span class="label">Merk:</span> {{ r.brand_model }}</div>
                 </td>
+                {% elif c.key == "nup" %}
                 <td><div class="cell-nup">{{ r.nup_range }}</div></td>
+                {% elif c.key == "jumlah" %}
                 <td class="center"><span class="cell-count">{{ r.count }}</span></td>
+                {% elif c.key == "harga_satuan" %}
                 <td class="right">{{ r.unit_price_fmt }}</td>
+                {% elif c.key == "nilai" %}
                 <td class="right" style="font-weight:600;">{{ r.group_value_fmt }}</td>
+                {% elif c.key == "kondisi" %}
                 <td><div class="cell-sub">{{ r.kondisi_summary }}</div></td>
+                {% elif c.key == "status" %}
                 <td><div class="cell-sub">{{ r.status_summary }}</div></td>
+                {% elif c.key == "tahun" %}<td class="center">{{ r.year }}</td>
+                {% elif c.key == "detail" %}<td>{{ rincian(r.detail_lines) }}</td>
+                {% endif %}
+                {% endfor %}
             </tr>
             {% endfor %}
             {% if loop.last %}
             <tr class="total-row">
-                <td colspan="4">TOTAL: {{ total_groups }} kelompok barang serupa{% if data_group_by and sections|length > 1 %} dalam {{ sections|length }} bagian{% endif %}</td>
-                <td class="center">&nbsp;</td>
-                <td class="center">{{ total_units }}</td>
-                <td>&nbsp;</td>
-                <td class="right">{{ total_value_fmt }}</td>
-                <td colspan="2">&nbsp;</td>
+                {% for c in kolom %}
+                {% if loop.first %}<td colspan="{{ kolom|length }}">TOTAL: {{ total_groups }} kelompok barang serupa{% if data_group_by and sections|length > 1 %} dalam {{ sections|length }} bagian{% endif %}
+                {% if kolom|selectattr("key", "equalto", "jumlah")|list %} · {{ total_units }} unit{% endif %}
+                {% if kolom|selectattr("key", "equalto", "nilai")|list %} · Rp {{ total_value_fmt }}{% endif %}</td>{% endif %}
+                {% endfor %}
             </tr>
             {% endif %}
         </tbody>

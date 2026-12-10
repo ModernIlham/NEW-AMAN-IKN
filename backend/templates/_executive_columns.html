@@ -1,0 +1,5 @@
+{% macro rincian(lines) %}
+{% for line in lines %}
+<div class="cell-sub"><span class="label">{{ line.label }}:</span> {{ line.value }}</div>
+{% endfor %}
+{% endmacro %}

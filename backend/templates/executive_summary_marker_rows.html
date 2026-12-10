@@ -1,34 +1,39 @@
+{% set kolom = kolom_marker %}
+{% for group in marker_groups %}
 <table class="data-table marker-table">
     <colgroup>
-        {% for width in [3, 8, 15, 13, 17, 7, 13, 13, 11] %}<col style="width:{{ width }}%;" />{% endfor %}
+        {% for c in kolom %}<col style="width:{{ c.width }}%;" />{% endfor %}
     </colgroup>
     <thead>
+        {% if data_group_by %}
+        <tr><th colspan="{{ kolom|length }}" class="group-heading">{{ data_group_label }}: {{ group.label }}{% if group.lanjutan %} (lanjutan){% endif %}
+            <div class="group-meta">{{ group.count }} aset</div>
+        </th></tr>
+        {% endif %}
         <tr>
-            <th>No</th>
-            <th>Foto Cover</th>
-            <th>Marker Tiang</th>
-            <th>Identitas Barang</th>
-            <th>Nama Barang</th>
-            <th>Nilai (Rp)</th>
-            <th>Kondisi &amp; Status</th>
-            <th>Lokasi &amp; Pengguna</th>
-            <th>Keterangan</th>
+                {% for c in kolom %}<th>{{ c.label }}</th>{% endfor %}
         </tr>
     </thead>
     <tbody>
-        {% for a in baris_marker %}
+        {% for a in group.assets %}
+        {% set nomor = loop.index %}
         <tr>
-            <td class="center">{{ global_offset + loop.index }}</td>
+            {% for c in kolom %}
+            {% if c.key == "no" %}
+            <td class="center">{{ group.offset + nomor }}</td>
+            {% elif c.key == "foto" %}
             <td class="photo-cell">
                 {% if a.cover %}<img src="{{ a.cover }}" class="photo-img" alt="Foto cover" />
                 {% else %}<div class="photo-empty">No Foto</div>{% endif %}
             </td>
+            {% elif c.key == "marker_tiang" %}
             <td class="marker-cell">
                 {% if a.gambar %}
                     <img src="{{ a.gambar }}" class="marker-img" alt="Marker tiang" />
-                    <div class="cell-sub"><span class="id-tiang">{{ a.id_tiang }}</span> · {{ a.tiang }}</div>
+                    <div class="cell-sub">{{ a.tiang }}</div>
                 {% else %}—{% endif %}
             </td>
+            {% elif c.key == "identitas" %}
             <td>
                 {% for kategori, kelompok in a.identitas %}
                     <div class="bagian-identitas">
@@ -39,12 +44,14 @@
                     </div>
                 {% endfor %}
             </td>
+            {% elif c.key == "nama" %}
             <td>
                 <div class="cell-main">{{ a.nama }}</div>
                 {% if a.merk %}<div class="cell-sub"><span class="label">Merk:</span> {{ a.merk }}</div>{% endif %}
-                {% if a.tahun %}<div class="cell-sub"><span class="label">Tahun:</span> {{ a.tahun }}</div>{% endif %}
             </td>
+            {% elif c.key == "nilai" %}
             <td class="right" style="font-weight:600;">{{ a.nilai }}</td>
+            {% elif c.key == "kondisi" %}
             <td>
                 <div class="cell-badge-row">
                     {% for label, kelas in a.badges %}
@@ -54,17 +61,26 @@
                 {% if a.status %}<div class="cell-sub">{{ a.status }}</div>{% endif %}
                 {% for item in a.detail %}{{ item }}{% endfor %}
             </td>
+            {% elif c.key == "lokasi" %}
             <td>
                 <div class="cell-main">{{ a.lokasi }}</div>
                 {% if a.pengguna %}<div class="cell-sub"><span class="label">Pengguna:</span> {{ a.pengguna }}</div>{% endif %}
                 {% if a.koordinat %}<div class="cell-coords">{{ a.koordinat }}</div>{% endif %}
             </td>
+            {% elif c.key == "catatan" %}
             <td>
-                {% if a.dokumen %}<div class="cell-sub"><span class="label">Dok.:</span> {{ a.dokumen }}</div>{% endif %}
                 {% if a.catatan %}<div class="cell-sub">{{ a.catatan }}</div>{% endif %}
-                {% if not a.dokumen and not a.catatan %}—{% endif %}
+                {% if not a.catatan %}—{% endif %}
             </td>
+            {% elif c.key == "tahun" %}<td class="center">{{ a.tahun or "-" }}</td>
+            {% elif c.key == "dokumen" %}<td>{{ a.dokumen }}{% if a.eselon %}<div class="cell-sub">{{ a.eselon }}</div>{% endif %}</td>
+            {% elif c.key == "stiker" %}<td class="stiker-cell">{% if a.stiker %}<img src="{{ a.stiker }}" class="stiker-img" alt="Stiker" />{% endif %}</td>
+            {% elif c.key == "detail" %}<td>{{ rincian(a.detail_lines) }}</td>
+            {% elif c.key == "id_tiang" %}<td><strong class="id-tiang">{{ a.id_tiang }}</strong></td>
+            {% endif %}
+            {% endfor %}
         </tr>
         {% endfor %}
     </tbody>
 </table>
+{% endfor %}

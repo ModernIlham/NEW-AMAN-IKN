@@ -193,17 +193,13 @@ async def require_user_or_sign_token(
 
 
 # --- Token PETA KOLABORATIF (link publik peta) -----------------------------
-# Mirror token e-sign, tipe "peta". BEDA penting: masa tayang NYATA disimpan di
-# DB (peta_shares.berlaku_sampai) — token diberi exp longgar (plafon) agar link
-# yang sudah tersebar tetap berlaku saat masa tayang DIPERPANJANG (cukup ubah
-# field DB, tanpa mint ulang). Kedaluwarsa/pembatalan ditegakkan di route.
+# Peta memakai masa tayang dan JTI dari DB, termasuk untuk tautan lama.
 MAP_TOKEN_EXPIRATION_DAYS = 400
 
 
 def create_map_token(share_id: str, jti: str) -> str:
     payload = {
         "typ": "peta", "share": share_id, "jti": jti,
-        "exp": datetime.now(timezone.utc).timestamp() + MAP_TOKEN_EXPIRATION_DAYS * 86400,
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
@@ -214,9 +210,8 @@ async def require_map_token(token: str = Query(default="")) -> dict:
     if not token:
         raise HTTPException(status_code=401, detail="Token peta wajib")
     try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Link peta kedaluwarsa")
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM],
+                             options={"verify_exp": False})
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Link peta tidak valid")
     if payload.get("typ") != "peta":

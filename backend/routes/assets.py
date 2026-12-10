@@ -2,6 +2,7 @@
 import re
 import uuid
 import base64
+import hashlib
 import logging
 import asyncio
 from collections import deque
@@ -731,6 +732,7 @@ async def get_assets(
     beli_dari: str = "",
     beli_sampai: str = "",
     tambahan: DetailFilterAset = Depends(baca_detail_filter_aset),
+    dengan_masa_manfaat: bool = False,
     _user: dict = Depends(require_user),
 ):
     """Get paginated assets with advanced filters - optimized for millions of records"""
@@ -759,6 +761,9 @@ async def get_assets(
     
     # Lightweight shared list projection (see LIST_PROJECTION above)
     projection = LIST_PROJECTION
+    if dengan_masa_manfaat:
+        from routes.penilaian import MASA_MANFAAT_PROJECTION
+        projection = {**projection, **MASA_MANFAAT_PROJECTION}
 
     # Clamp page_size - allow up to 500 for power users
     page_size = min(max(page_size, 10), 500)
@@ -801,6 +806,9 @@ async def get_assets(
         assets = assets[:page_size]
         next_cursor = encode_cursor(context, assets[-1], current_page + 1)
     await lengkapi_psp(assets, _user)
+    if dengan_masa_manfaat:
+        from routes.penilaian import lengkapi_masa_manfaat
+        await lengkapi_masa_manfaat(assets)
 
     total_pages = max(1, (total + page_size - 1) // page_size)
     
@@ -822,6 +830,7 @@ async def get_assets_offline_snapshot(
     skip: int = 0,
     cursor: str = "",
     limit: int = 1000,
+    dengan_masa_manfaat: bool = False,
     _user: dict = Depends(require_user),
 ):
     """Delta feed for the client-side offline read cache (inventory mode).
@@ -883,7 +892,11 @@ async def get_assets_offline_snapshot(
     pipeline = [{"$match": match}, {"$sort": {"id": 1}}]
     if not cursor and skip:
         pipeline.append({"$skip": skip})
-    pipeline += [{"$limit": limit}, {"$project": LIST_PROJECTION}]
+    projection = LIST_PROJECTION
+    if dengan_masa_manfaat:
+        from routes.penilaian import MASA_MANFAAT_PROJECTION
+        projection = {**projection, **MASA_MANFAAT_PROJECTION}
+    pipeline += [{"$limit": limit}, {"$project": projection}]
 
     total, assets = await asyncio.gather(
         db.assets.count_documents(base_query),
@@ -893,6 +906,9 @@ async def get_assets_offline_snapshot(
     # `psp`. Tanpa ini penanda ber-PSP lenyap begitu petugas kehilangan sinyal,
     # dan itu terbaca sebagai bug, bukan sebagai "sedang luring".
     await lengkapi_psp(assets, _user)
+    if dengan_masa_manfaat:
+        from routes.penilaian import lengkapi_masa_manfaat
+        await lengkapi_masa_manfaat(assets)
     # Kursor halaman berikut = id item terakhir bila halaman PENUH (mungkin masih
     # ada); halaman tak-penuh → "" (penanda selesai, kembar dgn items<limit).
     next_cursor = assets[-1]["id"] if len(assets) == limit and assets else ""
@@ -1534,6 +1550,7 @@ def _strip_media(asset: dict) -> dict:
     menyisipkan photo_count/document_count. Dipakai GET ?exclude_media=true dan
     respons tulis (POST/PUT/PATCH) — klien sudah memegang medianya sendiri,
     mengirim balik ratusan KB base64 hanya membuang kuota & waktu."""
+    asset.pop("_edit_receipts", None)
     real_photos = media_array(asset.get("photos"))
     asset["photo_count"] = len(media_array(asset.get("photo_gridfs_ids"))) or len(real_photos)
     asset["photos"] = []
@@ -2302,6 +2319,9 @@ async def update_asset(asset_id: str, asset: AssetCreate, request: Request,
 
     raw_key = request.headers.get("Idempotency-Key", "").strip()
     idem_key = kunci_idem(f"asset-put:{asset_id}:{raw_key}", _user) if raw_key else ""
+    tanda = hashlib.sha256(idem_key.encode()).hexdigest() if idem_key else ""
+    if tanda and tanda in existing.get("_edit_receipts", []):
+        return await _respons_edit_tersimpan(existing, _user, idem_key)
     if idem_key:
         cached = await get_idempotent_response(idem_key)
         if cached and cached.get("response"):
@@ -2329,6 +2349,10 @@ async def update_asset(asset_id: str, asset: AssetCreate, request: Request,
             if cached and cached.get("response"):
                 return await _respons_aset_terverifikasi(cached["response"], _user, replay=True)
         if claim != "new":
+            committed = await db.assets.find_one({"id": asset_id, "_edit_receipts": tanda})
+            if committed:
+                await pastikan_akses_aset(_user, committed)
+                return await _respons_edit_tersimpan(committed, _user, idem_key)
             raise HTTPException(409, "Permintaan dengan kunci idempotensi ini sedang diproses, coba lagi sebentar")
 
     # --- Optimistic Concurrency Control (OCC) ---
@@ -2355,6 +2379,7 @@ async def update_asset(asset_id: str, asset: AssetCreate, request: Request,
                         "version": current_version,
                         "asset_code": current_clean.get("asset_code"),
                         "asset_name": current_clean.get("asset_name"),
+                        "activity_id": current_clean.get("activity_id"),
                     },
                 },
             )
@@ -2490,6 +2515,8 @@ async def update_asset(asset_id: str, asset: AssetCreate, request: Request,
         # also match docs where version is missing ($exists=False).
         cas_filter = _build_cas_filter(asset_id, current_version)
         _ops = {"$set": update_data, "$inc": {"version": 1}}
+        if tanda:
+            _ops["$push"] = {"_edit_receipts": {"$each": [tanda], "$slice": -32}}
         if _geo_unset:
             _ops["$unset"] = _geo_unset
         commit_attempted = True
@@ -2497,14 +2524,22 @@ async def update_asset(asset_id: str, asset: AssetCreate, request: Request,
         if result.matched_count == 0:
             commit_attempted = False  # Acknowledged CAS rejection: no write.
             # Someone else bumped version between our read and write — 409
-            fresh = await db.assets.find_one({"id": asset_id}, {"_id": 0, "version": 1, "asset_code": 1, "asset_name": 1})
+            fresh = await db.assets.find_one({"id": asset_id})
+            if fresh and tanda and tanda in fresh.get("_edit_receipts", []):
+                if prepared_checklist is not None:
+                    await discard_staged(fs_bucket, prepared_checklist, database=db, asset_id=asset_id)
+                await discard_uncommitted_photos(db, fs_bucket, asset_id, new_main_photo_ids)
+                await pastikan_akses_aset(_user, fresh)
+                return await _respons_edit_tersimpan(fresh, _user, idem_key)
+            current = {k: fresh[k] for k in ("id", "version", "asset_code", "asset_name", "activity_id")
+                       if fresh and k in fresh}
             raise HTTPException(
                 status_code=409,
                 detail={
                     "message": "Aset telah diubah oleh pengguna lain (race condition). Muat ulang dan coba lagi.",
                     "current_version": (fresh or {}).get("version", current_version + 1),
                     "your_version": current_version,
-                    "current": fresh or {},
+                    "current": current,
                 },
             )
     except HTTPException as error:
@@ -2603,12 +2638,21 @@ PATCHABLE_FIELDS = frozenset(SCALAR_FIELD_NAMES) | {
     "stiker_photo_index", "activity_id",
 }
 
+async def _respons_edit_tersimpan(existing, user, idem_key):
+    current = {k: v for k, v in existing.items() if k != "_id"}
+    response = await _respons_aset_terverifikasi(_strip_media(current), user)
+    if idem_key:
+        await store_idempotent_response(idem_key, response.model_dump(mode="json"), 200)
+    return response
+
+
 @assets_router.patch("/assets/{asset_id}")
 async def patch_asset(asset_id: str, request: Request, _user: dict = Depends(require_writer)):
     """Partial update — only update the fields provided in the body.
     Supports OCC via If-Match header (expected version) and Idempotency-Key header."""
     # --- Idempotency: replay cached response if same key seen recently ---
     idem_key = kunci_idem(request.headers.get("Idempotency-Key", ""), _user)
+    tanda = hashlib.sha256(idem_key.encode()).hexdigest() if idem_key else ""
     if idem_key:
         cached = await get_idempotent_response(idem_key)
         if cached and cached.get("response"):
@@ -2620,6 +2664,10 @@ async def patch_asset(asset_id: str, request: Request, _user: dict = Depends(req
             if cached and cached.get("response"):
                 return await _respons_aset_terverifikasi({**cached["response"]}, _user, replay=True)
         elif _idem == "pending":
+            committed = await db.assets.find_one({"id": asset_id, "_edit_receipts": tanda})
+            if committed:
+                await pastikan_akses_aset(_user, committed)
+                return await _respons_edit_tersimpan(committed, _user, idem_key)
             raise HTTPException(status_code=409, detail="Permintaan dengan kunci idempotensi ini sedang diproses, coba lagi sebentar")
 
     body = await request.json()
@@ -2634,6 +2682,8 @@ async def patch_asset(asset_id: str, request: Request, _user: dict = Depends(req
         raise HTTPException(status_code=404, detail="Aset tidak ditemukan")
 
     await pastikan_akses_aset(_user, existing)
+    if tanda and tanda in existing.get("_edit_receipts", []):
+        return await _respons_edit_tersimpan(existing, _user, idem_key)
     # Kegiatan yang sudah disahkan terkunci — cek activity asal DAN tujuan
     await ensure_activity_not_sealed(existing.get("activity_id"))
     body_activity_id = body.get("activity_id")
@@ -2643,30 +2693,6 @@ async def patch_asset(asset_id: str, request: Request, _user: dict = Depends(req
     if "pengguna_nip" in body:
         await _enforce_pegawai_terdaftar(body.get("pengguna_nip"),
                                          existing.get("pengguna_nip"))
-
-    # --- Optimistic Concurrency Control ---
-    if_match = request.headers.get("If-Match", "").strip().strip('"')
-    current_version = int(existing.get("version", 1))
-    if if_match:
-        try:
-            expected = int(if_match)
-        except ValueError:
-            expected = current_version
-        if expected != current_version:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "message": "Aset telah diubah oleh pengguna lain. Muat ulang dan coba lagi.",
-                    "current_version": current_version,
-                    "your_version": expected,
-                    "current": {
-                        "id": existing.get("id"),
-                        "version": current_version,
-                        "asset_code": existing.get("asset_code"),
-                        "asset_name": existing.get("asset_name"),
-                    },
-                },
-            )
 
     # Filter to patchable fields only
     update_data = {k: v for k, v in body.items() if k in PATCHABLE_FIELDS}
@@ -2714,6 +2740,41 @@ async def patch_asset(asset_id: str, request: Request, _user: dict = Depends(req
     if not update_data and not has_photo_ops:
         raise HTTPException(status_code=400, detail="Tidak ada field yang diubah")
     kosongkan_nomor_kontrak_non_kontrak(update_data, existing)
+
+    perubahan_diminta = {**update_data}
+    operasi_media = has_photo_ops or bool({"photos", "photo", "document_checklist", "thumbnail_index",
+                                           "stiker_photo_index"} & update_data.keys())
+
+    def sudah_sesuai(doc):
+        return not operasi_media and all(doc.get(k) == v for k, v in perubahan_diminta.items())
+
+    if sudah_sesuai(existing):
+        return await _respons_edit_tersimpan(existing, _user, idem_key)
+
+    # --- Optimistic Concurrency Control ---
+    if_match = request.headers.get("If-Match", "").strip().strip('"')
+    current_version = int(existing.get("version", 1))
+    if if_match:
+        try:
+            expected = int(if_match)
+        except ValueError:
+            expected = current_version
+        if expected != current_version:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "Aset telah diubah oleh pengguna lain. Muat ulang dan coba lagi.",
+                    "current_version": current_version,
+                    "your_version": expected,
+                    "current": {
+                        "id": existing.get("id"),
+                        "version": current_version,
+                        "asset_code": existing.get("asset_code"),
+                        "asset_name": existing.get("asset_name"),
+                        "activity_id": existing.get("activity_id"),
+                    },
+                },
+            )
 
     # Validate uniqueness: asset_code + NUP (only if either changed)
     new_code = update_data.get("asset_code", existing["asset_code"])
@@ -3022,6 +3083,8 @@ async def patch_asset(asset_id: str, request: Request, _user: dict = Depends(req
         # Support legacy docs without version field.
         cas_filter = _build_cas_filter(asset_id, current_version)
         _ops = {"$set": update_data, "$inc": {"version": 1}}
+        if tanda:
+            _ops["$push"] = {"_edit_receipts": {"$each": [tanda], "$slice": -32}}
         if _geo_unset:
             _ops["$unset"] = _geo_unset
         commit_attempted = True
@@ -3031,14 +3094,22 @@ async def patch_asset(asset_id: str, request: Request, _user: dict = Depends(req
         )
         if result.matched_count == 0:
             commit_attempted = False  # Acknowledged CAS rejection: no write.
-            fresh = await db.assets.find_one({"id": asset_id}, {"_id": 0, "version": 1, "asset_code": 1, "asset_name": 1})
+            fresh = await db.assets.find_one({"id": asset_id})
+            if fresh and ((tanda and tanda in fresh.get("_edit_receipts", [])) or sudah_sesuai(fresh)):
+                if checklist_prepared:
+                    await discard_staged(fs_bucket, checklist_prepared, database=db, asset_id=asset_id)
+                await discard_uncommitted_photos(db, fs_bucket, asset_id, newly_uploaded_gridfs)
+                await pastikan_akses_aset(_user, fresh)
+                return await _respons_edit_tersimpan(fresh, _user, idem_key)
+            current = {k: fresh[k] for k in ("id", "version", "asset_code", "asset_name", "activity_id")
+                       if fresh and k in fresh}
             raise HTTPException(
                 status_code=409,
                 detail={
                     "message": "Aset telah diubah oleh pengguna lain. Muat ulang dan coba lagi.",
                     "current_version": (fresh or {}).get("version", current_version + 1),
                     "your_version": current_version,
-                    "current": fresh or {},
+                    "current": current,
                 },
             )
     except HTTPException as error:

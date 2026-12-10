@@ -151,7 +151,7 @@ export function buatPemuatDaftarAset(konteks) {
         // yang merebut prioritas dari permintaan pengguna yang lebih baru.
         let r;
         while (true) {
-          const params = new URLSearchParams();
+          const params = new URLSearchParams({ dengan_masa_manfaat: "true" });
           if (search) params.append("search", search);
           params.append("sort_by", sort || "newest");
           params.append("page", String(page));
@@ -244,7 +244,7 @@ export function buatPemuatDaftarAset(konteks) {
       if (!isOnlineRef.current) throw new Error("luring");
       const ambil = async pg => {
         if (!penjaga.berlaku(tiket)) return HASIL_USANG;
-        const params = new URLSearchParams();
+        const params = new URLSearchParams({ dengan_masa_manfaat: "true" });
         if (search) params.append("search", search);
         params.append("sort_by", sort || "newest");
         params.append("page", String(pg));
@@ -341,7 +341,7 @@ export function buatPemuatDaftarAset(konteks) {
         if (served) return served;
       }
       try {
-        const params = new URLSearchParams();
+        const params = new URLSearchParams({ dengan_masa_manfaat: "true" });
         if (debouncedSearch) params.append("search", debouncedSearch);
         params.append("sort_by", sortBy || "newest");
         params.append("page", String(nextPage));
@@ -385,7 +385,7 @@ export function buatPemuatDaftarAset(konteks) {
         if (served) return served;
       }
       try {
-        const params = new URLSearchParams();
+        const params = new URLSearchParams({ dengan_masa_manfaat: "true" });
         if (debouncedSearch) params.append("search", debouncedSearch);
         params.append("sort_by", sortBy || "newest");
         params.append("page", String(prevPage));

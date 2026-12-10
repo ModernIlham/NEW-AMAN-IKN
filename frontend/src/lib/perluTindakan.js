@@ -14,8 +14,8 @@ export const INFO_JENIS = {
   konflik: {
     judul: "Bentrok versi",
     sebab: "Aset ini diubah pengguna lain sebelum perubahan Anda terkirim.",
-    saran: "Lihat aset untuk membandingkan isian terbaru. Pilih \"Kirim perubahan saya\" untuk menerapkan perubahan Anda di atas versi terbaru, atau \"Abaikan\" untuk memakai versi server.",
-    labelUlang: "Kirim perubahan saya",
+    saran: "Simpan isian sebagai draf untuk melanjutkan dari versi terbaru aset.",
+    labelUlang: "Simpan sebagai draf",
   },
   terkunci: {
     judul: "Kegiatan terkunci",

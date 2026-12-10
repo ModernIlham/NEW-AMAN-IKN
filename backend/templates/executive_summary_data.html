@@ -1,3 +1,4 @@
+{% from "_executive_columns.html" import rincian %}
 <!DOCTYPE html>
 <html lang="id">
 <head>
@@ -122,61 +123,61 @@
 {% endif %}
 
 <div class="data-table-wrapper">
-    {% if marker_khusus %}
-        {% include "executive_summary_marker_rows.html" %}
-    {% else %}
     {% if data_group_by %}
     <div class="group-banner">Dikelompokkan menurut <strong>{{ data_group_label }}</strong>.
         Urutan dalam setiap kelompok mengikuti sort daftar; urutan kelompok mengikuti kemunculan pertama.</div>
     {% endif %}
+    {% if marker_khusus %}
+        {% include "executive_summary_marker_rows.html" %}
+    {% else %}
     {% set groups = chunk_groups if data_group_by else [{"assets": chunk_assets, "offset": global_offset}] %}
     {% for group in groups %}
     <table class="data-table">
         <colgroup>
-            {% for width in [3, 8, 6, 12, 12, 4, 8, 15, 12, 12, 8] %}<col style="width:{{ width }}%;" />{% endfor %}
+            {% for c in kolom %}<col style="width:{{ c.width }}%;" />{% endfor %}
         </colgroup>
         <thead>
             {% if data_group_by %}
-            <tr><th colspan="11" class="group-heading">{{ data_group_label }}: {{ group.label }}{% if group.lanjutan %} (lanjutan){% endif %}
+            <tr><th colspan="{{ kolom|length }}" class="group-heading">{{ data_group_label }}: {{ group.label }}{% if group.lanjutan %} (lanjutan){% endif %}
                 <div class="group-meta">{{ group.count }} aset - Rp {{ group.value_fmt }}{% if group.part_count != group.count %} - {{ group.part_count }} aset di bagian ini{% endif %}</div>
             </th></tr>
             {% endif %}
             <tr>
-                <th style="width:3%;">No</th>
-                <th style="width:8%;">Foto</th>
-                <th style="width:6%;">Stiker</th>
-                <th style="width:12%;">Identitas Barang</th>
-                <th style="width:12%;">Nama Barang</th>
-                <th style="width:4%;">Tahun</th>
-                <th style="width:8%;">Nilai (Rp)</th>
-                <th style="width:15%;">Kondisi & Status</th>
-                <th style="width:12%;">Lokasi & Pengguna</th>
-                <th style="width:12%;">Kelengkapan Dok.</th>
-                <th style="width:8%;">Keterangan</th>
+                {% for c in kolom %}<th>{{ c.label }}</th>{% endfor %}
             </tr>
         </thead>
         <tbody>
             {% for a in group.assets %}
+            {% set nomor = loop.index %}
             <tr>
-                <td class="center">{{ group.offset + loop.index }}</td>
+                {% for c in kolom %}
+                {% if c.key == "no" %}
+                <td class="center">{{ group.offset + nomor }}</td>
+                {% elif c.key == "foto" %}
                 <td class="photo-cell">
                     {% if a.photo_url %}<img src="{{ a.photo_url }}" class="photo-img" alt="Foto" />
                     {% else %}<div class="photo-empty">No Foto</div>{% endif %}
                 </td>
+                {% elif c.key == "stiker" %}
                 <td class="stiker-cell">
                     {% if a.stiker_url %}<img src="{{ a.stiker_url }}" class="stiker-img" alt="Stiker" /><div class="stiker-badge-mini">STIKER</div>
                     {% else %}<div class="stiker-empty">-</div>{% endif %}
                 </td>
+                {% elif c.key == "identitas" %}
                 <td><div class="cell-clip">
                     <div class="cell-code">{{ a.asset_code }} NUP {{ a.nup or '-' }}</div>
                     <div class="cell-sub"><span class="label">Kat:</span> {{ a.category_label }}</div>
                 </div></td>
+                {% elif c.key == "nama" %}
                 <td><div class="cell-clip">
                     <div class="cell-main">{{ a.asset_name }}</div>
                     <div class="cell-sub"><span class="label">Merk:</span> {{ a.brand_model }}</div>
                 </div></td>
+                {% elif c.key == "tahun" %}
                 <td class="center">{{ a.year or '-' }}</td>
+                {% elif c.key == "nilai" %}
                 <td class="right" style="font-weight:600;">{{ a.value_fmt }}</td>
+                {% elif c.key == "kondisi" %}
                 <td><div class="cell-clip">
                     <div class="cell-badge-row">
                         {% if a.condition_badge %}<span class="badge {{ a.condition_badge_class }}">{{ a.condition_badge }}</span>{% endif %}
@@ -184,20 +185,26 @@
                     </div>
                     {% if a.status_detail %}<div class="cell-divider"></div><div class="cell-sub">{{ a.status_detail }}</div>{% endif %}
                 </div></td>
+                {% elif c.key == "lokasi" %}
                 <td><div class="cell-clip">
                     <div class="cell-main" style="font-weight:500;">{{ a.location or '-' }}</div>
                     <div class="cell-sub"><span class="label">Pengguna:</span> {{ a.user or '-' }}</div>
                     {% if a.coords %}<div class="cell-coords">{{ a.coords }}</div>{% endif %}
                 </div></td>
+                {% elif c.key == "dokumen" %}
                 <td><div class="cell-clip">
                     <div class="cell-sub" style="line-height:1.5;">{{ a.kelengkapan or '-' }}</div>
                     {% if a.eselon1 %}<div class="cell-sub"><span class="label">Es. I:</span> {{ a.eselon1 }}</div>{% endif %}
                     {% if a.eselon2 %}<div class="cell-sub"><span class="label">Es. II:</span> {{ a.eselon2 }}</div>{% endif %}
                 </div></td>
+                {% elif c.key == "catatan" %}
                 <td><div class="cell-clip" style="font-size:7px;">
-                    {% if a.id_tiang %}<div class="cell-sub"><span class="label">ID Tiang:</span> <strong>{{ a.id_tiang }}</strong></div>{% endif %}
                     {{ a.notes or '-' }}
                 </div></td>
+                {% elif c.key == "detail" %}<td>{{ rincian(a.detail_lines) }}</td>
+                {% elif c.key == "id_tiang" %}<td><strong class="id-tiang">{{ a.id_tiang }}</strong></td>
+                {% endif %}
+                {% endfor %}
             </tr>
             {% endfor %}
         </tbody>

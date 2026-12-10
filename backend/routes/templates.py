@@ -45,9 +45,7 @@ templates_router = APIRouter()
 # ----------------------------------------------------------------------------
 ASSET_TEMPLATE_SCHEMA = [
     {"field": "asset_code", "required": True, "width": 15,
-     "rule": "Wajib. Tepat 10 digit angka. TERISI OTOMATIS saat kolom "
-             "'category' dipilih dari dropdown — boleh juga diketik sendiri "
-             "(ketikan menimpa isian otomatis).",
+     "rule": "Wajib. Tepat 10 digit angka. Di Excel, isi kode atau nama kategori pada kolom pertama.",
      "sample1": "3030103001", "sample2": "3050105007", "dropdown": None},
     {"field": "NUP", "required": False, "width": 8,
      "rule": "Nomor Urut Pendaftaran (angka).",
@@ -56,7 +54,7 @@ ASSET_TEMPLATE_SCHEMA = [
      "rule": "Wajib. Nama aset.",
      "sample1": "Laptop Dell", "sample2": "Meja Kantor", "dropdown": None},
     {"field": "category", "required": True, "width": 18,
-     "rule": "Wajib. Pilih dari daftar kategori (dropdown).",
+     "rule": "Wajib. Di Excel, terisi dari kode atau nama kategori pada kolom pertama.",
      "sample1": "Elektronik & IT", "sample2": "Furniture/Mebel",
      "dropdown": "_DYNAMIC_CATEGORY_"},
     {"field": "brand", "required": False, "width": 12,
@@ -321,7 +319,8 @@ async def download_xlsx_template(_user: dict = Depends(require_user)):
             "Mesin & Peralatan", "Lainnya",
         ]
 
-    n_cols = len(ASSET_TEMPLATE_SCHEMA)
+    input_kategori = "Kode barang atau nama kategori"
+    n_cols = len(ASSET_TEMPLATE_SCHEMA) + 1
 
     buffer = io.BytesIO()
     workbook = xlsxwriter.Workbook(buffer, {"in_memory": True,
@@ -362,8 +361,8 @@ async def download_xlsx_template(_user: dict = Depends(require_user)):
     ws.merge_range(f"A1:{last_col_letter}1", "TEMPLATE IMPORT DATA ASET", title_fmt)
     ws.merge_range(
         f"A2:{last_col_letter}2",
-        "Isi data mulai dari baris 5. Kolom merah (*) wajib diisi. "
-        "Gunakan dropdown untuk Kategori, Kondisi, Status, Stiker, dan Status Inventarisasi.",
+        "Baris 5–6 berisi contoh. Mulai di baris 7. Isi kolom A dengan kode 10 digit "
+        "atau pilih nama kategori. Kolom asset_code dan category terisi otomatis.",
         subtitle_fmt,
     )
     ws.set_row(0, 30)
@@ -377,19 +376,20 @@ async def download_xlsx_template(_user: dict = Depends(require_user)):
 
     # Headers row (row 4 → 0-indexed 3)
     header_row = 3
-    for col, c in enumerate(ASSET_TEMPLATE_SCHEMA):
+    ws.write(header_row, 0, input_kategori, header_fmt)
+    for col, c in enumerate(ASSET_TEMPLATE_SCHEMA, start=1):
         label = f"{c['field']} *" if c["required"] else c["field"]
         fmt = required_header_fmt if c["required"] else header_fmt
         ws.write(header_row, col, label, fmt)
     ws.set_row(header_row, 30)
 
     # Sample rows (rows 5 & 6 → 0-indexed 4 & 5)
-    for col, c in enumerate(ASSET_TEMPLATE_SCHEMA):
+    for col, c in enumerate(ASSET_TEMPLATE_SCHEMA, start=1):
         ws.write(header_row + 1, col, c["sample1"], sample_fmt)
         ws.write(header_row + 2, col, c["sample2"], sample_fmt)
 
     # Column widths
-    for col, c in enumerate(ASSET_TEMPLATE_SCHEMA):
+    for col, c in enumerate(ASSET_TEMPLATE_SCHEMA, start=1):
         ws.set_column(col, col, c["width"])
 
     # === Hidden helper sheet for dropdown lists that exceed Excel's 255-char
@@ -398,51 +398,57 @@ async def download_xlsx_template(_user: dict = Depends(require_user)):
     helper = workbook.add_worksheet("_lists")
     helper.hide()
 
-    # Kolom A & B DIPESAN untuk pasangan (label kategori → kode_aset) yang
-    # dipakai rumus auto-isi `asset_code`. Daftar dropdown panjang mulai dari
-    # kolom C ke kanan.
-    for i, (lab, kode) in enumerate(pasangan_kode):
-        helper.write_string(i, 0, lab)
-        helper.write_string(i, 1, kode)   # sebagai TEKS: kode barang berawalan 0 tak boleh dipangkas
-    n_pasangan = len(pasangan_kode)
-    helper_col = 2  # daftar panjang menempati satu kolom masing-masing, mulai C
+    # Dua daftar agar kode selalu bisa menentukan kategori, termasuk saat
+    # beberapa kode memiliki label yang sama.
+    pasangan_terdaftar = {}
+    for c in categories:
+        kode = str(c.get("kode_aset") or "").strip()
+        label = str(c.get("label") or "").strip()
+        if kode and label:
+            pasangan_terdaftar[kode] = label
+    for i, (label, kode) in enumerate(pasangan_kode):
+        helper.write_string(i, 0, label)
+        helper.write_string(i, 1, kode)
+    for i, (kode, label) in enumerate(pasangan_terdaftar.items()):
+        helper.write_string(i, 2, kode)
+        helper.write_string(i, 3, label)
+    for i, label in enumerate(cat_labels):
+        helper.write_string(i, 4, label)
+    workbook.define_name("KategoriBarang", f"=_lists!$E$1:$E${len(cat_labels)}")
 
-    # ── Auto-isi kolom `asset_code` dari kategori yang dipilih ────────────────
-    # Laporan lapangan: memilih kategori di dropdown tidak mengisi kolom
-    # "asset_code *". Kode barang & deskripsi memang berpasangan satu-satu di
-    # Kelola Kategori Aset, jadi pilihan kategori CUKUP untuk menentukan kodenya.
-    #
-    # Rumus, bukan makro: berkas tetap .xlsx biasa tanpa peringatan keamanan.
-    # Operator tetap bisa MENIMPA sel ini dengan ketikan sendiri — rumus hanya
-    # mengisi selama selnya belum disentuh. Baris contoh (2 baris pertama)
-    # sengaja dilewati agar contoh kode aslinya tetap terlihat.
-    #
-    # Jaring pengaman ada di sisi server: bila sel ini sampai kosong (mis.
-    # berkas tak pernah dibuka di Excel sehingga nilai rumus belum ter-cache,
-    # atau operator memakai CSV), impor mengisi sendiri kode dari kategori.
-    if n_pasangan:
-        kolom_kategori = None
-        for i, c in enumerate(ASSET_TEMPLATE_SCHEMA):
-            if c["field"] == "category":
-                kolom_kategori = _excel_col_letter(i)
-                break
-        if kolom_kategori:
-            baris_pertama_kosong = header_row + 3   # setelah 2 baris contoh
-            for r in range(baris_pertama_kosong, 1001):
-                sel_kategori = f"${kolom_kategori}${r + 1}"
-                ws.write_formula(
-                    r, 0,
-                    f'=IF({sel_kategori}="","",IFERROR(INDEX(_lists!$B$1:$B${n_pasangan},'
-                    f'MATCH({sel_kategori},_lists!$A$1:$A${n_pasangan},0)),""))',
-                    None, "",
-                )
+    kode_col = next(i for i, c in enumerate(ASSET_TEMPLATE_SCHEMA, start=1) if c["field"] == "asset_code")
+    kategori_col = next(i for i, c in enumerate(ASSET_TEMPLATE_SCHEMA, start=1) if c["field"] == "category")
+    fmt_teks = workbook.add_format({"num_format": "@"})
+    ws.set_column(0, 0, 35, fmt_teks)
+    ws.set_column(kode_col, kode_col, 15, fmt_teks)
+    ws.freeze_panes(header_row + 1, 1)
+    ws.data_validation(header_row + 3, 0, 1000, 0, {
+        "validate": "list", "source": "=KategoriBarang", "show_error": False,
+        "input_title": "Kode atau kategori",
+        "input_message": "Ketik kode 10 digit atau pilih kategori. Bila nama dipakai oleh beberapa kode, masukkan kodenya.",
+    })
+
+    n_label, n_kode = len(pasangan_kode), len(pasangan_terdaftar)
+    for r in range(header_row + 3, 1001):
+        sumber = f'TRIM(A{r + 1}&"")'
+        # MATCH memakai wildcard. Perlakukan *, ? dan ~ sebagai teks katalog.
+        cocok = f'SUBSTITUTE(SUBSTITUTE(SUBSTITUTE({sumber},"~","~~"),"*","~*"),"?","~?")'
+        kode_manual = f'IF(AND(LEN({sumber})=10,IFERROR(TEXT(VALUE({sumber}),"0000000000")={sumber},FALSE)),{sumber},"")'
+        kode_rumus = (f'IFERROR(INDEX(_lists!$B$1:$B${n_label},MATCH({cocok},_lists!$A$1:$A${n_label},0)),{kode_manual})'
+                      if n_label else kode_manual)
+        kode_sel = f'{_excel_col_letter(kode_col)}{r + 1}'
+        nama_rumus = (f'IFERROR(INDEX(_lists!$D$1:$D${n_kode},MATCH({kode_sel},_lists!$C$1:$C${n_kode},0)),"")'
+                      if n_kode else '""')
+        ws.write_formula(r, kode_col, f'=IF({sumber}="","",{kode_rumus})', None, "")
+        ws.write_formula(r, kategori_col, f'=IF({kode_sel}="","",{nama_rumus})', None, "")
+    helper_col = 5
 
     # Data validation dropdowns (rows 5-1000 → user data rows)
-    for col, c in enumerate(ASSET_TEMPLATE_SCHEMA):
+    for col, c in enumerate(ASSET_TEMPLATE_SCHEMA, start=1):
         dropdown = c.get("dropdown")
-        if not dropdown:
+        if not dropdown or dropdown == "_DYNAMIC_CATEGORY_":
             continue
-        source = cat_labels if dropdown == "_DYNAMIC_CATEGORY_" else dropdown
+        source = dropdown
 
         # Excel hard limits: input_title 32 chars, error_title 32 chars.
         # If the joined comma source > 255 chars, fall back to a range reference.

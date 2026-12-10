@@ -7,9 +7,8 @@ tamu cukup mengisi nama). Masa tayang dapat DIPERPANJANG. Setelah kedaluwarsa,
 link hanya bisa dibuka oleh operator/admin satker + kegiatan terkait (untuk
 melihat/mengarsipkan & memperpanjang).
 
-Desain token: masa tayang NYATA di DB (`peta_shares.berlaku_sampai`), token
-diberi exp longgar (plafon) — perpanjang cukup ubah field DB tanpa mematikan
-link yang sudah tersebar. Pembatalan = `status="batal"`. Isolasi M-SCOPE:
+Masa tayang disimpan di DB (`peta_shares.berlaku_sampai`). Tautan yang
+sudah tersebar memakai pengaturan terbaru pada dokumen share. Pembatalan = `status="batal"`. Isolasi M-SCOPE:
 share distempel `kode_satker` kegiatan; hanya satker itu (super-admin lolos)
 yang boleh mengelola & membuka pasca-kedaluwarsa.
 """
@@ -19,6 +18,7 @@ import base64
 import asyncio
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
@@ -88,6 +88,16 @@ async def _link_peta_pendek(share_id: str, token: str, kode_satker: str = "",
     panjang = _link_peta(share_id, token)
     try:
         from tautan_pendek_utils import buat_tautan_pendek, url_pendek
+        lama = await db.tautan_pendek.find_one(
+            {"jenis": "peta", "ref": str(share_id), "dicabut": False},
+            {"_id": 0, "kode": 1, "tujuan": 1}, sort=[("created_at", 1)])
+        if lama:
+            try:
+                token_lama = parse_qs(urlsplit(lama.get("tujuan", "")).query).get("token", [""])[0]
+                if await require_map_token(token_lama) == await require_map_token(token):
+                    return url_pendek(lama["kode"])
+            except (HTTPException, ValueError):
+                pass
         kode = await buat_tautan_pendek(
             panjang, jenis="peta", ref=str(share_id), kode_satker=kode_satker,
             dibuat_oleh=oleh, pakai_ulang=True)
@@ -143,6 +153,8 @@ def _kedaluwarsa(share: dict) -> bool:
     """True bila masa tayang lampau. Bandingkan sebagai datetime AWARE (bukan
     string leksikografis) agar offset zona waktu pada berlaku_sampai tak
     menyesatkan; jatuh ke perbandingan string hanya bila parse gagal."""
+    if share.get("selamanya"):
+        return False
     bs = str(share.get("berlaku_sampai") or "")
     if not bs:
         return False
@@ -294,6 +306,7 @@ class ShareIn(BaseModel):
     judul: Optional[str] = ""
     durasi_jam: Optional[int] = None
     berlaku_sampai: Optional[str] = None
+    selamanya: bool = False
     izinkan_titik_publik: bool = True
     izinkan_komentar_publik: bool = True
     #: Titik yang DIBAGIKAN. Kosong/None = seluruh aset kegiatan, sebagaimana
@@ -310,6 +323,13 @@ class ShareIn(BaseModel):
 class PerpanjangIn(BaseModel):
     durasi_jam: Optional[int] = None
     berlaku_sampai: Optional[str] = None
+    selamanya: bool = False
+    izinkan_titik_publik: Optional[bool] = None
+    izinkan_komentar_publik: Optional[bool] = None
+
+
+class PengaturanShareIn(BaseModel):
+    asset_ids: Optional[List[str]] = None
     izinkan_titik_publik: Optional[bool] = None
     izinkan_komentar_publik: Optional[bool] = None
 
@@ -419,7 +439,7 @@ async def buat_share(payload: ShareIn, user: dict = Depends(require_writer)):
     base = _now()
     jti = uuid.uuid4().hex
     share_id = str(uuid.uuid4())
-    berlaku = _hitung_berlaku(payload.durasi_jam, payload.berlaku_sampai, base)
+    berlaku = None if payload.selamanya else _hitung_berlaku(payload.durasi_jam, payload.berlaku_sampai, base)
     lingkup_ids = await _lingkup_aset(payload.activity_id, payload.asset_ids)
     nama_keg = (act.get("nama") or act.get("nama_kegiatan")
                 or act.get("judul") or "")
@@ -431,6 +451,7 @@ async def buat_share(payload: ShareIn, user: dict = Depends(require_writer)):
         "judul": str(payload.judul or "").strip()[:140],
         "jti": jti,
         "berlaku_sampai": berlaku,
+        "selamanya": payload.selamanya,
         "izinkan_titik_publik": bool(payload.izinkan_titik_publik),
         "izinkan_komentar_publik": bool(payload.izinkan_komentar_publik),
         # [] = seluruh aset kegiatan (perilaku sejak awal, dan tetap HIDUP:
@@ -446,7 +467,7 @@ async def buat_share(payload: ShareIn, user: dict = Depends(require_writer)):
     token = create_map_token(share_id, jti)
     await log_audit("buat_share_peta", payload.activity_id, share_id,
                     username=user.get("username", "system"),
-                    detail=f"Bagikan peta kolaboratif (s.d. {berlaku[:16]})",
+                    detail=f"Bagikan peta kolaboratif ({berlaku[:16] if berlaku else 'selamanya'})",
                     kode_satker=doc["kode_satker"])
     out = _share_keluar(doc)
     out["link"] = await _link_peta_pendek(
@@ -507,6 +528,28 @@ async def ubah_judul_share(share_id: str, payload: JudulIn,
     return {"ok": True, "judul": judul}
 
 
+@peta_kolaborasi_router.patch("/peta/share/{share_id}")
+async def ubah_pengaturan_share(share_id: str, payload: PengaturanShareIn,
+                                user: dict = Depends(require_writer)):
+    """Perbarui lingkup dan izin publik pada tautan yang sama."""
+    sh = await _muat_share(share_id)
+    await pastikan_akses_dok_satker(user, sh)
+    perubahan = payload.model_dump(exclude_unset=True, exclude_none=True)
+    if "asset_ids" in payload.model_fields_set:
+        perubahan["asset_ids"] = await _lingkup_aset(sh["activity_id"], payload.asset_ids)
+    if perubahan:
+        perubahan["updated_at"] = _now().isoformat()
+        hasil = await db.peta_shares.update_one(
+            {"id": share_id, "status": {"$ne": "batal"}}, {"$set": perubahan})
+        if not hasil.matched_count:
+            raise HTTPException(409, "Link peta sudah dibatalkan.")
+        await log_audit("ubah_pengaturan_share_peta", sh["activity_id"], share_id,
+                        username=user.get("username", "system"),
+                        detail="Perbarui lingkup atau izin peta kolaboratif",
+                        kode_satker=str(sh.get("kode_satker") or ""))
+    return {"ok": True}
+
+
 @peta_kolaborasi_router.put("/peta/share/{share_id}/perpanjang")
 async def perpanjang_share(share_id: str, payload: PerpanjangIn,
                            user: dict = Depends(require_writer)):
@@ -523,20 +566,20 @@ async def perpanjang_share(share_id: str, payload: PerpanjangIn,
             detail="Link sudah dibatalkan. Terbitkan ulang untuk membuat "
                    "tautan baru (tautan lama tetap mati).")
     now = _now()
-    # Plafon berlaku dipatok pada USIA TOKEN (created_at) agar link yang sudah
-    # tersebar (exp = created_at + plafon) tak kedaluwarsa lebih dulu dari DB.
-    plafon = _parse_iso(sh.get("created_at")) or now
-    berlaku = _hitung_berlaku(payload.durasi_jam, payload.berlaku_sampai, now, plafon)
-    setf = {"berlaku_sampai": berlaku, "status": "aktif",
-            "updated_at": now.isoformat()}
+    berlaku = None if payload.selamanya else _hitung_berlaku(payload.durasi_jam, payload.berlaku_sampai, now)
+    setf = {"berlaku_sampai": berlaku, "selamanya": payload.selamanya,
+            "status": "aktif", "updated_at": now.isoformat()}
     if payload.izinkan_titik_publik is not None:
         setf["izinkan_titik_publik"] = bool(payload.izinkan_titik_publik)
     if payload.izinkan_komentar_publik is not None:
         setf["izinkan_komentar_publik"] = bool(payload.izinkan_komentar_publik)
-    await db.peta_shares.update_one({"id": share_id}, {"$set": setf})
+    hasil = await db.peta_shares.update_one(
+        {"id": share_id, "status": {"$ne": "batal"}}, {"$set": setf})
+    if not hasil.matched_count:
+        raise HTTPException(409, "Link peta sudah dibatalkan.")
     await log_audit("perpanjang_share_peta", sh.get("activity_id", ""), share_id,
                     username=user.get("username", "system"),
-                    detail=f"Perpanjang masa tayang peta s.d. {berlaku[:16]}",
+                    detail=f"Masa tayang peta: {berlaku[:16] if berlaku else 'selamanya'}",
                     kode_satker=str(sh.get("kode_satker") or ""))
     return {"ok": True, "berlaku_sampai": berlaku}
 
@@ -552,8 +595,8 @@ async def terbitkan_ulang_share(share_id: str, payload: PerpanjangIn,
     await pastikan_akses_dok_satker(user, sh)
     now = _now()
     jti = uuid.uuid4().hex
-    berlaku = _hitung_berlaku(payload.durasi_jam, payload.berlaku_sampai, now)
-    setf = {"jti": jti, "berlaku_sampai": berlaku, "status": "aktif",
+    berlaku = None if payload.selamanya else _hitung_berlaku(payload.durasi_jam, payload.berlaku_sampai, now)
+    setf = {"jti": jti, "berlaku_sampai": berlaku, "selamanya": payload.selamanya, "status": "aktif",
             "updated_at": now.isoformat()}
     if payload.izinkan_titik_publik is not None:
         setf["izinkan_titik_publik"] = bool(payload.izinkan_titik_publik)
@@ -563,7 +606,7 @@ async def terbitkan_ulang_share(share_id: str, payload: PerpanjangIn,
     token = create_map_token(share_id, jti)
     await log_audit("terbitkan_ulang_share_peta", sh.get("activity_id", ""), share_id,
                     username=user.get("username", "system"),
-                    detail=f"Terbitkan ulang link peta (rotasi jti) s.d. {berlaku[:16]}",
+                    detail=f"Terbitkan ulang link peta (rotasi jti): {berlaku[:16] if berlaku else 'selamanya'}",
                     kode_satker=str(sh.get("kode_satker") or ""))
     # jti dirotasi → tautan pendek lama menunjuk token mati; cabut dulu.
     from tautan_pendek_utils import cabut_tautan
@@ -718,6 +761,7 @@ async def lihat_peta(share_id: str, request: Request,
         "judul": sh.get("judul") or "",
         "nama_kegiatan": sh.get("nama_kegiatan") or "",
         "berlaku_sampai": sh.get("berlaku_sampai") or "",
+        "selamanya": bool(sh.get("selamanya")),
         "kedaluwarsa": _kedaluwarsa(sh),
         "boleh_kontribusi": boleh_kontribusi,
         # Operator/admin satker share → boleh MODERASI (hapus titik/komentar).

@@ -9,7 +9,7 @@ jest.mock("axios");
 jest.mock("../../../lib/downloadFile", () => ({ downloadFileWithProgress: jest.fn() }));
 jest.mock("@/components/persuratan/BookingNomorButton", () => () => null);
 
-const info = { total_assets: 2, pages: [{ page: 1, start: 1, end: 2, count: 2 }] };
+const info = { total_assets: 2, ada_marker: true, pages: [{ page: 1, start: 1, end: 2, count: 2 }] };
 const props = { activityId: "kegiatan-1", data: {}, filterLaporan: "location=Gedung+A&location=Gedung+B&search=komputer", sortBy: "price_desc", filterAktifCount: 2 };
 beforeEach(() => {
   localStorage.clear();
@@ -132,4 +132,18 @@ test("rentang laporan membuka dua opsi dan mengirim ID Tiang bila dipilih", asyn
   expect(params.get("tata_letak")).toBe("marker_khusus");
   expect(params.get("detail_fields")).toBe("id_tiang");
   expect(nama).toContain("Data_Marker_Khusus_1-2");
+});
+
+test("kegiatan tanpa marker menawarkan Data Aset langsung dan memakai pilihan kolom", async () => {
+  axios.get.mockResolvedValueOnce({ data: { ...info, ada_marker: false } });
+  render(<ReportDownloads {...props} />);
+  await userEvent.click(await screen.findByTestId("detail-field-kolom_foto"));
+  expect(screen.queryByTestId("detail-field-id_tiang")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByTestId("download-data-page-1"));
+  const params = new URL(downloadFileWithProgress.mock.calls[0][0]).searchParams;
+  const fields = params.get("detail_fields").split(",");
+  expect(fields).toEqual(expect.arrayContaining(["atur_kolom", "kolom_identitas"]));
+  expect(fields).not.toContain("kolom_foto");
+  expect(params.get("tata_letak")).toBe("aset");
+  expect(screen.queryByRole("menuitem")).not.toBeInTheDocument();
 });

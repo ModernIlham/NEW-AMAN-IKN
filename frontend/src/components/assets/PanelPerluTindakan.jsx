@@ -58,7 +58,7 @@ function KartuTindakan({ entri, onLihat, onUlang, onAbaikan }) {
       {entri.jenis === "konflik" && entri.adaMedia && (
         <p className="text-xs text-orange-700 dark:text-orange-400 flex items-start gap-1">
           <ImageIcon className="w-3.5 h-3.5 mt-px flex-shrink-0" />
-          Simpanan ini berisi foto/dokumen sehingga tidak bisa dikirim ulang otomatis — unduh cadangan saat diminta, abaikan, lalu tambahkan ulang fotonya.
+          Foto baru dan dokumen akan ikut disimpan dalam draf. Tinjau kembali posisi atau penghapusan foto lama saat membuka aset.
         </p>
       )}
       <div className="flex flex-wrap gap-2 pt-1">

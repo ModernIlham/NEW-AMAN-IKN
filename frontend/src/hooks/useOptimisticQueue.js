@@ -7,10 +7,11 @@ import { summarizeSyncStatuses } from "../lib/syncStatus";
 import { terapkanHeaderSatker, getSatkerAktif } from "../lib/satkerAktif";
 import { idPenggunaAktif } from "../lib/pemilikAntrean";
 import { keputusanGagalTulisAntrean } from "../lib/idbErrors";
+import { simpanDrafKonflik } from "../lib/drafAset";
 import { patchTidakBertabrakan } from "../lib/assetFormData";
 import {
   operationId, appendOperation, appendOperations, readOperations, claimOperation, renewOperation,
-  acknowledgeOperation, failOperation, rebaseOperation, retryOperations, cancelOperations, renumberOperation, hasMediaMutation,
+  acknowledgeOperation, failOperation, rebaseOperation, retryOperations, cancelOperations, renumberOperation,
 } from "../lib/saveOutbox";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -68,14 +69,6 @@ function getAuditHeaders() {
 }
 
 const MAX_CONCURRENT = 3;
-function downloadPending(items) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify({ schema: "aman-outbox-backup-v1", items })], { type: "application/json" }));
-  const link = document.createElement("a");
-  link.href = url; link.download = "aman-simpanan-tertunda.json";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 export function useOptimisticQueue(options) {
   const callbacks = useRef(options);
   callbacks.current = options;
@@ -154,6 +147,12 @@ export function useOptimisticQueue(options) {
     return refreshing.current;
   }, [owner]);
 
+  const kembalikanDraf = useCallback(async (item, detail) => {
+    if (!await simpanDrafKonflik(item, detail)) return false;
+    await cancelOperations(item.pemilik, item.statusKey, item.antreanId);
+    return true;
+  }, []);
+
   const processTicket = useCallback(async ticket => {
     const controller = new AbortController();
     let heartbeatBusy = false;
@@ -226,10 +225,15 @@ export function useOptimisticQueue(options) {
       const retryAfter = retryHeader == null ? 0 : Number.isFinite(Number(retryHeader))
         ? Date.now() + Number(retryHeader) * 1000 : Date.parse(retryHeader);
       if (await failOperation(ticket, status, message, retryAfter)) {
-        if (mounted.current && idPenggunaAktif() === ticket.pemilik) {
-          if (status === "conflict") callbacks.current.onConflict?.(ticket.editId, error.response?.data?.detail || {});
-          if (ticket.isEdit) callbacks.current.onItemFailed?.(ticket.editId);
+        if (status === "conflict") {
+          let draf = false;
+          try { draf = await kembalikanDraf(ticket, detail); }
+          catch (e) { storageError(e); }
+          if (mounted.current && idPenggunaAktif() === ticket.pemilik) callbacks.current.onConflict?.(ticket.editId, draf
+            ? { ...detail, message: "Data aset berubah. Perubahan Anda disimpan sebagai draf." }
+            : detail || {});
         }
+        if (ticket.isEdit && mounted.current && idPenggunaAktif() === ticket.pemilik) callbacks.current.onItemFailed?.(ticket.editId);
         completions.current.get(ticket.antreanId)?.reject(error);
         completions.current.delete(ticket.antreanId);
         await refresh();
@@ -239,7 +243,7 @@ export function useOptimisticQueue(options) {
       active.current.delete(ticket.antreanId);
       if (mounted.current) pumpRef.current?.();
     }
-  }, [refresh]);
+  }, [refresh, kembalikanDraf, storageError]);
 
   const pump = useCallback(async () => {
     const canSend = () => mounted.current && owner && owner === idPenggunaAktif() && navigator.onLine;
@@ -305,21 +309,29 @@ export function useOptimisticQueue(options) {
   }, [owner, refresh, pump, storageError]);
   const enqueue = useCallback(input => enqueueBatch([input])[0], [enqueueBatch]);
 
-  // `version` opsional: panel Perlu Tindakan memuat baris terbaru dari server
-  // lalu menyerahkan versinya langsung — baris aset itu belum tentu ada di
-  // daftar termuat (getLatestVersion → null → retry konflik diam-diam batal).
-  const retry = useCallback((statusKey, version) => {
-    const blocked = pendingRef.current.find(item => item.statusKey === statusKey && item.state?.status === "conflict"
-      && hasMediaMutation(item.payload));
-    if (blocked) {
-      toast.error("Unduh cadangan terlebih dahulu. Tinjau versi terbaru, abaikan simpanan yang bentrok, lalu tambahkan ulang foto atau dokumen yang diperlukan.",
-        { duration: Infinity, action: { label: "Unduh cadangan", onClick: () => downloadPending(
-          pendingRef.current.filter(item => item.statusKey === statusKey)) } });
-      return;
-    }
-    retryOperations(owner, { statusKey, version: version ?? callbacks.current.getLatestVersion?.(statusKey) })
-      .then(refresh).then(pump).catch(storageError);
-  }, [owner, refresh, pump, storageError]);
+  const retry = useCallback(async statusKey => {
+    try {
+      let conflict = pendingRef.current.find(item => item.statusKey === statusKey && item.state?.status === "conflict");
+      if (conflict) {
+        if (!conflict.activityId && !conflict.payload?.activity_id) {
+          // Antrean lama belum menyimpan ID kegiatan.
+          const r = await axiosLargeUpload.get(`${API}/assets/${conflict.editId}?exclude_media=true`, {
+            saOverride: conflict.satkerAktif || "",
+          });
+          conflict = { ...conflict, activityId: r.data?.activity_id };
+        }
+        if (!await kembalikanDraf(conflict)) {
+          toast.info("Buka draf aset yang lebih baru terlebih dahulu.");
+          return;
+        }
+        toast.info("Perubahan disimpan sebagai draf. Buka aset untuk melanjutkan.");
+      } else {
+        await retryOperations(owner, { statusKey });
+      }
+      await refresh();
+      await pump();
+    } catch (error) { storageError(error); }
+  }, [owner, refresh, pump, kembalikanDraf, storageError]);
   const dismiss = useCallback(statusKey => {
     const removed = pendingRef.current.filter(item => item.statusKey === statusKey);
     const localOnly = removed.length && removed.every(item => item.localFailed);

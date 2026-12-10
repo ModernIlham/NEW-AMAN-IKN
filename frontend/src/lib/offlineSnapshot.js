@@ -307,6 +307,7 @@ async function tarikSnapshot({ db, activityId, userId, syncId, meta, onProgress,
   for (;;) {
     const params = new URLSearchParams({ activity_id: activityId, limit: String(PAGE_LIMIT) });
     if (cursor) params.append("cursor", cursor);
+    params.set("dengan_masa_manfaat", "true");
     if (since) params.append("since", since);
     // Sinkron ini berhalaman-halaman: satu kegiatan besar bisa puluhan
     // permintaan berturut-turut, dan justru dilakukan tepat sebelum berangkat
