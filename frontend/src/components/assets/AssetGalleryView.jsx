@@ -200,7 +200,7 @@ const AssetGalleryView = memo(({
       {/* Virtualized Gallery Grid */}
       <div
         ref={containerRef}
-        className="asset-card-scroll overflow-y-auto overflow-x-hidden overscroll-contain h-[calc(100dvh-140px)] sm:h-[calc(100dvh-280px)]"
+        className="asset-card-scroll overflow-y-auto overflow-x-hidden overscroll-contain"
         style={{
           contain: 'layout style',
           // Cegah momentum scroll "bocor" ke <main> (double-scroll) sehingga

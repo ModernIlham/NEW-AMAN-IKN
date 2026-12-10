@@ -1133,6 +1133,16 @@ body.no-scroll { overflow: hidden; }
   75%     { transform: scale(1.06,1.08) translateY(-0.9px); }
 }
 
+.asset-card-scroll {
+  height: calc(100dvh - 140px);
+}
+
+@media (min-width: 640px) {
+  .asset-card-scroll {
+    height: calc(100dvh - 280px);
+  }
+}
+
 @media (orientation: landscape) and (max-height: 600px) {
   .asset-card-scroll {
     height: max(15rem, calc(100dvh - 5rem));

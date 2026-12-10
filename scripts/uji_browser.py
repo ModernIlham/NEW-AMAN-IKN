@@ -436,7 +436,8 @@ def run(args):
         report["checks"].append("mobile_asset_cards_stack_after_resize")
         report["stage"] = "dashboard_phone_landscape"
         browser.call("Emulation.setDeviceMetricsOverride", {"width": 844,
-            "height": 390, "deviceScaleFactor": 1, "mobile": True})
+            "height": 390, "deviceScaleFactor": 1, "mobile": True,
+            "screenOrientation": {"type": "landscapePrimary", "angle": 90}})
         kartu = testid("mobile-cards-scroll")
         browser.wait(f"document.querySelector({json.dumps(kartu)})?.clientHeight >= innerHeight - 100")
         assert browser.js(f"""(() => {{
