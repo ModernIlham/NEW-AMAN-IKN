@@ -67,7 +67,7 @@ export function daftarPerluTindakan({ syncStatuses, items, activityId, cariAset,
     const assetId = isEdit ? (item.editId || statusKey) : statusKey;
     const aset = cariAset?.(assetId) || null;
     const payload = item?.payload || {};
-    const kegiatanItem = payload.activity_id || aset?.activity_id || null;
+    const kegiatanItem = item?.activityId || payload.activity_id || aset?.activity_id || null;
     hasil.push({
       statusKey,
       jenis,

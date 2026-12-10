@@ -1003,6 +1003,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   const petaAddRef = useRef(new Map());
 
   const handleOptimisticSubmit = useCallback(async (payload, isEdit, editId, usePatch = false, asalEdit) => {
+    if (isEdit && usePatch && !Object.keys(payload || {}).length) return editId;
     const assetId = isEdit ? editId : buatTempId();
     if (isEdit && editId) {
       setAssets(prev => prev.map(a => a.id === editId ? { ...a, ...payload, thumbnail: payload.photo || a.thumbnail } : a));
@@ -1322,7 +1323,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   const handleCameraReviewSaved = useCallback(async (payload, isEdit, editId, usePatch = false, navigateOnly = false, asalEdit) => {
     // navigateOnly = pindah ke aset sebelumnya TANPA menyimpan aset saat ini
     // (dipakai saat aset baru masih kosong — hindari validasi/simpan).
-    if (!navigateOnly) {
+    if (!navigateOnly && (!isEdit || !usePatch || Object.keys(payload || {}).length)) {
       const assetId = isEdit ? editId : buatTempId();
       if (isEdit && editId) {
         setAssets(prev => prev.map(a => a.id === editId ? { ...a, ...payload, thumbnail: payload.photo || a.thumbnail } : a));

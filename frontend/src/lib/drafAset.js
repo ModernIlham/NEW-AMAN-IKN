@@ -182,7 +182,8 @@ export function pulihkanDrafEdit({ draf, lightData, existingItems = [], versiKin
     items = existingItems.filter((it) => tetap.has(it.originalIndex));
   }
   const baru = (draf.fotoBaru || []).map((f) => ({ type: "new", thumbnail: f.thumbnail || f.newData, newData: f.newData }));
-  items = [...items, ...baru].slice(0, 6);
+  items = [...items, ...baru];
+  if (!draf.konflikId) items = items.slice(0, 6);
   if (bolehSusunUlang) {
     if (draf.formData?.thumbnail_index !== draf.original?.thumbnail_index) formData.thumbnail_index = draf.formData.thumbnail_index;
     if (draf.formData?.stiker_photo_index !== draf.original?.stiker_photo_index) formData.stiker_photo_index = draf.formData.stiker_photo_index;
@@ -250,7 +251,7 @@ function serial(key, action) {
 }
 function checkRevision(key, rec) {
   if ((rec?.revision || 0) !== (revisions.get(key) || 0)) {
-    throw new Error("Draf berubah di tab lain. Unduh cadangan isian ini lalu muat ulang untuk meninjau draf terbaru.");
+    throw new Error("Draf berubah di tab lain. Buka kembali aset untuk meninjau draf terbaru.");
   }
 }
 export function simpanDraf(rec) {

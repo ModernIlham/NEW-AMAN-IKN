@@ -2664,7 +2664,7 @@ const AssetForm = memo(({
                     Data server berubah sejak draf dibuat{drafInfo.bentrok?.length ? ` (juga diubah di server: ${drafInfo.bentrok.map(labelField).join(", ")})` : ""}; susunan foto lama tidak diubah. Periksa sebelum menyimpan.
                   </p>
                 )}
-                <button type="button" onClick={unduhCadanganDraf} className="text-xs underline mr-3" data-testid="draft-download">Unduh cadangan isian</button>
+                {!drafInfo?.versiBerubah && <button type="button" onClick={unduhCadanganDraf} className="text-xs underline mr-3" data-testid="draft-download">Unduh cadangan isian</button>}
                 <button type="button" data-testid="draf-banner-buang"
                   onClick={() => { if (yakinBuangBanner) buangDrafBanner(); else setYakinBuangBanner(true); }}
                   className="inline-flex items-center text-[11px] font-medium underline text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300">

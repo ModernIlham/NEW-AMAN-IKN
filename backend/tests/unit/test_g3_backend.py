@@ -124,6 +124,41 @@ def test_replay_create_setelah_cache_kedaluwarsa_tidak_membuat_kembar(dbx):
     _jalan(skenario())
 
 
+def test_patch_ulang_setelah_respons_hilang_dan_patch_sama_tidak_menulis(dbx, monkeypatch):
+    monkeypatch.setattr(ra, "get_idempotent_response", _diam)
+    monkeypatch.setattr(ra, "store_idempotent_response", _diam)
+    monkeypatch.setattr(ra, "notify_asset_change", _diam)
+    status_reservasi = "new"
+
+    async def reservasi(_):
+        return status_reservasi
+
+    monkeypatch.setattr(ra, "reserve_idempotency_key", reservasi)
+
+    async def skenario():
+        nonlocal status_reservasi
+        await dbx.assets.insert_one({
+            "id": "a1", "activity_id": "keg1", "version": 5,
+            "asset_code": "3100102001", "NUP": "1", "asset_name": "Meja",
+            "category": "Meja", "notes": "", "created_at": "2026-01-01T00:00:00+00:00",
+        })
+        req = _Req({"If-Match": "5", "Idempotency-Key": "kunci-edit"}, {"notes": "Catatan"})
+        assert (await ra.patch_asset("a1", req, USER)).version == 6
+        status_reservasi = "pending"
+        await dbx.assets.update_one({"id": "a1"}, {"$set": {"brand": "Merek rekan"}, "$inc": {"version": 1}})
+        tersimpan = await dbx.assets.find_one({"id": "a1"})
+        assert (await ra.patch_asset("a1", req, USER)).version == 7
+
+        sama = await ra.patch_asset("a1", _Req({"If-Match": "5"}, {"notes": "Catatan"}), USER)
+        assert sama.version == 7
+        assert await dbx.assets.find_one({"id": "a1"}) == tersimpan
+
+        with pytest.raises(ra.HTTPException) as exc:
+            await ra.patch_asset("a1", _Req({"If-Match": "5"}, {"notes": "Data berbeda"}), USER)
+        assert exc.value.status_code == 409
+    _jalan(skenario())
+
+
 # ── B4: photo_ops terikat versi ─────────────────────────────────────────────
 
 def test_photo_ops_base_version_beda_ditolak_409(dbx):

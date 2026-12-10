@@ -229,7 +229,7 @@ def test_pdf_nyata_semua_baris_footer_dan_header_aman(database, mode):
         return await rp._build_executive_summary_data("k1", data_group_by=mode, sort_by="name_desc")
     data = asyncio.run(run())
     html = rp._jinja_env().get_template("executive_summary_data.html").render(
-        chunk_assets=data["assets"], chunk_groups=data["asset_groups"],
+        chunk_assets=data["assets"], chunk_groups=data["asset_groups"], kolom=data["kolom_data_aset"],
         data_group_by=mode, data_group_label=data["data_group_label"],
         global_offset=0, total_chunk=40, total_all=40, satker_name=data["satker_name"],
         total_value_fmt=data["total_value_fmt"], data_page_num=1, total_data_pages=1)
