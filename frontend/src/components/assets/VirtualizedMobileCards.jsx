@@ -81,7 +81,7 @@ const VirtualizedMobileCards = memo(({
   return (
     <div
       ref={scrollRef}
-      className="overflow-y-auto overflow-x-hidden h-[calc(100dvh-140px)] sm:h-[calc(100dvh-280px)]"
+      className="asset-card-scroll overflow-y-auto overflow-x-hidden overscroll-contain"
       style={{ contain: "layout style" }}
       data-testid="mobile-cards-scroll"
     >

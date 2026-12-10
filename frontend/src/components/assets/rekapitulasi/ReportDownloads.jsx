@@ -70,16 +70,19 @@ const supportingDocs = [
   { key: "daftar-pemegang", label: "Daftar Pemegang Aset", icon: FileText, docx: true },
 ];
 
-// Kolom tambahan opsional untuk PDF Data Aset eksekutif (kolom "Kondisi &
-// Status") dan PDF Eksekutif per Barang Serupa (baris di bawah "Nama Barang")
 const detailFieldOptions = [
-  { key: "spm", label: "SPM" },
-  { key: "perolehan", label: "Perolehan" },
-  { key: "kontrak", label: "Kontrak" },
-  { key: "bast", label: "BAST" },
-  { key: "supplier", label: "Supplier" },
-  { key: "serial", label: "S/N" },
-  { key: "id_tiang", label: "ID Tiang" },
+  ["spm", "SPM"], ["perolehan", "Perolehan"], ["kontrak", "Kontrak"],
+  ["bast", "BAST"], ["supplier", "Supplier"], ["serial", "S/N"],
+];
+const kolomOptions = [
+  ["kolom_foto", "Foto"], ["kolom_stiker", "Stiker"],
+  ["kolom_identitas", "Kode & kategori"], ["kolom_nama", "Nama & merek"],
+  ["kolom_tahun", "Tahun"], ["kolom_nilai", "Nilai"], ["kolom_kondisi", "Kondisi"],
+  ["kolom_status", "Status (Barang Serupa)"], ["kolom_lokasi", "Lokasi & pengguna"],
+  ["kolom_dokumen", "Kelengkapan dokumen"], ["kolom_catatan", "Keterangan"],
+  ["kolom_nup", "NUP (Barang Serupa)"], ["kolom_jumlah", "Jumlah (Barang Serupa)"],
+  ["kolom_harga_satuan", "Harga satuan (Barang Serupa)"],
+  ["kolom_marker_tiang", "Gambar marker tiang"],
 ];
 
 export const dataGroupOptions = [
@@ -174,11 +177,19 @@ export default function ReportDownloads({
     return () => { aktif = false; };
   }, [activityId, filterLaporan]);
 
+  const kolomTeratur = detailFields.has("atur_kolom");
+  const fieldDipilih = (key) => detailFields.has(key) ||
+    (!kolomTeratur && kolomOptions.some(([kolom]) => kolom === key));
   const toggleDetailField = (key) => {
     setDetailFields(prev => {
       const next = new Set(prev);
-      next.has(key) ? next.delete(key) : next.add(key);
-      localStorage.setItem("exec_detail_fields", JSON.stringify(Array.from(next)));
+      if (kolomOptions.some(([kolom]) => kolom === key) && !next.has("atur_kolom")) {
+        next.add("atur_kolom");
+        kolomOptions.forEach(([kolom]) => next.add(kolom));
+      }
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      try { localStorage.setItem("exec_detail_fields", JSON.stringify(Array.from(next))); } catch { /* opsional */ }
       return next;
     });
   };
@@ -380,24 +391,7 @@ export default function ReportDownloads({
             {groupedDownloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
             Eksekutif per Barang Serupa (PDF)
           </button>
-          {dataInfo && dataInfo.total_assets > 0 && (
-            <div className="flex flex-wrap items-center gap-1" data-testid="exec-detail-fields">
-              <span className="text-[10px] text-muted-foreground mr-0.5">Kolom tambahan (Data Aset &amp; Barang Serupa):</span>
-              {detailFieldOptions.map(({ key, label }) => (
-                <label key={key} data-testid={`detail-field-${key}`}
-                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] cursor-pointer transition-colors border ${
-                    detailFields.has(key)
-                      ? "bg-teal-100 border-teal-300 text-teal-800 dark:bg-teal-900/40 dark:border-teal-600 dark:text-teal-300"
-                      : "bg-card border-border text-muted-foreground hover:bg-muted"
-                  }`}>
-                  <input type="checkbox" checked={detailFields.has(key)} onChange={() => toggleDetailField(key)} className="hidden" />
-                  {detailFields.has(key) && <Check className="w-2.5 h-2.5" />}
-                  {label}
-                </label>
-              ))}
-            </div>
-          )}
-          <div className="rounded-lg border border-border bg-muted/30 p-2.5 space-y-1.5" data-testid="pengaturan-pdf-data-aset" ref={rentangAsetRef}>
+          <div className="rounded-lg border border-border bg-muted/30 p-2.5 space-y-1.5" data-testid="pengaturan-pdf-data-aset">
             <label htmlFor="data-aset-group" className="block text-xs font-medium">Susunan PDF Data Aset &amp; Barang Serupa</label>
             <select id="data-aset-group" data-testid="data-aset-group" value={dataGroupBy}
               onChange={e => setDataGroupBy(e.target.value)}
@@ -405,6 +399,28 @@ export default function ReportDownloads({
               className="w-full min-w-0 min-h-11 rounded-md border border-border bg-background px-2 text-xs text-foreground">
               {dataGroupOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
+            {dataInfo && dataInfo.total_assets > 0 && (
+              <fieldset className="flex flex-wrap gap-1" data-testid="exec-detail-fields">
+                <legend className="mb-1 text-[11px] font-medium">Informasi yang ditampilkan</legend>
+                {[
+                  ...kolomOptions.filter(([key]) => key !== "kolom_marker_tiang" || dataInfo.ada_marker),
+                  ...detailFieldOptions,
+                  ...(dataInfo.ada_marker ? [["id_tiang", "ID Tiang"]] : []),
+                ].map(([key, label]) => {
+                  const checked = fieldDipilih(key);
+                  return (
+                    <label key={key} data-testid={`detail-field-${key}`}
+                      className={`relative flex items-center gap-1 px-2 py-1 rounded text-[11px] cursor-pointer border focus-within:ring-2 focus-within:ring-ring ${checked
+                        ? "bg-teal-100 border-teal-300 text-teal-800 dark:bg-teal-900/40 dark:border-teal-600 dark:text-teal-300"
+                        : "bg-card border-border text-muted-foreground hover:bg-muted"}`}>
+                      <input type="checkbox" checked={checked} onChange={() => toggleDetailField(key)} className="sr-only" />
+                      {checked && <Check className="w-2.5 h-2.5" aria-hidden="true" />}
+                      {label}
+                    </label>
+                  );
+                })}
+              </fieldset>
+            )}
             <p className="text-[10px] leading-relaxed text-muted-foreground">
               Berlaku untuk Data Aset dan Eksekutif per Barang Serupa, termasuk dalam ZIP. Filter daftar tetap diikuti.
               {dataGroupBy
@@ -414,7 +430,16 @@ export default function ReportDownloads({
           </div>
           {dataInfo && dataInfo.total_assets > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-              {dataInfo.pages.map(p => (
+              {dataInfo.pages.map(p => dataInfo.ada_marker === false ? (
+                <button key={p.page} data-testid={`download-data-page-${p.page}`}
+                  onClick={() => handleDownloadDataPage(p.page, p.start, p.end, "aset")}
+                  disabled={!!downloading || dataDownloading !== null}
+                  className="flex items-center gap-1.5 px-2.5 py-2 bg-teal-50 border border-teal-200 text-teal-700 hover:bg-teal-100 dark:bg-teal-900/30 dark:border-teal-700 dark:text-teal-300 rounded-lg text-[11px] font-medium">
+                  {dataDownloading === p.page ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileText className="w-3 h-3" />}
+                  Data Aset {p.start}-{p.end}
+                  <span className="ml-auto text-[10px] px-1 rounded bg-teal-100 dark:bg-teal-800/50">{p.count}</span>
+                </button>
+              ) : (
                 <DropdownMenu key={p.page}>
                   <DropdownMenuTrigger asChild>
                     <button data-testid={`download-data-page-${p.page}`}

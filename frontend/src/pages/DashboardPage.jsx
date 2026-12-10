@@ -51,7 +51,6 @@ import DashboardHeader from "@/components/assets/DashboardHeader";
 import PanelPerluTindakan from "@/components/assets/PanelPerluTindakan";
 import { daftarPerluTindakan } from "@/lib/perluTindakan";
 import { hasMediaMutation } from "@/lib/saveOutbox";
-import { ASSET_FIELD_REGISTRY } from "@/lib/assetFields";
 import StatsBar from "@/components/assets/StatsBar";
 import InventoryProgressBar from "@/components/assets/InventoryProgressBar";
 import DashboardToolbar from "@/components/assets/DashboardToolbar";
@@ -85,7 +84,7 @@ import { muatIndeksDraf } from "@/lib/drafAset";
 import { usePenyegaranAset } from "@/hooks/usePenyegaranAset";
 import { useRekonsiliasiBaris } from "@/hooks/useRekonsiliasiBaris";
 import { usePosisiDaftarAset } from "@/hooks/usePosisiDaftarAset";
-import { gabungVersiBaris, versiBaris } from "@/lib/rekonsiliasiBaris";
+import { gabungVersiBaris } from "@/lib/rekonsiliasiBaris";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -504,11 +503,6 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   assetsStateRef.current = assets;
   const mobileAssetsStateRef = useRef([]);
   mobileAssetsStateRef.current = mobileAssets;
-  const getLatestVersion = useCallback((assetId) => {
-    const versions = [assetsStateRef.current, mobileAssetsStateRef.current]
-      .map(rows => versiBaris(rows.find(a => a.id === assetId))).filter(v => v != null);
-    return versions.length ? Math.max(...versions) : null;
-  }, []);
 
   // Throttle toast konflik per-aset: tanpa ini, flush berulang / beberapa antrian
   // atas aset yang sama memunculkan toast "diubah pengguna lain" bertubi-tubi.
@@ -572,7 +566,6 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
       setTotalItems(prev => Math.max(0, prev - 1));
     },
     onRehydrate: handleQueueRehydrate,
-    getLatestVersion,
     // Penyimpanan perangkat penuh saat MENULIS antrean simpan. Bedakan dari
     // toast cache luring di bawah: yang itu soal data BACA yang selalu bisa
     // ditarik ulang; ini soal pekerjaan lapangan yang BELUM terkirim dan
@@ -951,31 +944,12 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     setPanelTindakanOpen(false);
     const ok = await handleEdit(target);
     if (ok) {
-      toast.info("Simpanan aset ini masih tertahan. Selesaikan dulu lewat lencana oranye (Kirim ulang / Abaikan) — simpanan baru untuk aset ini akan menunggu di belakangnya.",
+      toast.info("Simpanan aset ini masih tertahan. Selesaikan dulu lewat lencana oranye (Simpan sebagai draf / Abaikan) — simpanan baru untuk aset ini akan menunggu di belakangnya.",
         { id: `tindakan-lihat-${entri.assetId}`, duration: 7000 });
     }
   }, [assets, mobileAssets, ambilBarisTerbaru, handleEdit]);
 
-  const ulangTindakan = useCallback(async (entri) => {
-    if (entri.jenis !== "konflik") { retrySync(entri.statusKey); return; }
-    const item = getPendingItems().find(it => it.statusKey === entri.statusKey && it.state?.status === "conflict");
-    if (!item) return;
-    if (hasMediaMutation(item.payload)) { retrySync(entri.statusKey); return; }
-    const fresh = await ambilBarisTerbaru(entri.assetId);
-    const version = fresh?.version;
-    if (version == null) {
-      toast.error("Versi terbaru aset belum bisa diambil. Sambungkan internet lalu coba lagi.");
-      return;
-    }
-    const teks = nilai => String(nilai ?? "").slice(0, 100) || "(kosong)";
-    const perbedaan = Object.entries(item.payload).filter(([key, nilai]) => String(fresh[key] ?? "") !== String(nilai ?? ""));
-    const ringkasan = perbedaan.slice(0, 6).map(([key, nilai]) =>
-      `${ASSET_FIELD_REGISTRY[key]?.label || key}\nServer — ${teks(fresh[key])}\nAnda — ${teks(nilai)}`).join("\n\n");
-    if (!await confirm({ title: "Kirim perubahan Anda ke versi terbaru?",
-      description: `${ringkasan || "Nilai yang dikirim sudah sama dengan versi server."}${perbedaan.length > 6 ? `\n\n+ ${perbedaan.length - 6} kolom lainnya.` : ""}`,
-      confirmLabel: "Kirim perubahan saya", variant: "danger" })) return;
-    retrySync(entri.statusKey, version);
-  }, [ambilBarisTerbaru, confirm, getPendingItems, retrySync]);
+  const ulangTindakan = useCallback(entri => retrySync(entri.statusKey), [retrySync]);
 
   const abaikanTindakan = useCallback((entri) => { dismissSync(entri.statusKey); }, [dismissSync]);
 
@@ -1029,6 +1003,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   const petaAddRef = useRef(new Map());
 
   const handleOptimisticSubmit = useCallback(async (payload, isEdit, editId, usePatch = false, asalEdit) => {
+    if (isEdit && usePatch && !Object.keys(payload || {}).length) return editId;
     const assetId = isEdit ? editId : buatTempId();
     if (isEdit && editId) {
       setAssets(prev => prev.map(a => a.id === editId ? { ...a, ...payload, thumbnail: payload.photo || a.thumbnail } : a));
@@ -1047,7 +1022,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
       setMobileAssets(prev => [tempAsset, ...prev]);
       setTotalItems(prev => prev + 1);
     }
-    const saving = enqueueOptimistic({ tempId: assetId, payload, isEdit, editId: isEdit ? editId : undefined, usePatch, ...asalEdit, nama_kegiatan: activity?.nama_kegiatan });
+    const saving = enqueueOptimistic({ tempId: assetId, payload, isEdit, editId: isEdit ? editId : undefined, usePatch, ...asalEdit, activityId: activity?.id, nama_kegiatan: activity?.nama_kegiatan });
     saving.catch(() => {
       // Save failed — KEEP the optimistic row so the retry/dismiss UI stays
       // attached to it (syncStatuses[assetId] shows 'failed'). The temp row is
@@ -1154,7 +1129,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
       }
     }
     const savings = enqueueBatch(rows.map(row => ({
-      tempId: row.id, payload, isEdit: true, editId: row.id, usePatch: true, baseVersion: row.version ?? 1,
+      tempId: row.id, payload, isEdit: true, editId: row.id, usePatch: true, baseVersion: row.version ?? 1, activityId: activity?.id,
     })));
     try {
       await savings[0].persisted;
@@ -1206,7 +1181,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     }
     // 2) Enqueue background save
     if (hasChanges) {
-      const saving = enqueueOptimistic({ tempId: assetId, payload, isEdit, editId: isEdit ? editId : undefined, usePatch, ...asalEdit, nama_kegiatan: activity?.nama_kegiatan });
+      const saving = enqueueOptimistic({ tempId: assetId, payload, isEdit, editId: isEdit ? editId : undefined, usePatch, ...asalEdit, activityId: activity?.id, nama_kegiatan: activity?.nama_kegiatan });
       saving.catch(() => {
         // Save failed — KEEP the optimistic row (retry/dismiss UI needs it);
         // removed only via dismissSync → onItemDismissed.
@@ -1348,7 +1323,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   const handleCameraReviewSaved = useCallback(async (payload, isEdit, editId, usePatch = false, navigateOnly = false, asalEdit) => {
     // navigateOnly = pindah ke aset sebelumnya TANPA menyimpan aset saat ini
     // (dipakai saat aset baru masih kosong — hindari validasi/simpan).
-    if (!navigateOnly) {
+    if (!navigateOnly && (!isEdit || !usePatch || Object.keys(payload || {}).length)) {
       const assetId = isEdit ? editId : buatTempId();
       if (isEdit && editId) {
         setAssets(prev => prev.map(a => a.id === editId ? { ...a, ...payload, thumbnail: payload.photo || a.thumbnail } : a));
@@ -1359,7 +1334,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
         setMobileAssets(prev => [tempAsset, ...prev]);
         setTotalItems(prev => prev + 1);
       }
-      const saving = enqueueOptimistic({ tempId: assetId, payload, isEdit, editId: isEdit ? editId : undefined, usePatch, ...asalEdit });
+      const saving = enqueueOptimistic({ tempId: assetId, payload, isEdit, editId: isEdit ? editId : undefined, usePatch, ...asalEdit, activityId: activity?.id });
       saving.catch(() => {});
       try { await saving.persisted; } catch (error) {
         saving.discardUncommitted(); // isian tetap di form; lepaskan hanya percobaan gagal commit
@@ -1382,7 +1357,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     const locked = await lockAsset(target.id);
     if (locked) setEditAssetForForm(target);
     else toast.error("Aset sedang dikunci pengguna lain");
-  }, [assets, lockAsset, enqueueOptimistic, rowLocks, sessionId, syncStatuses]);
+  }, [assets, lockAsset, enqueueOptimistic, rowLocks, sessionId, syncStatuses, activity?.id]);
 
   const handleDelete = useCallback(async id => {
     // Aset yang BELUM tersinkron (id "temp_") → batalkan dari antrean simpan.
@@ -1657,13 +1632,9 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   useBackGuard(handleAppBack);
 
   // === RENDER ===
-  // h-screen + overflow-hidden mengunci app-shell tepat setinggi viewport
-  // (header + baris h-[calc(100vh-53px)] = 100vh). Tanpa ini, sisa sub-piksel
-  // membuat DOKUMEN bisa ter-scroll saat roda mouse di atas header (yang bukan
-  // area scroll) → muncul "efek turun sedikit" yang mengganggu.
   return (
     <div
-      className="h-screen bg-background text-foreground overflow-hidden"
+      className="h-[100dvh] flex flex-col bg-background text-foreground overflow-hidden"
       onDragEnter={perms.canImport && !dialogs.categoryManager ? handleDragEnter : undefined}
       onDragLeave={perms.canImport && !dialogs.categoryManager ? handleDragLeave : undefined}
       onDragOver={perms.canImport && !dialogs.categoryManager ? handleDragOver : undefined}
@@ -1702,7 +1673,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
         open={panelTindakanOpen} onOpenChange={setPanelTindakanOpen} daftar={daftarTindakan}
         onLihat={lihatTindakan} onUlang={ulangTindakan} onAbaikan={abaikanTindakan}
       />
-      <div className="flex h-[calc(100vh-53px)] overflow-x-hidden">
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* Toggle Button for Form Panel (Desktop only) */}
         {perms.canEdit && (
           <button
@@ -1729,7 +1700,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
         )}
 
         {/* MAIN CONTENT */}
-        <main data-testid="asset-main-content" className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-y-contain" ref={mainContentRef} style={{ contain: 'layout style', willChange: 'width' }}>
+        <main data-testid="asset-main-content" className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-y-contain" ref={mainContentRef} style={{ contain: 'layout style', willChange: 'width' }}>
           <div className="p-1.5 sm:p-3 space-y-1.5 sm:space-y-2">
             {/* Banner kegiatan disahkan — seluruh data terkunci */}
             {sealed && (

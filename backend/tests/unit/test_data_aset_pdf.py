@@ -229,7 +229,7 @@ def test_pdf_nyata_semua_baris_footer_dan_header_aman(database, mode):
         return await rp._build_executive_summary_data("k1", data_group_by=mode, sort_by="name_desc")
     data = asyncio.run(run())
     html = rp._jinja_env().get_template("executive_summary_data.html").render(
-        chunk_assets=data["assets"], chunk_groups=data["asset_groups"],
+        chunk_assets=data["assets"], chunk_groups=data["asset_groups"], kolom=data["kolom_data_aset"],
         data_group_by=mode, data_group_label=data["data_group_label"],
         global_offset=0, total_chunk=40, total_all=40, satker_name=data["satker_name"],
         total_value_fmt=data["total_value_fmt"], data_page_num=1, total_data_pages=1)
@@ -279,19 +279,33 @@ def test_layout_marker_rekap_memadukan_tiang_dan_id_opsional(database, monkeypat
                 "marker_pin": json.dumps({"v": 1, "mode": "rambu", "tiang": tiang, "daun": [{"jenis": "bahaya"}]}),
             }})
         await rp.generate_executive_data_pdf("k1", tata_letak="marker_khusus", filter_aset=None,
-                                            sort_by="name_asc", _user=USER)
+                                            detail_fields="id_tiang", sort_by="name_asc", _user=USER)
         marker = captured[-1]
         assert "Rambu 0 &amp; Rambu 1" in marker and "Aset Uji 0003" in marker
         assert marker.count('alt="Marker tiang"') == 2 and marker.count("-1.235, 116.8") == 2
-        assert "Foto Cover" in marker and "Jumlah Aset" not in marker and "Skema" not in marker
+        assert "<th>Foto Cover</th>" not in marker and "Jumlah Aset" not in marker and "Skema" not in marker
         ids = re.findall(r'class="id-tiang">(\d{7})', marker)
         assert len(set(ids)) == 2
 
         await rp.generate_executive_data_pdf("k1", detail_fields="id_tiang", filter_aset=None, _user=USER)
-        ids_aset = re.findall(r'ID Tiang:</span> <strong>(\d{7})', captured[-1])
+        ids_aset = re.findall(r'class="id-tiang">(\d{7})', captured[-1])
         assert set(ids_aset) == set(ids) and len(ids_aset) == 3
 
         await rp.generate_executive_data_pdf("k1", filter_aset=None, _user=USER)
-        assert "ID Tiang:</span>" not in captured[-1]
+        assert "<th>ID Tiang</th>" not in captured[-1]
+
+        await rp.generate_executive_data_pdf(
+            "k1", tata_letak="marker_khusus", filter_aset=None, data_group_by="lokasi",
+            detail_fields="atur_kolom,kolom_nama,kolom_foto", _user=USER)
+        tersaring = captured[-1]
+        assert "<th>Nama Barang</th>" in tersaring and "Lokasi: Gedung A" in tersaring
+        assert "<th>Marker Tiang</th>" not in tersaring and "<th>Foto Cover</th>" not in tersaring
+        assert "<th>Identitas Barang</th>" not in tersaring
+
+        await database.assets.update_many({"activity_id": "k1"}, {"$set": {"asset_code": "3100102001"}})
+        info = await rp.executive_data_info("k1", filter_aset=None, _user=USER)
+        assert info["ada_marker"] is False
+        await rp.generate_executive_data_pdf("k1", tata_letak="marker_khusus", filter_aset=None, _user=USER)
+        assert "Detail Per Aset" in captured[-1] and "<th>Marker Tiang</th>" not in captured[-1]
 
     asyncio.run(run())

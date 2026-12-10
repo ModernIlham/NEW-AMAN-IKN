@@ -434,6 +434,22 @@ def run(args):
                 browser.wait_images('[data-scroll-asset-id] img')
                 browser.screenshot(output / f"dashboard-{width}-{theme}.png")
         report["checks"].append("mobile_asset_cards_stack_after_resize")
+        report["stage"] = "dashboard_phone_landscape"
+        browser.call("Emulation.setDeviceMetricsOverride", {"width": 844,
+            "height": 390, "deviceScaleFactor": 1, "mobile": True,
+            "screenOrientation": {"type": "landscapePrimary", "angle": 90}})
+        kartu = testid("mobile-cards-scroll")
+        browser.wait(f"document.querySelector({json.dumps(kartu)})?.clientHeight >= innerHeight - 100")
+        assert browser.js(f"""(() => {{
+            const main = document.querySelector('[data-testid=asset-main-content]');
+            const cards = document.querySelector({json.dumps(kartu)});
+            for (const pane of [main, cards]) pane.scrollTo({{top: pane.scrollHeight, behavior: 'instant'}});
+            const end = pane => Math.max(0, pane.scrollHeight - pane.clientHeight - pane.scrollTop);
+            const last = cards.querySelectorAll('[data-scroll-asset-id]')[1].getBoundingClientRect();
+            return end(main) <= 2 && end(cards) <= 2 && last.bottom <= innerHeight + 2;
+        }})()"""), "Baris terakhir tidak terjangkau pada layar HP lanskap"
+        browser.js("document.querySelector('[data-testid=asset-main-content]').scrollTop = 0")
+        report["checks"].append("landscape_mobile_rows_scroll_to_end")
         browser.call("Emulation.setDeviceMetricsOverride", {"width": 1440,
             "height": 1000, "deviceScaleFactor": 1, "mobile": False})
         browser.js("document.documentElement.classList.remove('dark')")
@@ -748,11 +764,23 @@ def run(args):
         assert remote.status_code == 200, "Perubahan pembanding gagal"
         browser.call("Network.emulateNetworkConditions", {"offline": False,
             "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
-        browser.wait("Boolean(document.querySelector('[data-testid=sync-action-badge]'))", 45)
+        draf = testid("badge-draf-" + ids[0])
+        browser.wait(f"Boolean(document.querySelector({json.dumps(draf)})) && "
+                     "!document.querySelector('[data-testid=sync-action-badge]')", 45)
         current_conflict = asset(ids[0])
         assert current_conflict["brand"] == remote_brand and current_conflict["version"] == synced["version"] + 1
         assert current_conflict["photo_gridfs_ids"] == synced["photo_gridfs_ids"]
-        report["checks"].append("offline_conflict_exposed_without_overwriting_server")
+        browser.click('[data-scroll-asset-id="' + ids[0] + '"]')
+        browser.wait("document.querySelector('input[name=brand]')?.value===" + json.dumps(offline_brand + " konflik"))
+        browser.wait("Boolean(document.querySelector('[data-testid=draf-banner]'))")
+        assert not browser.visible(testid("draft-download"))
+        browser.click(testid("asset-form-submit"))
+        deadline = time.monotonic() + 45
+        while asset(ids[0])["brand"] != offline_brand + " konflik":
+            assert time.monotonic() < deadline, "Draf bentrok gagal dikirim kembali"
+            time.sleep(.2)
+        assert asset(ids[0])["version"] == current_conflict["version"] + 1
+        report["checks"].append("offline_conflict_restored_as_draft_then_saved_explicitly")
         report["stage"] = "non_luminous_road_signs"
         nama_rambu = fixture_name + " rambu"
         def buat_rambu(index, tiang, daun, susunan="standar"):

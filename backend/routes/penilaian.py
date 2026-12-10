@@ -38,11 +38,12 @@ class MasaManfaatIn(BaseModel):
     tahun: int
 
 
-async def _peta_masa_manfaat():
+async def _peta_masa_manfaat(kelompok=None):
     """Peta kelompok → tahun: entri satker (DB) menimpa bawaan riset."""
     peta = dict(MASA_MANFAAT_DEFAULT)
     entri = {}
-    async for m in db.masa_manfaat.find({}, {"_id": 0}):
+    query = {} if kelompok is None else {"kode": {"$in": sorted(kelompok)}}
+    async for m in db.masa_manfaat.find(query, {"_id": 0}):
         peta[m["kode"]] = int(m["tahun"])
         entri[m["kode"]] = m
     return peta, entri
@@ -52,6 +53,35 @@ _PROJ = {"_id": 0, "id": 1, "asset_code": 1, "NUP": 1, "asset_name": 1,
          "inventory_status": 1, "nilai_wajar_terakhir": 1, "revaluasi": 1,
          "masa_manfaat_tambah_tahun": 1, "masa_manfaat_override_semester": 1}
 _MAKS_BARIS = 500
+
+
+MASA_MANFAAT_PROJECTION = {
+    field: 1 for field in ("nilai_wajar_terakhir", "revaluasi",
+                           "masa_manfaat_tambah_tahun", "masa_manfaat_override_semester")
+}
+
+
+async def lengkapi_masa_manfaat(assets):
+    if not assets:
+        return
+    kelompok = {str(asset.get("asset_code") or "")[:5] for asset in assets}
+    peta, _ = await _peta_masa_manfaat(kelompok)
+    perlu_cek = [a["id"] for a in assets if a.get("condition") == "Rusak Berat"
+                 or a.get("inventory_status") == "Tidak Ditemukan"]
+    diusulkan_ids = set()
+    if perlu_cek:
+        async for u in db.usulan_penghapusan.find(
+            {"asset_id": {"$in": perlu_cek}, "status": {"$ne": "ditolak"}},
+            {"_id": 0, "asset_id": 1},
+        ):
+            diusulkan_ids.add(u["asset_id"])
+    hari_ini = datetime.now(timezone.utc).date().isoformat()
+    for asset in assets:
+        posisi = posisi_nilai_aset(asset, hari_ini, peta=peta, diusulkan=asset["id"] in diusulkan_ids)
+        asset["masa_manfaat"] = ({"total": posisi["masa_semester"], "sisa": posisi["semester_sisa"]}
+                                 if posisi["masa_semester"] is not None else None)
+        for field in MASA_MANFAAT_PROJECTION:
+            asset.pop(field, None)
 
 
 @penilaian_router.get("/penilaian/masa-manfaat")

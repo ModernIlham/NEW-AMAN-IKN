@@ -848,7 +848,7 @@ const AssetForm = memo(({
   };
   // Setelah keadaan form diserahkan ke jalur simpan: draf tak diperlukan lagi.
   const selesaikanDrafRef = useRef(null);
-  selesaikanDrafRef.current = async (key, sidik) => {
+  selesaikanDrafRef.current = async (key, sidik, mulaiSimpan) => {
     if (kunciAktifRef.current === key) {
       batalDrafTertunda();
       drafAdaRef.current = false;
@@ -857,7 +857,7 @@ const AssetForm = memo(({
     }
     await drafWritingRef.current.catch(() => {});
     // A durable outbox receipt already protects the payload if draft cleanup fails.
-    try { await hapusDraf(key); } catch { toast.error("Aset sudah masuk antrean, tetapi draf lama belum dapat dibersihkan."); }
+    try { await hapusDraf(key, { pertahankanKonflikSejak: mulaiSimpan }); } catch { toast.error("Aset sudah masuk antrean, tetapi draf lama belum dapat dibersihkan."); }
   };
   // Pemeriksaan draf aset BARU (dipanggil saat form kosong disiapkan/dibuka).
   const periksaDrafBaruRef = useRef(null);
@@ -1970,13 +1970,20 @@ const AssetForm = memo(({
     }
   }, [isEditing]);
 
-  const handleSubmit = useCallback(async e => {
-    e.preventDefault();
+  const submitDalamProses = useRef(false);
+  const terakhirDiantrekan = useRef(null);
+  const prosesSubmit = useCallback(async () => {
     // Tangkap & bersihkan intent navigasi di awal agar tidak tersisa "basi"
     // saat submit gagal validasi (mis. tombol Kamera Penuh ditekan tanpa nama).
     const navIntent = navigationIntentRef.current;
     navigationIntentRef.current = null;
     const kunciSubmit = kunciAktifRef.current;
+    const isian = { key: kunciSubmit, formData, foto: photoItemsRef.current, assetVersion };
+    const terakhir = terakhirDiantrekan.current;
+    const sudahDiantrekan = isEditing && terakhir && terakhir.key === isian.key &&
+      terakhir.formData === isian.formData && terakhir.foto === isian.foto &&
+      terakhir.assetVersion === isian.assetVersion;
+    if (sudahDiantrekan && (!navIntent || navIntent === "camera:stay")) return;
 
     // Jangan submit saat aset yang sedang ditinjau BELUM selesai dimuat — kalau
     // dipaksa, jalur EDIT (butuh originalDataRef) belum siap dan bisa jatuh ke
@@ -2148,7 +2155,7 @@ const AssetForm = memo(({
             };
           }));
         }
-        const patch = buildAssetPatch({
+        const patch = sudahDiantrekan ? {} : buildAssetPatch({
           formData, original: orig, autoStatus,
           photosModified,
           mediaLoaded, photoItems: photoItemsForPatch,
@@ -2162,7 +2169,6 @@ const AssetForm = memo(({
         // supaya surveyor tetap bisa berpindah antar aset tersimpan meski tak
         // ada yang diedit (PATCH kosong = no-op di backend).
         if (Object.keys(patch).length === 0 && !navIntent) {
-          toast.info("Tidak ada perubahan");
           setIsSubmitting(false);
           return;
         }
@@ -2225,7 +2231,12 @@ const AssetForm = memo(({
           baseValues: usePatch ? dasarGabungPatch(payload, originalDataRef.current) : null } : undefined;
         // Muatan kini dipegang antrean simpan persisten — draf tak diperlukan.
         const sidikSubmit = sidikForm(formData, isEditing ? photoItemsRef.current : [], checklistModifiedRef.current);
-        const selesai = () => selesaikanDrafRef.current(kunciSubmit, sidikSubmit);
+        const mulaiSimpan = Date.now();
+        const selesai = () => {
+          if (usePatch && Object.keys(payload).length === 0) return;
+          terakhirDiantrekan.current = isian;
+          return selesaikanDrafRef.current(kunciSubmit, sidikSubmit, mulaiSimpan);
+        };
 
         // Kamera Penuh — simpan lalu SIAPKAN ASET BARU (tetap di kamera):
         // form direset ke aset baru (kategori dummy + NUP baru via effect).
@@ -2297,6 +2308,14 @@ const AssetForm = memo(({
       toast.error(errorMsg);
     } finally { setIsSubmitting(false); }
   }, [formData, isEditing, editId, assetVersion, isFormLoading, markerBusy, resetForm, onSubmitSuccess, onOptimisticSubmit, onSaveAndNavigate, onCameraReviewSaved, onExitToNewAsset, onClose, focusFieldError]);
+
+  const handleSubmit = useCallback(async e => {
+    e.preventDefault();
+    if (submitDalamProses.current) return;
+    submitDalamProses.current = true;
+    try { await prosesSubmit(); }
+    finally { submitDalamProses.current = false; }
+  }, [prosesSubmit]);
 
   // — Aksi alur beruntun Mode Kamera Penuh (semua lewat handleSubmit agar
   //   validasi + kompresi + payload tetap konsisten) —
@@ -2645,7 +2664,7 @@ const AssetForm = memo(({
                     Data server berubah sejak draf dibuat{drafInfo.bentrok?.length ? ` (juga diubah di server: ${drafInfo.bentrok.map(labelField).join(", ")})` : ""}; susunan foto lama tidak diubah. Periksa sebelum menyimpan.
                   </p>
                 )}
-                <button type="button" onClick={unduhCadanganDraf} className="text-xs underline mr-3" data-testid="draft-download">Unduh cadangan isian</button>
+                {!drafInfo?.versiBerubah && <button type="button" onClick={unduhCadanganDraf} className="text-xs underline mr-3" data-testid="draft-download">Unduh cadangan isian</button>}
                 <button type="button" data-testid="draf-banner-buang"
                   onClick={() => { if (yakinBuangBanner) buangDrafBanner(); else setYakinBuangBanner(true); }}
                   className="inline-flex items-center text-[11px] font-medium underline text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300">

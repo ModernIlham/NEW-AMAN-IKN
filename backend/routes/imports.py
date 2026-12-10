@@ -287,14 +287,19 @@ async def import_assets(request: Request, file: UploadFile = File(...), force_up
             if lab and kode and _hitung_label.get(lab) == 1:
                 label_ke_kode[lab] = kode
 
-        # Isi asset_code yang kosong dari kategori — hanya bila kode hasil
-        # pemetaan itu sendiri lolos validasi 10 digit.
+        # Cadangan bila spreadsheet belum menghitung rumus, juga berlaku untuk CSV.
         for row in rows:
-            if str(row.get("asset_code") or "").strip():
-                continue
-            kode = label_ke_kode.get(str(row.get("category") or "").strip())
+            kode = str(row.get("asset_code") or "").strip()
+            kategori = str(row.get("category") or "").strip()
+            masukan = str(row.pop("Kode barang atau nama kategori", "") or "").strip()
+            if not kode and masukan and not validate_asset_code(masukan):
+                kode = masukan
+            if not kode:
+                kode = label_ke_kode.get(kategori or masukan, "")
             if kode and not validate_asset_code(kode):
                 row["asset_code"] = kode
+                if not kategori:
+                    row["category"] = category_map.get(kode, "")
         
         # Get existing assets in this activity ONCE — peta (kode, NUP) → doc
         # dipakai ulang oleh SEMUA loop di bawah (REVIEW-9 R4: dulu tiap baris

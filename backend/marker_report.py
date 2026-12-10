@@ -115,7 +115,7 @@ def tabel_marker_khusus(tiang, galeri):
         HEAD_DAUN, detail, (18,17,20,12,39,16,27,20,42,20,21))
 
 
-def baris_pdf_marker(aset, koleksi_tiang, galeri, rentang_nup):
+def baris_pdf_marker(aset, koleksi_tiang, galeri, rentang_nup, *, gambar_marker=True):
     """Satu baris per tiang di irisan laporan, dengan data aset tanpa pengulangan."""
     bagian = {}
     for i, a in enumerate(aset):
@@ -134,7 +134,7 @@ def baris_pdf_marker(aset, koleksi_tiang, galeri, rentang_nup):
             kode = identitas.setdefault(a["category_label"], {})
             kode.setdefault(a["asset_code"], []).append(a["nup"])
         gambar = ""
-        if tiang:
+        if tiang and gambar_marker:
             gambar = "data:image/png;base64," + base64.b64encode(tiang.gambar(galeri, skala=3).getvalue()).decode("ascii")
         kondisi = (
             (a["condition_badge"] or a["kondisi"], a["condition_badge_class"]) for a in anggota
@@ -145,6 +145,7 @@ def baris_pdf_marker(aset, koleksi_tiang, galeri, rentang_nup):
             "tiang": tiang.label_tiang if tiang else "",
             "gambar": gambar,
             "cover": next((a["photo_url"] for a in anggota if a["photo_url"]), ""),
+            "stiker": next((a.get("stiker_url") for a in anggota if a.get("stiker_url")), ""),
             "identitas": [(kategori, [(kode, rentang_nup(nup)) for kode, nup in kelompok.items()])
                           for kategori, kelompok in identitas.items()],
             "nama": " & ".join(unik(anggota, "asset_name")) or "-",
@@ -154,6 +155,10 @@ def baris_pdf_marker(aset, koleksi_tiang, galeri, rentang_nup):
             "badges": list(dict.fromkeys((*kondisi, *status))),
             "status": ", ".join(unik(anggota, "status")),
             "detail": unik(anggota, "status_detail"),
+            "detail_lines": [{"label": label, "value": value} for label, value in dict.fromkeys(
+                (line["label"], line["value"]) for a in anggota for line in a.get("detail_lines", []))],
+            "eselon": " · ".join(dict.fromkeys(
+                a[k] for a in anggota for k in ("eselon1", "eselon2") if a.get(k))),
             "lokasi": " & ".join(unik(anggota, "location")) or "-",
             "pengguna": " & ".join(unik(anggota, "user")),
             "koordinat": f"{tiang.lat}, {tiang.lng}" if tiang and tiang.lat is not None and tiang.lng is not None

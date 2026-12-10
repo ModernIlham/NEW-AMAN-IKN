@@ -3,6 +3,7 @@ import { deleteDB } from "idb";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import axios from "axios";
 import { useOptimisticQueue } from "../useOptimisticQueue";
+import { kunciDraf, muatDraf } from "../../lib/drafAset";
 
 jest.mock("axios", () => {
   const upload = { patch: jest.fn(), put: jest.fn(), post: jest.fn(), get: jest.fn(), interceptors: { request: { use: () => {} } } };
@@ -156,4 +157,27 @@ test("batal menghapus mempertahankan foto; konfirmasi menghapus seluruh operasi 
   await waitFor(() => expect(p.result.current.getPendingItems()).toHaveLength(0));
   expect(onItemDismissed).toHaveBeenCalledTimes(1);
   online.mockRestore(); confirm.mockRestore();
+});
+
+
+test("konflik dengan foto dipindahkan dari antrean ke draf lokal", async () => {
+  const onConflict = jest.fn();
+  axios.upload.patch.mockRejectedValueOnce({ response: { status: 409, data: {
+    detail: { current_version: 6, current: { activity_id: "keg" } },
+  } } });
+  const p = renderHook(() => useOptimisticQueue({ onConflict }));
+  const operasi = { ...item("Edit"), editId: "foto-konflik", activityId: "keg",
+    payload: { notes: "", photo_ops: { keep: [0], add: ["foto-baru"] } },
+    baseValues: { notes: "Catatan lama" } };
+  await act(async () => {
+    const simpan = p.result.current.enqueue(operasi);
+    await simpan.persisted;
+    await simpan.catch(() => {});
+  });
+  await waitFor(() => expect(p.result.current.getPendingItems()).toHaveLength(0));
+  const draf = await muatDraf(kunciDraf("alice", "keg", "foto-konflik"));
+  expect(draf.formData.notes).toBe("");
+  expect(draf.fieldPerubahan).toContain("notes");
+  expect(draf.fotoBaru[0].newData).toBe("foto-baru");
+  expect(onConflict).toHaveBeenCalledWith("foto-konflik", expect.objectContaining({ message: expect.stringContaining("draf") }));
 });

@@ -19,7 +19,7 @@ const DashboardHeader = memo(({
   // Halaman Info tersembunyi: butuh 3 klik beruntun pada logo
   const activateInfo = useTripleClick(onShowInfo);
   return (
-  <header className="bg-card/95 backdrop-blur-sm border-b border-border px-3 sm:px-4 py-2.5 sticky top-0 z-40 print:hidden" data-testid="dashboard-header">
+  <header className="shrink-0 bg-card/95 backdrop-blur-sm border-b border-border px-3 sm:px-4 py-2.5 sticky top-0 z-40 print:hidden" data-testid="dashboard-header">
     <div className="flex items-center justify-between gap-2 min-w-0">
       <div className="flex items-center gap-2 min-w-0 overflow-hidden flex-shrink">
         <Button variant="ghost" size="sm" onClick={onBack} aria-label="Kembali ke daftar kegiatan" title="Kembali ke daftar kegiatan" className="h-8 w-8 p-0 flex-shrink-0 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors duration-180">

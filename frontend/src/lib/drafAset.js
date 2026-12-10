@@ -170,7 +170,7 @@ export function pulihkanDrafEdit({ draf, lightData, existingItems = [], versiKin
   const bentrok = [];
   const versiBerubah = !!(draf.baseVersion && versiKini && Number(draf.baseVersion) !== Number(versiKini));
   for (const k of ASSET_SCALAR_FIELDS) {
-    if (sama(draf.formData?.[k], draf.original?.[k])) continue;
+    if (draf.fieldPerubahan ? !draf.fieldPerubahan.includes(k) : sama(draf.formData?.[k], draf.original?.[k])) continue;
     if (versiBerubah && !sama(lightData[k], draf.original?.[k]) && !sama(lightData[k], draf.formData[k])) bentrok.push(k);
     formData[k] = draf.formData[k];
     diubah.push(k);
@@ -182,7 +182,8 @@ export function pulihkanDrafEdit({ draf, lightData, existingItems = [], versiKin
     items = existingItems.filter((it) => tetap.has(it.originalIndex));
   }
   const baru = (draf.fotoBaru || []).map((f) => ({ type: "new", thumbnail: f.thumbnail || f.newData, newData: f.newData }));
-  items = [...items, ...baru].slice(0, 6);
+  items = [...items, ...baru];
+  if (!draf.konflikId) items = items.slice(0, 6);
   if (bolehSusunUlang) {
     if (draf.formData?.thumbnail_index !== draf.original?.thumbnail_index) formData.thumbnail_index = draf.formData.thumbnail_index;
     if (draf.formData?.stiker_photo_index !== draf.original?.stiker_photo_index) formData.stiker_photo_index = draf.formData.stiker_photo_index;
@@ -250,7 +251,7 @@ function serial(key, action) {
 }
 function checkRevision(key, rec) {
   if ((rec?.revision || 0) !== (revisions.get(key) || 0)) {
-    throw new Error("Draf berubah di tab lain. Unduh cadangan isian ini lalu muat ulang untuk meninjau draf terbaru.");
+    throw new Error("Draf berubah di tab lain. Buka kembali aset untuk meninjau draf terbaru.");
   }
 }
 export function simpanDraf(rec) {
@@ -274,6 +275,42 @@ export function simpanDraf(rec) {
   });
 }
 
+export function simpanDrafKonflik(item, detail) {
+  const activityId = item.activityId || item.payload.activity_id || detail?.current?.activity_id;
+  if (!item.isEdit || !activityId) return Promise.resolve(false);
+  const key = kunciDraf(item.pemilik, activityId, item.editId);
+  const { payload } = item;
+  const photoOps = payload.photo_ops;
+  const fieldPerubahan = ASSET_SCALAR_FIELDS.filter(k => Object.hasOwn(payload, k));
+  const formData = Object.fromEntries(fieldPerubahan.map(k => [k, payload[k]]));
+  const fotoBaru = (photoOps?.add || payload.photos || (payload.photo ? [payload.photo] : []))
+    .filter(Boolean).map(newData => ({ newData }));
+  const rec = {
+    key, userId: item.pemilik, activityId, assetId: item.editId, baru: false,
+    baseVersion: item.baseVersion, label: payload.asset_name || detail?.current?.asset_name || "",
+    fieldPerubahan, formData, original: item.baseValues || {},
+    fotoBaru, fotoTetap: photoOps?.keep, fotoDiubah: !!photoOps,
+    checklist: payload.document_checklist ?? null,
+    konflikId: item.antreanId, updatedAt: Date.now(),
+  };
+  return serial(key, async () => {
+    const db = await getDB();
+    const tx = db.transaction(STORE, "readwrite");
+    const revision = await abortOnFailure(tx, async () => {
+      const old = await tx.store.get(key);
+      if (old?.konflikId === item.antreanId) return old.revision;
+      if (old && old.updatedAt > Date.parse(item.queuedAt || "")) return 0;
+      const next = (old?.revision || 0) + 1;
+      await tx.store.put({ ...rec, revision: next });
+      return next;
+    });
+    if (!revision) return false;
+    revisions.set(key, revision);
+    tandai(rec.assetId, true);
+    return true;
+  });
+}
+
 export async function muatDraf(key) {
   try {
     await writes.get(key)?.catch(() => {});
@@ -286,17 +323,19 @@ export async function muatDraf(key) {
   } catch { return null; }
 }
 
-export function hapusDraf(key) {
+export function hapusDraf(key, { pertahankanKonflikSejak = Infinity } = {}) {
   return serial(key, async () => {
     const db = await getDB();
     const tx = db.transaction(STORE, "readwrite");
     const rec = await abortOnFailure(tx, async () => {
       const old = await tx.store.get(key);
+      if (old?.konflikId && old.updatedAt >= pertahankanKonflikSejak) return false;
       checkRevision(key, old);
       await tx.store.delete(key);
       await tx.done;
       return old;
     });
+    if (rec === false) return;
     revisions.set(key, 0);
     if (rec?.assetId) tandai(rec.assetId, false);
   });

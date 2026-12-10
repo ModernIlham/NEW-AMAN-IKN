@@ -2,7 +2,7 @@
 /**
  * FOTO MODE KAMERA PENUH TIDAK BOLEH HILANG — temuan C1 tinjauan 2026-08.
  *
- * `handleSubmit` di AssetForm adalah `useCallback` yang larik dep-nya TIDAK
+ * `prosesSubmit` di AssetForm adalah `useCallback` yang larik dep-nya TIDAK
  * memuat `photoItems`, dan itu disengaja: memasukkannya membuat identitas
  * handler berubah tiap jepretan, padahal handler itulah yang dipegang alur
  * beruntun Mode Kamera Penuh. Konsekuensinya closure-nya bisa BASI.
@@ -17,7 +17,7 @@
  *
  * Intermiten seperti itu tidak akan pernah tertangkap oleh uji alur biasa.
  * Yang bisa mengurungnya adalah aturannya sendiri: DUA bacaan di dalam
- * handleSubmit wajib lewat ref, dan yang di luar tetap lewat state (karena di
+ * prosesSubmit wajib lewat ref, dan yang di luar tetap lewat state (karena di
  * sanalah re-render memang dibutuhkan).
  */
 import fs from "fs";
@@ -26,9 +26,9 @@ import path from "path";
 const SUMBER = fs.readFileSync(
   path.join(__dirname, "..", "components", "assets", "AssetForm.jsx"), "utf8");
 
-/** Badan handleSubmit: dari deklarasinya sampai baris larik dep penutupnya. */
-function badanHandleSubmit(src) {
-  const mulai = src.indexOf("const handleSubmit = useCallback(");
+/** Badan prosesSubmit: dari deklarasinya sampai baris larik dep penutupnya. */
+function badanProsesSubmit(src) {
+  const mulai = src.indexOf("const prosesSubmit = useCallback(");
   expect(mulai).toBeGreaterThan(-1);
   const sisa = src.slice(mulai);
   const tutup = sisa.search(/\n {2}\}, \[/);
@@ -54,7 +54,7 @@ function bacaanState(teks) {
   return tanpaKomentar(teks).match(/\bphotoItems\b(?!Ref|\s*:)/g) || [];
 }
 
-describe("handleSubmit membaca foto lewat ref, bukan state yang bisa basi", () => {
+describe("prosesSubmit membaca foto lewat ref, bukan state yang bisa basi", () => {
   test("penjaga membedakan key builder dari bacaan state atau shorthand", () => {
     expect(bacaanState("buildAssetPatch({ photoItems: photoItemsRef.current })")).toEqual([]);
     expect(bacaanState("buildAssetPatch({ photoItems: photoItems })")).toEqual(["photoItems"]);
@@ -65,14 +65,14 @@ describe("handleSubmit membaca foto lewat ref, bukan state yang bisa basi", () =
     expect(SUMBER).toMatch(/photoItemsRef\.current = photoItems;/);
   });
 
-  test("NOL bacaan state `photoItems` di dalam handleSubmit", () => {
+  test("NOL bacaan state `photoItems` di dalam prosesSubmit", () => {
     // Inilah penjaganya. Mengembalikan salah satu bacaan ke state akan
     // menghidupkan lagi bug foto-hilang yang intermiten itu.
-    expect(bacaanState(badanHandleSubmit(SUMBER))).toEqual([]);
+    expect(bacaanState(badanProsesSubmit(SUMBER))).toEqual([]);
   });
 
   test("kedua bacaan itu memang ada — lewat ref", () => {
-    const badan = badanHandleSubmit(SUMBER);
+    const badan = badanProsesSubmit(SUMBER);
     // (1) penentu hasPhoto → auto-promosi status inventarisasi
     expect(badan).toMatch(/photoItemsRef\.current/);
     // (2) pembangun photo_ops.add — yang benar-benar mengirim fotonya
@@ -80,11 +80,11 @@ describe("handleSubmit membaca foto lewat ref, bukan state yang bisa basi", () =
     expect((badan.match(/photoItemsRef\.current/g) || []).length).toBeGreaterThanOrEqual(2);
   });
 
-  test("di LUAR handleSubmit, state tetap dipakai — render harus ikut berubah", () => {
+  test("di LUAR prosesSubmit, state tetap dipakai — render harus ikut berubah", () => {
     // Kalau seluruh berkas dialihkan ke ref, jumlah foto & grid pratinjau
     // berhenti ikut berubah saat foto ditambah/dihapus. Yang diperbaiki hanya
-    // dua bacaan di handleSubmit, bukan seluruh komponen.
-    const luar = SUMBER.replace(badanHandleSubmit(SUMBER), "");
+    // dua bacaan di prosesSubmit, bukan seluruh komponen.
+    const luar = SUMBER.replace(badanProsesSubmit(SUMBER), "");
     expect(bacaanState(luar).length).toBeGreaterThan(5);
     expect(luar).toMatch(/currentPhotoCount = isEditing \? photoItems\.length/);
   });

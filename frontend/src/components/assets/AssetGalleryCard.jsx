@@ -30,6 +30,8 @@ const formatPrice = (price) => {
   return `Rp ${num.toLocaleString("id-ID")}`;
 };
 
+const tahunManfaat = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 });
+
 const extractYear = (dateStr) => {
   if (!dateStr) return null;
   const match = String(dateStr).match(/(\d{4})/);
@@ -41,6 +43,9 @@ const AssetGalleryCard = memo(({ asset, isEditing, onEdit, onDelete, onPrintCard
   const stiker = keteranganStiker(asset);
   const stikerOk = stiker.terpasang;
   const price = formatPrice(asset.purchase_price);
+  const masa = asset.masa_manfaat;
+  const sisaManfaat = masa ? tahunManfaat.format(masa.sisa / 2) : null;
+  const totalManfaat = masa ? tahunManfaat.format(masa.total / 2) : null;
   const photoCount = asset.photo_count || asset.photos?.length || 0;
   const year = extractYear(asset.purchase_date);
   const [hovered, setHovered] = useState(false);
@@ -302,11 +307,20 @@ const AssetGalleryCard = memo(({ asset, isEditing, onEdit, onDelete, onPrintCard
 
         <LokasiAset asset={asset} onOpenMap={onOpenMap} iconClassName="w-2.5 h-2.5" className="mb-0.5 w-full text-[9px] sm:text-[10px]" />
 
-        {/* Harga (pinned to bottom by mt-auto; pt-1 + parent pb give breathing room above the divider) */}
-        {price && (
-          <div className="mt-auto flex items-center gap-0.5 pt-1">
-            <Tag className="w-2.5 h-2.5 text-blue-500 flex-shrink-0" />
-            <span className="text-[10px] sm:text-[11px] font-bold text-blue-600 dark:text-blue-400 truncate">{price}</span>
+        {(price || masa) && (
+          <div className="mt-auto flex items-center gap-1 pt-1">
+            {price && <div className="flex min-w-0 items-center gap-0.5">
+              <Tag className="w-2.5 h-2.5 text-blue-500 shrink-0" />
+              <span className="truncate text-[10px] sm:text-[11px] font-bold text-blue-600 dark:text-blue-400" title={price}>{price}</span>
+            </div>}
+            {masa && (
+              <span className="ml-auto shrink-0 whitespace-nowrap text-[9px] sm:text-[10px] text-muted-foreground"
+                title={`Sisa masa manfaat ${sisaManfaat} dari ${totalManfaat} tahun`}
+                data-testid="galeri-masa-manfaat">
+                <span aria-hidden="true">Sisa {sisaManfaat}/{totalManfaat} th</span>
+                <span className="sr-only">Sisa masa manfaat {sisaManfaat} dari {totalManfaat} tahun</span>
+              </span>
+            )}
           </div>
         )}
       </div>

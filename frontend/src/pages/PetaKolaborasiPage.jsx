@@ -12,7 +12,7 @@ import { toast } from "sonner";
 import { buatPenjagaNama } from "@/lib/penjagaNama";
 import { CONDITION_COLORS, STATUS_COLORS, STATUS_DEFAULT } from "@/lib/warnaAset";
 import {
-  MapPin, MessageSquarePlus, Plus, X, Loader2, Send, Users, Clock,
+  MapPin, Plus, X, Loader2, Send, Users, Clock,
   AlertTriangle, RefreshCcw, WifiOff, Layers, Boxes, Trash2, ShieldCheck,
   Eraser, MousePointerClick, MessageSquare, ChevronLeft, ChevronRight, ImageIcon, Ruler,
   SlidersHorizontal, Check, RotateCcw, Wrench, Inbox, ThumbsUp, ThumbsDown,
@@ -290,7 +290,7 @@ export default function PetaKolaborasiPage() {
   // menjatuhkan marker pratinjau titik kolaborasi di tempat yang sama.
   const ukurOnRef = useRef(false);
   useEffect(() => { ukurOnRef.current = ukurOn; }, [ukurOn]);
-  useEffect(() => { modeTambahRef.current = modeTambah; }, [modeTambah]);
+  useEffect(() => { modeTambahRef.current = modeTambah && !!data?.boleh_tambah_titik; }, [modeTambah, data?.boleh_tambah_titik]);
   useEffect(() => { dipilihRef.current = dipilih; }, [dipilih]);
   useEffect(() => { terpilihRef.current = terpilih; }, [terpilih]);
   useEffect(() => { moderasiRef.current = moderasi; }, [moderasi]);
@@ -1091,7 +1091,12 @@ export default function PetaKolaborasiPage() {
             <span className="inline-flex items-center gap-0.5 flex-shrink-0" data-testid="peta-jumlah-titik">
               <MapPin className="w-3 h-3" />{jmlAset} titik{data?.lingkup === "terpilih" ? " (sebagian)" : ""}
             </span>
-            <span className="inline-flex items-center gap-0.5 flex-shrink-0"><Clock className="w-3 h-3" />{sisaTayang(data?.berlaku_sampai)}</span>
+            <span className="inline-flex items-center gap-0.5 flex-shrink-0">
+              <Clock className="w-3 h-3" />
+              {data?.selamanya
+                ? <><span className="sm:hidden" aria-hidden="true">∞</span><span className="sr-only sm:not-sr-only">Selamanya</span></>
+                : sisaTayang(data?.berlaku_sampai)}
+            </span>
           </p>
         </div>
         {bolehModerasi && (
@@ -1581,7 +1586,7 @@ export default function PetaKolaborasiPage() {
             {modeTambah ? <X className="w-6 h-6" /> : <Plus className="w-6 h-6" />}
           </button>
         )}
-        {modeTambah && (
+        {bolehTitik && modeTambah && (
           <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-[500] bg-slate-900/90 text-white text-[11px] px-3 py-1.5 rounded-full shadow">Ketuk lokasi di peta untuk menaruh titik</div>
         )}
       </div>
@@ -1593,18 +1598,18 @@ export default function PetaKolaborasiPage() {
             <span className="w-2.5 h-2.5 rounded-full border border-white shadow" style={{ background: color }} />{label}
           </span>
         ))}
-        <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+        {(bolehTitik || jmlKolab > 0) && <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
           <span className="w-2.5 h-2.5 rounded-full border border-white shadow" style={{ background: COLLAB_COLOR }} />Titik kolaborasi
-        </span>
-        <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+        </span>}
+        {(bolehKomentar || !!data?.komentar?.length) && <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
           <span className="w-3.5 h-3.5 rounded-full bg-slate-900 border border-white shadow flex items-center justify-center"><MessageSquare className="w-2 h-2 text-white" /></span>ada komentar
-        </span>
+        </span>}
       </div>
 
       {/* Panel detail titik + komentar (bottom sheet) */}
       {dipilih && (
         <div className="absolute inset-x-0 bottom-0 z-[600] bg-card rounded-t-2xl shadow-2xl max-h-[62vh] flex flex-col border-t border-border" data-testid="peta-panel-titik">
-          <div className="flex items-start gap-2 p-3 border-b border-border">
+          <div className="flex items-start gap-2 p-3 overflow-y-auto">
             <span className={`w-2.5 h-2.5 rounded-full mt-1.5 flex-shrink-0`} style={{ background: dipilih.jenis === "aset" ? (STATUS_COLORS[dipilih.status] || STATUS_DEFAULT) : COLLAB_COLOR }} />
             <div className="min-w-0 flex-1">
               {dipilih.jenis === "aset" ? (
@@ -1684,7 +1689,7 @@ export default function PetaKolaborasiPage() {
             )}
             <button onClick={() => setDipilih(null)} className="p-1.5 rounded-md hover:bg-muted text-muted-foreground flex-shrink-0"><X className="w-4 h-4" /></button>
           </div>
-          <div className="flex-1 overflow-y-auto p-3 space-y-2">
+          {(bolehKomentar || komentarUntuk.length > 0) && <div className="flex-1 overflow-y-auto p-3 space-y-2">
             {komentarUntuk.length === 0 ? (
               <p className="text-xs text-muted-foreground/80 text-center py-4">Belum ada komentar di titik ini.</p>
             ) : komentarUntuk.map((k) => (
@@ -1696,8 +1701,8 @@ export default function PetaKolaborasiPage() {
                 )}
               </div>
             ))}
-          </div>
-          {bolehKomentar ? (
+          </div>}
+          {bolehKomentar && (
             <div className="p-2 border-t border-border flex items-end gap-2">
               <textarea
                 value={komentarTeks} onChange={(e) => setKomentarTeks(e.target.value)}
@@ -1709,16 +1714,12 @@ export default function PetaKolaborasiPage() {
                 {kirim ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               </button>
             </div>
-          ) : (
-            <div className="p-2 border-t border-border text-[11px] text-muted-foreground text-center flex items-center justify-center gap-1">
-              <MessageSquarePlus className="w-3.5 h-3.5" />{data?.kedaluwarsa ? "Mode arsip — komentar dinonaktifkan." : "Komentar publik dinonaktifkan pembagi."}
-            </div>
           )}
         </div>
       )}
 
       {/* Form titik baru — bottom sheet (marker pratinjau tetap terlihat di peta) */}
-      {formTitik && (
+      {bolehTitik && formTitik && (
         <div className="absolute inset-x-0 bottom-0 z-[650] bg-card rounded-t-2xl shadow-2xl border-t border-border p-4 space-y-3" data-testid="peta-titik-form">
           <div className="flex items-center justify-between">
             <p className="text-sm font-bold text-foreground flex items-center gap-1.5"><MapPin className="w-4 h-4 text-emerald-600" />Titik Kolaborasi Baru</p>

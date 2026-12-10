@@ -479,3 +479,41 @@ def test_terbitkan_ulang_TIDAK_melebarkan_lingkup(dbp, monkeypatch):
         assert sh["asset_ids"] == ["a0", "a1"], "lingkup hilang saat terbit ulang"
         assert sh["jti"] != "lama", "jti tak dirotasi"
     _jalan(jalan())
+
+
+def test_ubah_lingkup_dan_masa_tayang_memakai_tautan_pendek_lama(dbp, monkeypatch):
+    import jwt
+    import auth_utils as auth
+    import routes.peta_kolaborasi as pk
+    import tautan_pendek_utils as tp
+
+    async def jalan():
+        monkeypatch.setattr(pk, "pastikan_akses_dok_satker", _diam)
+        monkeypatch.setattr(tp, "db", dbp)
+        user = {"username": "op", "role": "admin", "kode_satker": "111111"}
+        await dbp.peta_shares.insert_one({
+            "id": "s1", "activity_id": "keg-1", "kode_satker": "111111",
+            "jti": "lama", "status": "aktif", "asset_ids": ["a0"],
+            "berlaku_sampai": _iso(-1), "created_at": _iso(-24 * 401),
+        })
+        token_lama = jwt.encode(
+            {"typ": "peta", "share": "s1", "jti": "lama", "exp": 1},
+            auth.JWT_SECRET, algorithm=auth.JWT_ALGORITHM,
+        )
+        await dbp.tautan_pendek.insert_one({
+            "jenis": "peta", "ref": "s1", "kode": "abcdef", "dicabut": False,
+            "tujuan": pk._link_peta("s1", token_lama),
+        })
+        await _isi_aset(dbp, "keg-1", 2)
+        await pk.perpanjang_share("s1", pk.PerpanjangIn(selamanya=True), user)
+        await pk.ubah_pengaturan_share("s1", pk.PengaturanShareIn(
+            asset_ids=["a1"], izinkan_titik_publik=False, izinkan_komentar_publik=False), user)
+
+        sh = await dbp.peta_shares.find_one({"id": "s1"})
+        assert sh["jti"] == "lama" and sh["asset_ids"] == ["a1"] and sh["selamanya"]
+        assert not pk._kedaluwarsa(sh) and not pk._share_usang(sh)
+        assert not sh["izinkan_titik_publik"] and not sh["izinkan_komentar_publik"]
+        assert await auth.require_map_token(token_lama) == {"share": "s1", "jti": "lama"}
+        assert await pk._link_peta_pendek("s1", pk.create_map_token("s1", "lama")) == tp.url_pendek("abcdef")
+        assert {a["id"] for a in await pk._titik_aset(sh)} == {"a1"}
+    _jalan(jalan())
