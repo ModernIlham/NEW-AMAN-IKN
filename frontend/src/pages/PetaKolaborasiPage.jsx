@@ -31,7 +31,7 @@ import { JARAK_DARI_MARKER, kotakLabel, pasangLebarLabel, pilihLabelTampil } fro
 import { opsiPinDesain } from "../lib/markerPin";
 import { pasangKlikClusterMaks } from "../lib/klikClusterPeta";
 import { pasangSpiralMarker } from "../lib/spiralMarkerPeta";
-import { nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../lib/markerRambu";
+import { labelArahMukaRambu, nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, PETUNJUK_ARAH_MUKA_RAMBU, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../lib/markerRambu";
 import { pasangLokasiSaya } from "../lib/lokasiSayaPeta";
 import {
   Popover, PopoverContent, PopoverTrigger,
@@ -475,6 +475,7 @@ export default function PetaKolaborasiPage() {
   const rambuDipilih = useMemo(() => dipilih?.jenis === "aset"
     ? markerAsetTampil.find(({ rambu }) => rambu?.anggota.some(aset => aset.id === dipilih.id))?.rambu
     : null, [dipilih, markerAsetTampil]);
+  const asetRambuDipilih = rambuDipilih?.anggota.find(aset => aset.id === dipilih.id);
 
   const jmlFilterAktif = hitungFilterAktif({
     status: statusFilter, kondisi: kondisiFilter, lokasi: lokasiFilter, grup: groupKey,
@@ -1628,7 +1629,12 @@ export default function PetaKolaborasiPage() {
                     </select>}
                     {rambuDipilih.jumlahDaun > rambuDipilih.daun.length &&
                       <p className="text-[11px] text-muted-foreground">Marker menampilkan dua daun. Pilih aset untuk melihat catatan lainnya.</p>}
-                    {papanRambuAset(rambuDipilih.anggota.find(aset => aset.id === dipilih.id), gambarRambuPublik).map(papan =>
+                    <div className="text-xs">
+                      <p className="font-semibold">Arah muka rambu</p>
+                      <p className="text-muted-foreground">{PETUNJUK_ARAH_MUKA_RAMBU}</p>
+                      {labelArahMukaRambu(asetRambuDipilih).map(label => <p key={label}>{label}</p>)}
+                    </div>
+                    {papanRambuAset(asetRambuDipilih, gambarRambuPublik).map(papan =>
                       <div key={papan.nomor} className="text-xs">
                         <p className="font-semibold">Papan tambahan daun {papan.nomor}</p>
                         {papan.teksPapan && <p className="whitespace-pre-wrap break-words" style={tataHurufPapan(papan.hurufPapan)}>{papan.teksPapan}</p>}

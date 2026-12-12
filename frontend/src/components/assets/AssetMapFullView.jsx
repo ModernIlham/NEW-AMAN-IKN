@@ -30,7 +30,7 @@ import { parseKoordinat, punyaKoordinat } from "../../lib/koordinatAset";
 import { opsiPinDesain } from "../../lib/markerPin";
 import { pasangKlikClusterMaks } from "../../lib/klikClusterPeta";
 import { pasangSpiralMarker } from "../../lib/spiralMarkerPeta";
-import { enkodeRambu, kodeRambuTidakBersuar, konfigurasiRambu, nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../../lib/markerRambu";
+import { enkodeRambu, kodeRambuTidakBersuar, konfigurasiRambu, labelArahMukaRambu, nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, PETUNJUK_ARAH_MUKA_RAMBU, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../../lib/markerRambu";
 import { pasangLokasiSaya } from "../../lib/lokasiSayaPeta";
 import { siapkanTitikAset, arahDerajat, mataAngin, cukupPresisi, AKURASI_TITIK_M, urlGoogleMaps } from "../../lib/asetTerdekat";
 import { jarakMeter as jarakMeterTitik, formatJarak } from "../../lib/ukurPeta";
@@ -1381,6 +1381,23 @@ const AssetMapFullView = memo(function AssetMapFullView({
           <span style="min-width:0;color:#334155;font-weight:500;word-break:break-word">${esc(value)}${ikon ? ` ${ikon}` : ""}</span>
         </div>`).join("");
       el.appendChild(info);
+    }
+
+    if (asetRambu) {
+      const arah = document.createElement("div");
+      arah.className = "peta-rambu-catatan";
+      const judul = document.createElement("strong");
+      judul.textContent = "Arah muka rambu";
+      arah.appendChild(judul);
+      const petunjuk = document.createElement("div");
+      petunjuk.textContent = PETUNJUK_ARAH_MUKA_RAMBU;
+      arah.appendChild(petunjuk);
+      for (const label of labelArahMukaRambu(row)) {
+        const baris = document.createElement("div");
+        baris.textContent = label;
+        arah.appendChild(baris);
+      }
+      el.appendChild(arah);
     }
 
     const papanTambahan = papanRambuAset(row);

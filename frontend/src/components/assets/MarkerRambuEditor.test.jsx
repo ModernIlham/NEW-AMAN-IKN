@@ -80,6 +80,25 @@ test("foto tersimpan dipilih melalui strip foto aset dan outline bisa diubah", a
   }
 });
 
+test("arah utara disimpan dan mengosongkan arah menghapus kompas dari pratinjau", () => {
+  const berubah = jest.fn();
+  function Form() {
+    const [value, setValue] = useState("");
+    return <MarkerRambuEditor value={value} onChange={s => { setValue(s); berubah(s); }} />;
+  }
+  render(<Form />);
+  const arah = screen.getByRole("spinbutton", { name: "Arah muka daun 1 (°)" });
+  expect(arah).toHaveValue(null);
+  fireEvent.change(arah, { target: { value: "0" } });
+  expect(JSON.parse(berubah.mock.lastCall[0]).daun[0].arahMuka).toBe(0);
+  expect(screen.getByRole("img", { name: /0° Utara/ })).toBeInTheDocument();
+  fireEvent.change(arah, { target: { value: "360" } });
+  expect(berubah).toHaveBeenCalledTimes(1);
+  fireEvent.change(arah, { target: { value: "" } });
+  expect(JSON.parse(berubah.mock.lastCall[0]).daun[0]).not.toHaveProperty("arahMuka");
+  expect(screen.queryByRole("img", { name: /arah muka rambu/i })).toBeNull();
+});
+
 test("galeri bersama menyimpan ID foto dan hak pengelolaan hanya tampil di galeri daun", async () => {
   const id = "b".repeat(64);
   muatGaleriBersama.mockResolvedValue({ foto: [{ id, nama: "Simpang" }], boleh_kelola: true });

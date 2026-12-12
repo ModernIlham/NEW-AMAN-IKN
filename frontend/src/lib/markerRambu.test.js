@@ -1,5 +1,5 @@
 import {
-  bacaMarkerRambu, BENTUK_RAMBU, kodeRambuTidakBersuar, opsiMarkerRambu, papanRambuAset, RAMBU_BAWAAN,
+  bacaMarkerRambu, BENTUK_RAMBU, kodeRambuTidakBersuar, labelArahMukaRambu, opsiMarkerRambu, papanRambuAset, RAMBU_BAWAAN,
   susunMarkerRambu, TIANG_RAMBU,
 } from "./markerRambu";
 
@@ -60,6 +60,25 @@ test("gantry menggambar seluruh daun dan foto standar tidak digabung ke marker k
   expect(gantry.daun).toHaveLength(6);
   expect(opsiMarkerRambu(gantry).html.match(/data-rambu-daun/g)).toHaveLength(6);
   expect(opsiMarkerRambu(susunMarkerRambu([a])[0].rambu).html).not.toContain('data-marker-badge="daun"');
+});
+
+test("kompas mengikuti semua daun dan titik peta tetap di pusat kompas", () => {
+  const a = aset("a", "1", desain("f", "stop", { daun: [{ jenis: "stop", arahMuka: 0 }, { jenis: "parkir" }] }));
+  const buat = arahMuka => aset("b", "2", desain("f", "jurusan", { daun: [{ jenis: "jurusan", arahMuka }] }));
+  const { rambu } = susunMarkerRambu([a, buat(90)])[0];
+  const ikon = opsiMarkerRambu(rambu);
+  expect(rambu.daun).toHaveLength(2);
+  expect(ikon.html).toContain('data-arah-muka="0" transform="rotate(0 19 19)"');
+  expect(ikon.html).toContain('data-arah-muka="90" transform="rotate(90 19 19)"');
+  expect(ikon.html).toContain("Sebagian arah belum dicatat.");
+  expect(ikon.iconSize[1] - ikon.iconAnchor[1]).toBe(19);
+  expect(labelArahMukaRambu(a)).toEqual(["Daun 1 · 0° Utara", "Daun 2 · belum dicatat"]);
+  const berubah = susunMarkerRambu([a, buat(359)])[0].rambu;
+  expect(berubah.key).toBe(rambu.key);
+  expect(berubah.iconKey).not.toBe(rambu.iconKey);
+  expect(opsiMarkerRambu(berubah).html).toContain("Beberapa arah muka rambu.");
+  expect(opsiMarkerRambu(berubah).html).not.toContain("data-arah-muka=");
+  expect(opsiMarkerRambu(susunMarkerRambu([buat()])[0].rambu).html).not.toContain("data-rambu-arah-muka");
 });
 
 test("tiang kupu-kupu lama menjadi tiang tunggal dengan susunan dua sisi", () => {

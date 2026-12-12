@@ -135,7 +135,7 @@ def _normalisasi_rambu(raw):
     for item in daun:
         if not isinstance(item, dict) or set(item) - {
             "jenis", "bentuk", "papan", "gambar", "gambarPapan", "teksPapan",
-            "hurufPapan", "outline", "warnaOutline", "outlineLuar", "warnaOutlineLuar", "galeri", "galeriPapan"
+            "hurufPapan", "outline", "warnaOutline", "outlineLuar", "warnaOutlineLuar", "galeri", "galeriPapan", "arahMuka"
         }:
             raise ValueError("Data daun rambu tidak valid")
         jenis, bentuk, papan = item.get("jenis", ""), item.get("bentuk", ""), item.get("papan", "")
@@ -146,6 +146,11 @@ def _normalisasi_rambu(raw):
         if not isinstance(teks, str) or len(teks) > 120 or huruf not in HURUF_PAPAN:
             raise ValueError("Teks papan maksimal 120 karakter dan jenis huruf harus valid")
         hasil = {"jenis": jenis, "papan": papan}
+        arah_muka = item.get("arahMuka")
+        if arah_muka is not None:
+            if type(arah_muka) is not int or not 0 <= arah_muka < 360:
+                raise ValueError("Arah muka rambu harus berupa derajat bulat 0–359")
+            hasil["arahMuka"] = arah_muka
         for opsi, warna, bawaan in (("outline", "warnaOutline", True), ("outlineLuar", "warnaOutlineLuar", False)):
             aktif, kode = item.get(opsi, bawaan), item.get(warna, "")
             if type(aktif) is not bool or not isinstance(kode, str) or (
