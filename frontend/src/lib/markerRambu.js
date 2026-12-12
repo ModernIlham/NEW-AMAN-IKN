@@ -336,7 +336,7 @@ function tataRambu(d, daun, ambilGaleri) {
 
 const DIAMETER_KOMPAS_RAMBU = 32;
 
-function gambarArahMukaRambu(nilai, posisiAtas) {
+function gambarArahMukaRambu(nilai, pusatX, posisiAtas) {
   const tercatat = nilai.filter(arahMukaValid);
   if (!tercatat.length) return "";
   const arah = [...new Set(tercatat)].sort((a, b) => a - b);
@@ -346,7 +346,7 @@ function gambarArahMukaRambu(nilai, posisiAtas) {
   const lintasan = "M16 16V4M12.5 8 16 4l3.5 4";
   return `<svg data-rambu-arah-muka width="${DIAMETER_KOMPAS_RAMBU}" height="${DIAMETER_KOMPAS_RAMBU}" viewBox="0 0 32 32" role="img"
     aria-label="${label}${sebagian ? " Sebagian arah belum dicatat." : ""}"
-    style="position:absolute;pointer-events:none;left:50%;top:${posisiAtas}px;transform:translateX(-50%)"
+    style="position:absolute;pointer-events:none;left:${pusatX - DIAMETER_KOMPAS_RAMBU / 2}px;top:${posisiAtas}px"
     fill="none" stroke="#075985" stroke-linecap="round" stroke-linejoin="round">
     <circle cx="16" cy="16" r="14" stroke="#fff" stroke-width="3.5"/>
     <circle cx="16" cy="16" r="14" stroke-width="1.5"${sebagian ? ' stroke-dasharray="3 3"' : ""}/>
@@ -369,8 +369,11 @@ export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, co
   const tinggiSvg = d.tiang === "gawang" ? Math.min(tinggiRangka, 176) : tinggiRangka;
   const tinggi = tinggiLencana + tinggiSvg;
   const atasKompas = tinggi - 5;
-  const arahMuka = gambarArahMukaRambu(rambu.arahMuka ?? daun.map(d => d.arahMuka), atasKompas);
-  const lebar = Math.max(lebarRangka, tinggiLencana ? 68 : 0, arahMuka ? DIAMETER_KOMPAS_RAMBU : 0);
+  const lebar = tinggiLencana ? Math.max(lebarRangka, 68) : lebarRangka;
+  // Ilustrasi tiang dapat digeser mendatar agar tetap bisa dipilih satu per satu.
+  // Pusat kompas memakai jangkar Leaflet yang sama dengan koordinat aset.
+  const jangkarX = lebar / 2 - offset;
+  const arahMuka = gambarArahMukaRambu(rambu.arahMuka ?? daun.map(d => d.arahMuka), jangkarX, atasKompas);
   const tinggiIkon = arahMuka ? atasKompas + DIAMETER_KOMPAS_RAMBU : tinggi;
   const titikJangkar = arahMuka ? atasKompas + DIAMETER_KOMPAS_RAMBU / 2 : tinggi;
   const warna = typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color : "#64748b";
@@ -381,7 +384,7 @@ export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, co
     ${hitungKomentar ? lencana(hitungKomentar > 9 ? "9+" : Math.floor(hitungKomentar), "#2563eb", "comment") : ""}
   </div>` : "";
   return {
-    className: "aman-pin-rambu", iconSize: [lebar, tinggiIkon], iconAnchor: [lebar / 2 - offset, titikJangkar],
+    className: "aman-pin-rambu", iconSize: [lebar, tinggiIkon], iconAnchor: [jangkarX, titikJangkar],
     popupAnchor: [offset, -titikJangkar + 4],
     html: `<div data-rambu-tiang="${d.tiang}" data-rambu-susunan="${d.susunan}" data-rambu-jumlah="${jumlahDaun}" style="position:relative;width:${lebar}px;height:${tinggiIkon}px;filter:drop-shadow(0 1px 1.5px #0f172a65)">
       ${barisLencana}

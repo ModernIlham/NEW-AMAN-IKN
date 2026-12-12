@@ -90,6 +90,21 @@ test("tiang kupu-kupu lama menjadi tiang tunggal dengan susunan dua sisi", () =>
   expect(TIANG_RAMBU.kupu).toBeUndefined();
 });
 
+test("pusat kompas tetap di koordinat yang sama saat dua jenis tiang ditampilkan berdampingan", () => {
+  const daun = [{ jenis: "stop", arahMuka: 90 }];
+  const rows = [aset("a", "1", desain("f", "stop", { daun })),
+    aset("b", "2", desain("gawang", "stop", { daun }))];
+  for (const { rambu } of susunMarkerRambu(rows)) {
+    const ikon = opsiMarkerRambu(rambu, { badge: 1, offset: rambu.posisiSejajar });
+    const wadah = document.createElement("div");
+    wadah.innerHTML = ikon.html;
+    const simbol = wadah.querySelector("[data-rambu-arah-muka]");
+    const lingkaran = simbol.querySelector("circle");
+    expect(parseFloat(simbol.style.left) + Number(lingkaran.getAttribute("cx"))).toBe(ikon.iconAnchor[0]);
+    expect(parseFloat(simbol.style.top) + Number(lingkaran.getAttribute("cy"))).toBe(ikon.iconAnchor[1]);
+  }
+});
+
 test.each(["tunggal", "f", "gawang"])("layout %s menyediakan ruang sesuai papan pada setiap daun", tiang => {
   const konfigurasi = { ...RAMBU_BAWAAN, tiang };
   for (const papan1 of ["", "horizontal", "vertikal"]) {
