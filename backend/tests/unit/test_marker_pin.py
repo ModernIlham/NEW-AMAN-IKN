@@ -252,6 +252,30 @@ def test_rambu_galeri_dan_gaya_huruf_papan_tersimpan():
         assert len(blob) <= 5000
         assert b"metadata pribadi" not in blob
 
+
+def test_arah_muka_per_daun_tetap_ada_di_peta_publik():
+    from routes.peta_kolaborasi import baris_titik_publik
+
+    raw = {"v": 1, "mode": "rambu", "tiang": "gawang", "daun": [
+        {"jenis": "parkir", "arahMuka": 0},
+        {"jenis": "stop", "arahMuka": 359},
+        {"jenis": "jurusan", "arahMuka": None},
+    ]}
+    kanonik = normalisasi_marker_pin(json.dumps(raw))
+    publik = baris_titik_publik({"id": "a", "marker_pin": kanonik}, -1.2, 116.8)
+    assert normalisasi_marker_pin(kanonik) == kanonik
+    assert [item.get("arahMuka") for item in json.loads(publik["marker_pin"])["daun"]] == [0, 359, None]
+    assert "arahMuka" not in json.loads(kanonik)["daun"][2]
+
+
+@pytest.mark.parametrize("arah", [-1, 360, 12.5, "90", True])
+def test_arah_muka_harus_derajat_bulat_dalam_rentang(arah):
+    with pytest.raises(ValueError, match="Arah muka rambu"):
+        normalisasi_marker_pin(json.dumps({
+            "v": 1, "mode": "rambu", "tiang": "tunggal", "daun": [{"jenis": "stop", "arahMuka": arah}],
+        }))
+
+
 def test_outline_rambu_disimpan_tanpa_mengubah_warna_default_lama():
     desain = {"v": 1, "mode": "rambu", "tiang": "tunggal", "daun": [
         {"bentuk": "kotak", "outline": False, "warnaOutline": "#AB12EF"},

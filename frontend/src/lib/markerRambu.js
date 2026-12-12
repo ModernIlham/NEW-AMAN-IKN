@@ -1,4 +1,5 @@
 import { parseKoordinat } from "./koordinatAset";
+import { mataAngin } from "./asetTerdekat";
 import { gambarGaleriRambu } from "./galeriRambu";
 import { bacaMarkerPin } from "./markerPin";
 
@@ -34,7 +35,7 @@ export const MAKS_JSON_RAMBU = 30000;
 export const PAPAN_RAMBU = { horizontal: "Horizontal", vertikal: "Vertikal" };
 const warnaOutlineAman = value => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : "";
 export const DAUN_BAWAAN = { jenis: "", bentuk: "kotak", gambar: "", outline: true, warnaOutline: "",
-  outlineLuar: false, warnaOutlineLuar: "", galeri: "", galeriPapan: "", papan: "", gambarPapan: "", teksPapan: "", hurufPapan: "standar" };
+  arahMuka: null, outlineLuar: false, warnaOutlineLuar: "", galeri: "", galeriPapan: "", papan: "", gambarPapan: "", teksPapan: "", hurufPapan: "standar" };
 export const RAMBU_BAWAAN = {
   v: 1, mode: "rambu", tiang: "tunggal", susunan: "standar", lengan: "kanan", penyangga: 2,
   daun: [DAUN_BAWAAN], gayaFoto: "rambu", pin: null,
@@ -79,6 +80,7 @@ export function bacaMarkerRambu(value) {
         gambar: pngAman(d.gambar),
         galeri: idGaleriAman(d.galeri),
         galeriPapan: idGaleriAman(d.galeriPapan),
+        arahMuka: arahMukaValid(d.arahMuka) ? d.arahMuka : null,
         outline: d.outline !== false,
         warnaOutline: warnaOutlineAman(d.warnaOutline),
         outlineLuar: d.outlineLuar === true,
@@ -93,6 +95,23 @@ export function bacaMarkerRambu(value) {
     return null;
   }
 }
+
+function arahMukaValid(arah) {
+  return Number.isInteger(arah) && arah >= 0 && arah < 360;
+}
+
+function formatArahMuka(arah) {
+  return `${arah}° ${mataAngin(arah)}`;
+}
+
+export function labelArahMukaRambu(row) {
+  if (!kodeRambuTidakBersuar(row?.asset_code ?? row?.kode)) return [];
+  const { daun } = konfigurasiRambu(row.marker_pin);
+  return daun.map((item, index) =>
+    `Daun ${index + 1} · ${arahMukaValid(item.arahMuka) ? formatArahMuka(item.arahMuka) : "belum dicatat"}`);
+}
+
+export const PETUNJUK_ARAH_MUKA_RAMBU = "Panah mengarah ke sisi pembaca rambu.";
 
 export function konfigurasiRambu(value) {
   return bacaMarkerRambu(value) || { ...RAMBU_BAWAAN, pin: bacaMarkerPin(value) };
@@ -141,14 +160,16 @@ export function susunMarkerRambu(rows, { hanyaKhusus = false } = {}) {
       const duaSisi = desain.some(d => d.susunan === "kupu" || (tiang === "f" && d.lengan !== utama.lengan));
       const daun = desain.flatMap(d => d.daun);
       const gambarTampil = tiang === "gawang" ? daun : daun.slice(0, BATAS_DAUN_RAMBU);
+      // Arah dari seluruh daun tetap terlihat walau siluet memakai dua daun pertama.
+      const arahMuka = daun.map(d => d.arahMuka);
       const konfigurasi = { tiang, lengan: utama.lengan, susunan: duaSisi ? "kupu" : utama.susunan,
         penyangga: desain.reduce((n, d) => Math.max(n, d.penyangga), utama.penyangga) };
       hasil.push({
         row: anggota[0].row, rambu: {
           key: `rambu:${titik}:${tiang}`, anggota: anggota.map(a => a.row), konfigurasi,
           posisiSejajar: (index - (jenis.length - 1) / 2) * 88,
-          jumlahDaun: daun.length, daun: gambarTampil,
-          iconKey: JSON.stringify([konfigurasi, anggota.length, daun.length, gambarTampil]),
+          jumlahDaun: daun.length, daun: gambarTampil, arahMuka,
+          iconKey: JSON.stringify([konfigurasi, anggota.length, daun.length, gambarTampil, arahMuka]),
         },
       });
     });
@@ -313,18 +334,46 @@ function tataRambu(d, daun, ambilGaleri) {
   return { rangka, posisi, lebar, ujung };
 }
 
+const DIAMETER_KOMPAS_RAMBU = 38;
+
+function gambarArahMukaRambu(nilai, posisiAtas) {
+  const arahDicatat = nilai.filter(arahMukaValid);
+  const arah = [...new Set(arahDicatat)].sort((a, b) => a - b);
+  if (!arah.length) return "";
+  const rapat = arah.length > 1 && arah.some((d, i) =>
+    ((arah[(i + 1) % arah.length] - d + 360) % 360) < 45);
+  const banyak = arah.length > 4 || rapat;
+  const belum = arahDicatat.length !== nilai.length;
+  const label = banyak ? "Beberapa arah muka rambu. Buka rincian untuk melihat arah per daun."
+    : `Arah muka rambu menuju sisi pembaca ${arah.map(formatArahMuka).join(", ")}.`;
+  return `<svg data-rambu-arah-muka width="${DIAMETER_KOMPAS_RAMBU}" height="${DIAMETER_KOMPAS_RAMBU}" viewBox="0 0 38 38" role="img"
+    aria-label="${label}${belum ? " Sebagian arah belum dicatat." : ""}"
+    style="position:absolute;pointer-events:none;left:50%;top:${posisiAtas}px;transform:translateX(-50%)">
+    <circle cx="19" cy="19" r="18" fill="#f8fafc" stroke="#075985" stroke-width="2"${belum ? ' stroke-dasharray="3 2"' : ""}/>
+    <text x="19" y="8" text-anchor="middle" fill="#075985" font-size="7" font-family="sans-serif" font-weight="700">U</text>
+    ${banyak ? '<text x="19" y="25" text-anchor="middle" fill="#075985" font-size="16">…</text>'
+    : arah.map(d => `<g data-arah-muka="${d}" transform="rotate(${d} 19 19)" fill="none" stroke="#075985" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14.5 19h9M19 19v-9M16 13 19 10l3 3"/>
+    </g>`).join("")}
+  </svg>`;
+}
+
 export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, complete = false, badge = 0, offset = 0, ambilGaleri } = {}) {
   const { konfigurasi: d = RAMBU_BAWAAN, daun, jumlahDaun } = rambu;
   const { rangka, posisi, lebar: lebarRangka, ujung } = tataRambu(d, daun, ambilGaleri);
   const hitungKomentar = Math.max(0, Math.min(99, Number(badge) || 0));
   const lencanaDaun = rambu.anggota?.length > 1 && jumlahDaun >= 3;
   const tinggiLencana = lencanaDaun || hitungKomentar ? 20 : 0;
-  const lebar = tinggiLencana ? Math.max(lebarRangka, 68) : lebarRangka;
   const tinggiRangka = ujung + 9;
   // Gantry tetap memuat semua daun, dengan skala yang menjaga ujung tiang
   // dan seluruh papan tetap terlihat pada peta HP.
   const tinggiSvg = d.tiang === "gawang" ? Math.min(tinggiRangka, 176) : tinggiRangka;
   const tinggi = tinggiLencana + tinggiSvg;
+  const atasKompas = tinggi - 8;
+  const arahMuka = gambarArahMukaRambu(rambu.arahMuka ?? daun.map(d => d.arahMuka), atasKompas);
+  const lebar = Math.max(lebarRangka, tinggiLencana ? 68 : 0, arahMuka ? DIAMETER_KOMPAS_RAMBU : 0);
+  const tinggiIkon = arahMuka ? atasKompas + DIAMETER_KOMPAS_RAMBU : tinggi;
+  const titikJangkar = arahMuka ? atasKompas + DIAMETER_KOMPAS_RAMBU / 2 : tinggi;
   const warna = typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color : "#64748b";
   const tepi = selected ? "#f59e0b" : complete ? "#16a34a" : "#fff";
   const lencana = (isi, fill, jenis) => `<span data-marker-badge="${jenis}" style="box-sizing:border-box;border:1px solid #fff;border-radius:9px;min-width:17px;height:17px;display:inline-flex;align-items:center;justify-content:center;padding:0 3px;background:${fill};color:#fff;font:700 10px/1 system-ui">${isi}</span>`;
@@ -333,9 +382,9 @@ export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, co
     ${hitungKomentar ? lencana(hitungKomentar > 9 ? "9+" : Math.floor(hitungKomentar), "#2563eb", "comment") : ""}
   </div>` : "";
   return {
-    className: "aman-pin-rambu", iconSize: [lebar, tinggi], iconAnchor: [lebar / 2 - offset, tinggi],
-    popupAnchor: [offset, -tinggi + 4],
-    html: `<div data-rambu-tiang="${d.tiang}" data-rambu-susunan="${d.susunan}" data-rambu-jumlah="${jumlahDaun}" style="position:relative;width:${lebar}px;height:${tinggi}px;filter:drop-shadow(0 1px 1.5px #0f172a65)">
+    className: "aman-pin-rambu", iconSize: [lebar, tinggiIkon], iconAnchor: [lebar / 2 - offset, titikJangkar],
+    popupAnchor: [offset, -titikJangkar + 4],
+    html: `<div data-rambu-tiang="${d.tiang}" data-rambu-susunan="${d.susunan}" data-rambu-jumlah="${jumlahDaun}" style="position:relative;width:${lebar}px;height:${tinggiIkon}px;filter:drop-shadow(0 1px 1.5px #0f172a65)">
       ${barisLencana}
       <svg data-rambu-gambar width="${lebar}" height="${tinggiSvg}" viewBox="${(84-lebar)/2} 0 ${lebar} ${tinggiRangka}" aria-hidden="true" style="display:block">
         <path d="${rangka}" fill="none" stroke="#fff" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -344,6 +393,7 @@ export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, co
         <path d="M42 ${tinggiRangka - 1}l-5-6h10Z" fill="${warna}" stroke="${tepi}" stroke-width="1.5"/>
         <ellipse cx="42" cy="${ujung}" rx="7" ry="3" fill="${warna}" stroke="${tepi}" stroke-width="${selected ? 2.5 : 1.5}"/>
       </svg>
+      ${arahMuka}
     </div>`,
   };
 }

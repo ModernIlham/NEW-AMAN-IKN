@@ -239,11 +239,23 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
           {[2, 3, 4].map(n => <option key={n} value={n}>{n} tiang</option>)}
         </select>
       </label>}
+      <p className="text-xs text-muted-foreground">
+        Panah 2D mengarah ke sisi pembaca rambu. Ukur searah jarum jam dari utara sejati
+        (0° Utara, 90° Timur, 180° Selatan, 270° Barat).
+      </p>
       {d.daun.map((daun, i) => <div className="space-y-2 rounded-md border border-border p-2" key={i}>
         <label className={field}>Bentuk daun {i + 1}
           <select className={pilihan} value={daun.bentuk} onChange={e => ubahDaun(i, { bentuk: e.target.value, jenis: "" })}>
             {Object.entries(BENTUK_RAMBU).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
+        </label>
+        <label className={field}>Arah muka daun {i + 1} (°)
+          <input className={pilihan} type="number" min="0" max="359" step="1" inputMode="numeric"
+            placeholder="Belum dicatat" value={daun.arahMuka ?? ""} onChange={e => {
+              const nilai = e.target.valueAsNumber;
+              if (!e.target.value) ubahDaun(i, { arahMuka: null });
+              else if (Number.isInteger(nilai) && nilai >= 0 && nilai < 360) ubahDaun(i, { arahMuka: nilai });
+            }} />
         </label>
         <div className="grid grid-cols-2 gap-1.5">
           <OpsiOutline label="Outline" nama="outline" index={i} aktif={daun.outline !== false}

@@ -12,8 +12,9 @@
  * di jsdom (WebSocket, IndexedDB) dipasang lewat lingkunganPeta.
  */
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import axios from "axios";
+import L from "leaflet";
 import {
   pasangIndexedDbPalsu,
   pasangWebSocketPalsu,
@@ -88,6 +89,42 @@ test("galat server tampil sebagai pesan, bukan layar putih", async () => {
   render(<PetaKolaborasiPage />);
   expect(await screen.findByText("Masa tayang peta telah berakhir"))
     .toBeInTheDocument();
+});
+
+test("marker rambu bersama membuka arah muka dari aset yang dipilih", async () => {
+  const buatRambu = (id, arahMuka) => ({
+    id, nama: `Rambu ${id}`, kode: "3180102001", nup: id, lat: -1.4001, lng: 116.7001,
+    marker_pin: JSON.stringify({ v: 1, mode: "rambu", tiang: "tunggal", daun: [{ jenis: "stop", arahMuka }] }),
+  });
+  axios.get.mockResolvedValueOnce({
+    data: { ...DATA_PETA, titik_aset: [buatRambu("1", 90), buatRambu("2", 270)] },
+  });
+  localStorage.setItem("aman_petakolab_marker_style", "photo");
+  const buatMarker = L.marker;
+  const klikRambu = jest.fn();
+  const marker = jest.spyOn(L, "marker").mockImplementation((posisi, opsi) => {
+    const tiruan = buatMarker(posisi, opsi);
+    if (!opsi.title?.startsWith("Rambu Tidak Bersuar")) return tiruan;
+    return Object.create(tiruan, {
+      on: { value(event, handler) {
+        if (event === "click") klikRambu(handler);
+      } },
+    });
+  });
+  try {
+    render(<PetaKolaborasiPage />);
+    await waitFor(() => expect(klikRambu).toHaveBeenCalledTimes(1));
+    const [, opsi] = marker.mock.calls.find(([, o]) => o.title?.startsWith("Rambu Tidak Bersuar"));
+    expect(opsi.icon.options.html).toContain('data-arah-muka="90"');
+    expect(opsi.icon.options.html).toContain('data-arah-muka="270"');
+    act(() => klikRambu.mock.lastCall[0]({}));
+    expect(screen.getByText("Daun 1 · 90° Timur")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Aset rambu pada koordinat ini"), { target: { value: "2" } });
+    expect(screen.getByText("Daun 1 · 270° Barat")).toBeInTheDocument();
+  } finally {
+    marker.mockRestore();
+    localStorage.removeItem("aman_petakolab_marker_style");
+  }
 });
 
 // ── Label nama aset di samping marker ─────────────────────────────────────
