@@ -87,14 +87,23 @@ test("arah utara disimpan dan mengosongkan arah menghapus kompas dari pratinjau"
     return <MarkerRambuEditor value={value} onChange={s => { setValue(s); berubah(s); }} />;
   }
   render(<Form />);
-  const arah = screen.getByRole("spinbutton", { name: "Arah muka daun 1 (°)" });
-  expect(arah).toHaveValue(null);
-  fireEvent.change(arah, { target: { value: "0" } });
+  const tombol = screen.getByRole("button", { name: /Arah muka daun 1/ });
+  fireEvent.click(tombol);
+  const bidang = screen.getByRole("slider", { name: "Bidik arah muka daun 1" });
+  bidang.getBoundingClientRect = () => ({ left: 10, top: 30, width: 240, height: 240 });
+  fireEvent.click(bidang, { clientX: 130, clientY: 150 });
+  expect(berubah).not.toHaveBeenCalled();
+  fireEvent(bidang, new MouseEvent("pointermove", { bubbles: true, clientX: 190, clientY: 90 }));
+  expect(bidang).toHaveAttribute("aria-valuetext", "45° Timur Laut");
+  expect(berubah).not.toHaveBeenCalled();
+  fireEvent.click(bidang, { clientX: 130, clientY: 80 });
   expect(JSON.parse(berubah.mock.lastCall[0]).daun[0].arahMuka).toBe(0);
   expect(screen.getByRole("img", { name: /0° Utara/ })).toBeInTheDocument();
-  fireEvent.change(arah, { target: { value: "360" } });
+  expect(tombol).toHaveTextContent("0° Utara");
+  fireEvent.click(tombol);
+  fireEvent.keyDown(screen.getByRole("slider"), { key: "Escape" });
   expect(berubah).toHaveBeenCalledTimes(1);
-  fireEvent.change(arah, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Hapus arah muka daun 1" }));
   expect(JSON.parse(berubah.mock.lastCall[0]).daun[0]).not.toHaveProperty("arahMuka");
   expect(screen.queryByRole("img", { name: /arah muka rambu/i })).toBeNull();
 });

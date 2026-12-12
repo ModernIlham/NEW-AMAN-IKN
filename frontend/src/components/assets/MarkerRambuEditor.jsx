@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ImagePlus, Images, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ImagePlus, Images, Crosshair, Trash2, Upload, X } from "lucide-react";
 import {
   BATAS_DAUN_RAMBU, BENTUK_RAMBU, DAUN_BAWAAN, HURUF_PAPAN, konfigurasiRambu, enkodeRambu,
-  MAKS_GAMBAR_RAMBU, MAKS_JSON_RAMBU, opsiMarkerRambu, PAPAN_RAMBU, TIANG_RAMBU, tataHurufPapan, sumberGambarRambu,
+  MAKS_GAMBAR_RAMBU, MAKS_JSON_RAMBU, opsiMarkerRambu, PAPAN_RAMBU, TIANG_RAMBU, formatArahMuka, tataHurufPapan, sumberGambarRambu,
 } from "../../lib/markerRambu";
+import BidikArahRambu from "./BidikArahRambu";
 import { siapkanIkonPin } from "../../lib/markerPin";
 import {
   arsipFotoBersama, bacaGaleriRambu, gambarGaleriRambu, lingkupGaleriRambu,
@@ -124,8 +125,9 @@ async function ambilFotoAset(foto) {
   throw new Error("Foto aset belum tersedia. Hubungkan internet untuk memuat foto.");
 }
 
-export default function MarkerRambuEditor({ value, onChange, onBusyChange, disabled, color, scopeKey, fotoAset = [] }) {
+export default function MarkerRambuEditor({ value, onChange, onBusyChange, disabled, color, scopeKey, latitude, longitude, fotoAset = [] }) {
   const d = konfigurasiRambu(value);
+  const [bidik, setBidik] = useState(null);
   const [busy, setBusy] = useState(false);
   const [galat, setGalat] = useState("");
   const [galeri, setGaleri] = useState({ foto: [], boleh_kelola: false, galat: "" });
@@ -140,6 +142,7 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
   useEffect(() => {
     tiketRef.current += 1;
     setBusy(false);
+    setBidik(null);
     setGalat("");
     return () => { tiketRef.current += 1; };
   }, [scopeKey]);
@@ -151,6 +154,7 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
       return false;
     }
     setGalat("");
+    setBidik(null);
     onChange(encoded);
     return true;
   };
@@ -239,24 +243,27 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
           {[2, 3, 4].map(n => <option key={n} value={n}>{n} tiang</option>)}
         </select>
       </label>}
-      <p className="text-xs text-muted-foreground">
-        Panah 2D mengarah ke sisi pembaca rambu. Ukur searah jarum jam dari utara sejati
-        (0° Utara, 90° Timur, 180° Selatan, 270° Barat).
-      </p>
       {d.daun.map((daun, i) => <div className="space-y-2 rounded-md border border-border p-2" key={i}>
         <label className={field}>Bentuk daun {i + 1}
           <select className={pilihan} value={daun.bentuk} onChange={e => ubahDaun(i, { bentuk: e.target.value, jenis: "" })}>
             {Object.entries(BENTUK_RAMBU).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </label>
-        <label className={field}>Arah muka daun {i + 1} (°)
-          <input className={pilihan} type="number" min="0" max="359" step="1" inputMode="numeric"
-            placeholder="Belum dicatat" value={daun.arahMuka ?? ""} onChange={e => {
-              const nilai = e.target.valueAsNumber;
-              if (!e.target.value) ubahDaun(i, { arahMuka: null });
-              else if (Number.isInteger(nilai) && nilai >= 0 && nilai < 360) ubahDaun(i, { arahMuka: nilai });
-            }} />
-        </label>
+        <div className="flex items-center gap-1">
+          <button type="button" className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-background px-2 text-left text-xs hover:bg-muted"
+            aria-expanded={bidik === i} onClick={() => setBidik(bidik === i ? null : i)}>
+            <Crosshair size={16} className="shrink-0 text-primary" />
+            <span>Arah muka daun {i + 1}<strong className="block text-primary">
+              {daun.arahMuka == null ? "Bidik arah" : formatArahMuka(daun.arahMuka)}
+            </strong></span>
+          </button>
+          {daun.arahMuka != null && <button type="button" aria-label={`Hapus arah muka daun ${i + 1}`}
+            className="grid h-10 w-9 place-items-center rounded-md hover:bg-muted"
+            onClick={() => ubahDaun(i, { arahMuka: null })}><X size={16} /></button>}
+        </div>
+        {bidik === i && !disabled && !busy && <BidikArahRambu latitude={latitude} longitude={longitude}
+          nomor={i + 1} awal={daun.arahMuka} onBatal={() => setBidik(null)}
+          onPilih={arahMuka => ubahDaun(i, { arahMuka })} />}
         <div className="grid grid-cols-2 gap-1.5">
           <OpsiOutline label="Outline" nama="outline" index={i} aktif={daun.outline !== false}
             warna={daun.warnaOutline || "#1e293b"} onChange={patch => ubahDaun(i, patch)} />

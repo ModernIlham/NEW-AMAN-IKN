@@ -320,7 +320,20 @@ aside .overflow-x-auto::-webkit-scrollbar-thumb:hover, .category-dropdown-scroll
   display: grid; place-items: center; border-radius: 7px; border: 1px solid #99d7ca;
   background: #ecfdf5; color: #11615a;
 }
-.peta-rambu-ganti-gaya:disabled { opacity: .5; }
+.peta-rambu-bidik {
+  min-height: 32px;
+  padding: 4px 8px;
+  color: #075985;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 6px;
+}
+.peta-rambu-bidik:hover { background: #e0f2fe; }
+.peta-rambu-ganti-gaya:disabled, .peta-rambu-bidik:disabled { opacity: .5; }
+
+[data-bidik-rambu] :is(.leaflet-marker-pane, .leaflet-shadow-pane, .leaflet-top, .leaflet-tooltip-pane, .leaflet-bottom.leaflet-left) {
+  visibility: hidden;
+}
 
 .peta-rambu-ringkasan {
   color: #334155;

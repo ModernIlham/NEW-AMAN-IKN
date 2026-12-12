@@ -68,16 +68,20 @@ test("kompas mengikuti semua daun dan titik peta tetap di pusat kompas", () => {
   const { rambu } = susunMarkerRambu([a, buat(90)])[0];
   const ikon = opsiMarkerRambu(rambu);
   expect(rambu.daun).toHaveLength(2);
-  expect(ikon.html).toContain('data-arah-muka="0" transform="rotate(0 19 19)"');
-  expect(ikon.html).toContain('data-arah-muka="90" transform="rotate(90 19 19)"');
+  expect(ikon.html).toContain('data-arah-muka="0" transform="rotate(0 16 16)"');
+  expect(ikon.html).toContain('data-arah-muka="90" transform="rotate(90 16 16)"');
   expect(ikon.html).toContain("Sebagian arah belum dicatat.");
-  expect(ikon.iconSize[1] - ikon.iconAnchor[1]).toBe(19);
+  expect(ikon.iconSize[1] - ikon.iconAnchor[1]).toBe(16);
   expect(labelArahMukaRambu(a)).toEqual(["Daun 1 · 0° Utara", "Daun 2 · belum dicatat"]);
   const berubah = susunMarkerRambu([a, buat(359)])[0].rambu;
   expect(berubah.key).toBe(rambu.key);
   expect(berubah.iconKey).not.toBe(rambu.iconKey);
-  expect(opsiMarkerRambu(berubah).html).toContain("Beberapa arah muka rambu.");
-  expect(opsiMarkerRambu(berubah).html).not.toContain("data-arah-muka=");
+  const tampilan = document.createElement("div");
+  tampilan.innerHTML = opsiMarkerRambu(berubah).html;
+  const arah = tampilan.querySelector("[data-rambu-arah-muka]");
+  expect(arah.querySelector("text")).toBeNull();
+  expect(arah.querySelector('[data-arah-muka="359"]')).not.toBeNull();
+  expect(arah.querySelector('[data-arah-muka="0"]')).not.toBeNull();
   expect(opsiMarkerRambu(susunMarkerRambu([buat()])[0].rambu).html).not.toContain("data-rambu-arah-muka");
 });
 
