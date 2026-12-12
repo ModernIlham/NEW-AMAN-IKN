@@ -3415,6 +3415,7 @@ const AssetForm = memo(({
               </div>
               
               {rambuAset && <MarkerRambuEditor key={sesiAset} fotoAset={photoSources} value={formData.marker_pin}
+                latitude={formData.koordinat_latitude} longitude={formData.koordinat_longitude}
                 onChange={marker_pin => setFormData(p => ({ ...p, marker_pin }))}
                 onBusyChange={setRambuBusy} scopeKey={editAsset?.id || formData.asset_code}
                 disabled={isSubmitting || isFormLoading || pinBusy} color={STATUS_COLORS[formData.inventory_status]} />}

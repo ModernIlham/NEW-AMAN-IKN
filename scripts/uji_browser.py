@@ -799,7 +799,7 @@ def run(args):
         buffer_rambu = BytesIO()
         Image.new("RGBA", (64, 64), (30, 91, 170, 255)).save(buffer_rambu, "PNG")
         photo64 = "data:image/png;base64," + base64.b64encode(buffer_rambu.getvalue()).decode()
-        buat_rambu(0, "f", [
+        rambu_pertama = buat_rambu(0, "f", [
             {"bentuk": "kotak", "gambar": photo64, "papan": "horizontal", "gambarPapan": photo64,
              "teksPapan": "Khusus bus", "hurufPapan": "tebal"},
             {"jenis": "jurusan"},
@@ -815,6 +815,37 @@ def run(args):
         assert browser.js("!document.querySelector('[data-rambu-tiang] [data-marker-badge=photo]')")
         browser.click(marker_dua)
         browser.wait("document.querySelector('.leaflet-popup-content')?.textContent.includes('Khusus bus')")
+        report["stage"] = "bidik_arah_muka_rambu"
+        sebelum = asset(rambu_pertama)
+        browser.click('[aria-label="Bidik arah muka daun 2"]')
+        bidang = "document.querySelector('[data-peta-panel=arah-rambu] [role=slider]')"
+        browser.wait(f"Boolean({bidang})")
+        target = browser.js(f"""(() => {{
+          const r = {bidang}.getBoundingClientRect();
+          return {{x: r.left + r.width/2 + 100, y: r.top + r.height/2}};
+        }})()""")
+        browser.call("Input.dispatchMouseEvent", {"type": "mouseMoved", **target})
+        browser.wait(f"{bidang}?.getAttribute('aria-valuetext') === '90° Timur'")
+        browser.screenshot(output / "bidik-arah-rambu.png")
+        assert asset(rambu_pertama)["version"] == sebelum["version"]
+        for jenis in ("mousePressed", "mouseReleased"):
+            browser.call("Input.dispatchMouseEvent", {"type": jenis, "button": "left", "clickCount": 1, **target})
+        browser.wait("""!!document.querySelector('.leaflet-marker-icon [data-arah-muka="90"]')""")
+        deadline = time.monotonic() + 25
+        sesudah = asset(rambu_pertama)
+        while sesudah["version"] == sebelum["version"]:
+            assert time.monotonic() < deadline, "Arah rambu belum tersimpan di server"
+            time.sleep(.2)
+            sesudah = asset(rambu_pertama)
+        assert sesudah["version"] == sebelum["version"] + 1
+        for kunci in ("koordinat_latitude", "koordinat_longitude"):
+            assert sebelum[kunci] == sesudah[kunci]
+        daun = json.loads(sesudah["marker_pin"])["daun"]
+        assert daun[1]["arahMuka"] == 90 and "arahMuka" not in daun[0]
+        assert daun[0]["teksPapan"] == "Khusus bus"
+        browser.click(marker_dua)
+        browser.wait("document.querySelector('.peta-popup-rambu')?.textContent.includes('90° Timur')")
+        report["checks"].append("road_sign_pointer_updates_only_selected_face")
         browser.js("window.markerRambuUji = document.querySelector(" + json.dumps(marker_dua) + ").closest('.leaflet-marker-icon')")
         aset_kedua = buat_rambu(1, "f", [{"jenis": "stop"}])
         browser.click(testid("asset-map-refresh"))
