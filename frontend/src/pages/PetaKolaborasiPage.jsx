@@ -31,7 +31,7 @@ import { JARAK_DARI_MARKER, kotakLabel, pasangLebarLabel, pilihLabelTampil } fro
 import { opsiPinDesain } from "../lib/markerPin";
 import { pasangKlikClusterMaks } from "../lib/klikClusterPeta";
 import { pasangSpiralMarker } from "../lib/spiralMarkerPeta";
-import { labelArahMukaRambu, nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, PETUNJUK_ARAH_MUKA_RAMBU, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../lib/markerRambu";
+import { aturZoomArahRambu, labelArahMukaRambu, nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, PETUNJUK_ARAH_MUKA_RAMBU, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../lib/markerRambu";
 import { pasangLokasiSaya } from "../lib/lokasiSayaPeta";
 import {
   Popover, PopoverContent, PopoverTrigger,
@@ -552,8 +552,10 @@ export default function PetaKolaborasiPage() {
     };
     scaleInfo.addTo(map);
     const updateScale = () => {
+      const z = map.getZoom();
+      aturZoomArahRambu(mapElRef.current, z);
       const el = scaleElRef.current; if (!el) return;
-      const z = map.getZoom(); const lat = map.getCenter().lat;
+      const lat = map.getCenter().lat;
       const mpp = 40075016.686 * Math.abs(Math.cos(lat * Math.PI / 180)) / Math.pow(2, z + 8);
       el.textContent = `Skala 1:${Math.round(mpp / 0.00028).toLocaleString("id-ID")} · zoom ${z}`;
     };

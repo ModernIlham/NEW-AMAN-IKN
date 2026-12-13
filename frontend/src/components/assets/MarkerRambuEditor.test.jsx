@@ -9,6 +9,26 @@ jest.mock("../../lib/galeriRambu", () => ({ ...jest.requireActual("../../lib/gal
 
 jest.mock("../../lib/markerPin", () => ({ ...jest.requireActual("../../lib/markerPin"), siapkanIkonPin: jest.fn() }));
 
+test.each([2, 3])("menukar dua posisi dari %i daun beserta arah dan papan tambahannya", jumlah => {
+  const ubah = jest.fn();
+  const value = JSON.stringify({
+    v: 1, mode: "rambu", tiang: jumlah === 2 ? "f" : "gawang",
+    daun: [
+      { jenis: "stop", arahMuka: 0, papan: "vertikal", teksPapan: "Berhenti" },
+      { jenis: "jurusan", arahMuka: 180, papan: "horizontal" },
+      ...(jumlah === 3 ? [{ jenis: "parkir", arahMuka: 90 }] : []),
+    ],
+  });
+  render(<MarkerRambuEditor value={value} onChange={ubah} />);
+  if (jumlah === 2) fireEvent.click(screen.getByRole("button", { name: "Tukar posisi daun 1 dan 2" }));
+  else fireEvent.change(screen.getByLabelText("Tukar posisi daun 1"), { target: { value: "2" } });
+  const awal = bacaMarkerRambu(value).daun;
+  const tujuan = jumlah - 1;
+  const akhir = [...awal];
+  [akhir[0], akhir[tujuan]] = [akhir[tujuan], akhir[0]];
+  expect(bacaMarkerRambu(ubah.mock.lastCall[0]).daun).toEqual(akhir);
+});
+
 test("editor otomatis aktif dan menyimpan gambar daun, gambar papan, serta gaya tulisan", async () => {
   const berubah = jest.fn();
   const gambar = "data:image/png;base64,aGVsbG8=";

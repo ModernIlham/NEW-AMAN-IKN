@@ -31,7 +31,7 @@ import { opsiPinDesain } from "../../lib/markerPin";
 import { pasangKlikClusterMaks } from "../../lib/klikClusterPeta";
 import { pasangSpiralMarker } from "../../lib/spiralMarkerPeta";
 import BidikArahRambu from "./BidikArahRambu";
-import { enkodeRambu, MAKS_JSON_RAMBU, formatArahMuka, kodeRambuTidakBersuar, konfigurasiRambu, labelArahMukaRambu, nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, PETUNJUK_ARAH_MUKA_RAMBU, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../../lib/markerRambu";
+import { aturZoomArahRambu, enkodeRambu, MAKS_JSON_RAMBU, formatArahMuka, kodeRambuTidakBersuar, konfigurasiRambu, labelArahMukaRambu, nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, PETUNJUK_ARAH_MUKA_RAMBU, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../../lib/markerRambu";
 import { pasangLokasiSaya } from "../../lib/lokasiSayaPeta";
 import { siapkanTitikAset, arahDerajat, mataAngin, cukupPresisi, AKURASI_TITIK_M, urlGoogleMaps } from "../../lib/asetTerdekat";
 import { jarakMeter as jarakMeterTitik, formatJarak } from "../../lib/ukurPeta";
@@ -896,9 +896,10 @@ const AssetMapFullView = memo(function AssetMapFullView({
     };
     scaleInfo.addTo(map);
     const updateScaleInfo = () => {
+      const z = map.getZoom();
+      aturZoomArahRambu(containerRef.current, z);
       const el = scaleInfoElRef.current;
       if (!el) return;
-      const z = map.getZoom();
       const lat = map.getCenter().lat;
       // meter per piksel pada lintang ini → skala nominal (piksel OGC 0,28mm).
       const mpp = 40075016.686 * Math.abs(Math.cos(lat * Math.PI / 180)) / Math.pow(2, z + 8);

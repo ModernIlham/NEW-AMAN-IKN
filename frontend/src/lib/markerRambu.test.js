@@ -1,5 +1,5 @@
 import {
-  bacaMarkerRambu, BENTUK_RAMBU, kodeRambuTidakBersuar, labelArahMukaRambu, opsiMarkerRambu, papanRambuAset, RAMBU_BAWAAN,
+  aturZoomArahRambu, bacaMarkerRambu, BENTUK_RAMBU, kodeRambuTidakBersuar, labelArahMukaRambu, opsiMarkerRambu, papanRambuAset, RAMBU_BAWAAN,
   susunMarkerRambu, TIANG_RAMBU,
 } from "./markerRambu";
 
@@ -102,6 +102,31 @@ test("pusat kompas tetap di koordinat yang sama saat dua jenis tiang ditampilkan
     const lingkaran = simbol.querySelector("circle");
     expect(parseFloat(simbol.style.left) + Number(lingkaran.getAttribute("cx"))).toBe(ikon.iconAnchor[0]);
     expect(parseFloat(simbol.style.top) + Number(lingkaran.getAttribute("cy"))).toBe(ikon.iconAnchor[1]);
+  }
+});
+
+test.each([1, 10])("ujung taju tetap pada koordinat dengan atau tanpa arah pada gawang %i daun", jumlahDaun => {
+  const konfigurasi = { ...RAMBU_BAWAAN, tiang: "gawang", penyangga: 4 };
+  const wadah = document.createElement("div");
+  const buat = arahMuka => opsiMarkerRambu({
+    konfigurasi, jumlahDaun, daun: Array.from({ length: jumlahDaun }, () => ({ bentuk: "kotak", arahMuka })),
+  }, { badge: 1, offset: 44 });
+  const ikon = buat(0);
+  expect(buat(null).iconAnchor).toEqual(ikon.iconAnchor);
+  wadah.innerHTML = ikon.html;
+  const svg = wadah.querySelector("[data-rambu-gambar]");
+  const [kiri, , lebar, tinggi] = svg.getAttribute("viewBox").split(" ").map(Number);
+  const [x, y] = svg.querySelector("[data-rambu-taju]").getAttribute("d").match(/^M([\d.-]+) ([\d.-]+)/).slice(1).map(Number);
+  const skala = Number(svg.getAttribute("height")) / tinggi;
+  expect((x - kiri) * skala + (lebar - lebar * skala) / 2).toBeCloseTo(ikon.iconAnchor[0]);
+  expect(y * skala + 20).toBeCloseTo(ikon.iconAnchor[1]);
+});
+
+test("panah terlihat hingga zoom 19 dan kembali setelah peta diperkecil", () => {
+  const wadah = document.createElement("div");
+  for (const [zoom, tersembunyi] of [[18, false], [19, false], [20, true], [22, true], [19, false]]) {
+    aturZoomArahRambu(wadah, zoom);
+    expect(wadah.classList.contains("peta-sembunyikan-panah-rambu")).toBe(tersembunyi);
   }
 });
 
