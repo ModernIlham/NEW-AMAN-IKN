@@ -105,6 +105,71 @@ test("pusat kompas tetap di koordinat yang sama saat dua jenis tiang ditampilkan
   }
 });
 
+test("panah yang terhalang memanjang hingga melewati daun dan taju tetap di depan", () => {
+  const konfigurasi = { ...RAMBU_BAWAAN, tiang: "gawang", penyangga: 3 };
+  const wadah = document.createElement("div");
+  const daun = [{ bentuk: "wajik", arahMuka: 0 }, { bentuk: "kotak", arahMuka: 180 }];
+  wadah.innerHTML = opsiMarkerRambu({ konfigurasi, daun, jumlahDaun: daun.length }, { badge: 1 }).html;
+
+  const simbol = wadah.querySelector("[data-rambu-arah-muka]");
+  const gambar = wadah.querySelector("[data-rambu-gambar]");
+  expect(simbol.nextElementSibling).toHaveAttribute("data-rambu-lencana");
+  expect(simbol.querySelector("circle")).toHaveAttribute("stroke-dasharray", "3 3");
+  expect(simbol.style.overflow).toBe("visible");
+  expect(gambar.querySelector("[data-rambu-taju]")).not.toBeNull();
+  const ujung = arah => Number(simbol.querySelector(`[data-arah-muka="${arah}"] path`)
+    .getAttribute("d").match(/L16 (-?\d+)/)[1]);
+  expect(parseFloat(simbol.style.top) + ujung(0)).toBeLessThan(0);
+  expect(ujung(180)).toBe(-11);
+});
+
+const modelTiang = [
+  ["tunggal bertumpuk", { tiang: "tunggal" }],
+  ...["tunggal", "f"].flatMap(tiang => ["kiri", "kanan"].map(lengan =>
+    [`${tiang} kupu-kupu ${lengan}`, { tiang, susunan: "kupu", lengan }])),
+  ...["kiri", "kanan"].map(lengan => [`F bertumpuk ${lengan}`, { tiang: "f", lengan }]),
+  ...[2, 3, 4].map(penyangga => [`gawang ${penyangga} penyangga`, { tiang: "gawang", penyangga }]),
+];
+
+test.each(modelTiang)("arah marker pada %s untuk satu daun, dua daun, dan foto standar", (_, konfigurasi) => {
+  const wadah = document.createElement("div");
+  const kasus = [[0], [180], [null], [0, 180], [45, 225], [90, 270], [135, 315],
+    [359, 0], [90, 90], [null, 270], [0, null], [null, null]];
+  for (const nilai of kasus) {
+    const daun = nilai.map((arahMuka, i) => ({
+      jenis: i ? "jurusan" : "bahaya", papan: i ? "horizontal" : "vertikal", arahMuka,
+    }));
+    const value = desain(konfigurasi.tiang, "", { ...konfigurasi, daun });
+    const [kelompok] = susunMarkerRambu([aset("a", "1", value)], { hanyaKhusus: true });
+    const ikon = opsiMarkerRambu(kelompok.rambu, { badge: nilai.length === 2 ? 1 : 0 });
+    wadah.innerHTML = ikon.html;
+    const gambar = wadah.querySelector("[data-rambu-gambar]");
+    expect(gambar.querySelectorAll("[data-rambu-daun]")).toHaveLength(nilai.length);
+    expect(gambar.querySelector("[data-rambu-taju]")).not.toBeNull();
+
+    const arahUnik = [...new Set(nilai.filter(arah => arah != null))].sort((a, b) => a - b);
+    const lingkaran = wadah.querySelector("[data-rambu-arah-muka]");
+    if (!arahUnik.length) {
+      expect(lingkaran).toBeNull();
+      continue;
+    }
+    expect(parseFloat(lingkaran.style.left) + 16).toBe(ikon.iconAnchor[0]);
+    expect(parseFloat(lingkaran.style.top) + 16).toBe(ikon.iconAnchor[1]);
+    const panah = [...lingkaran.querySelectorAll("[data-arah-muka]")];
+    expect(panah.map(el => Number(el.dataset.arahMuka))).toEqual(arahUnik);
+    panah.forEach((el, i) => expect(el).toHaveAttribute("transform", `rotate(${arahUnik[i]} 16 16)`));
+    const utara = lingkaran.querySelector('[data-arah-muka="0"] path');
+    if (utara) {
+      const ujung = Number(utara.getAttribute("d").match(/L16 (-?\d+)/)[1]);
+      expect(parseFloat(lingkaran.style.top) + ujung).toBeLessThan(0);
+    }
+  }
+  const standar = aset("b", "2", desain(konfigurasi.tiang, "stop", {
+    ...konfigurasi, gayaFoto: "standar", daun: [{ jenis: "stop", arahMuka: 180 }],
+  }));
+  expect(susunMarkerRambu([standar], { hanyaKhusus: true })).toEqual([{ row: standar }]);
+});
+
 test.each(["tunggal", "f", "gawang"])("layout %s menyediakan ruang sesuai papan pada setiap daun", tiang => {
   const konfigurasi = { ...RAMBU_BAWAAN, tiang };
   for (const papan1 of ["", "horizontal", "vertikal"]) {
