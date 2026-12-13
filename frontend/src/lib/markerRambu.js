@@ -337,6 +337,10 @@ function tataRambu(d, daun, ambilGaleri) {
 const DIAMETER_KOMPAS_RAMBU = 32;
 const PANJANG_PANAH_RAMBU = 27;
 
+export function aturZoomArahRambu(wadah, zoom) {
+  wadah?.classList.toggle("peta-sembunyikan-panah-rambu", zoom > 19);
+}
+
 function panjangPanahRambu(arah, x, y, lebar, bawah) {
   const radian = arah * Math.PI / 180;
   const dx = Math.sin(radian), dy = -Math.cos(radian);
@@ -371,7 +375,7 @@ function gambarArahMukaRambu(nilai, pusatX, pusatY, lebar, bawahDaun) {
       const ujung = 16 - panjangPanahRambu(d, pusatX, pusatY, lebar, bawahDaun);
       const leher = ujung + 9;
       return `<g data-arah-muka="${d}" transform="rotate(${d} 16 16)">
-        <path d="M14 16V${leher}H11L16 ${ujung} 21 ${leher}H18V16Z" fill="#075985" stroke="#fff" stroke-width="2"/>
+        <path d="M14.5 16V${leher}H11L16 ${ujung} 21 ${leher}H17.5V16Z" fill="#075985" stroke="#fff" stroke-width="1.2"/>
       </g>`;
     }).join("")}
   </svg>`;
@@ -390,13 +394,14 @@ export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, co
   const tinggi = tinggiLencana + tinggiSvg;
   const lebar = tinggiLencana ? Math.max(lebarRangka, 68) : lebarRangka;
   // Ilustrasi tiang dapat digeser mendatar agar tetap bisa dipilih satu per satu.
-  // Pusat kompas memakai jangkar Leaflet yang sama dengan koordinat aset.
+  // Taju dan pusat kompas memakai jangkar Leaflet yang sama.
   const jangkarX = lebar / 2 - offset;
   const skala = tinggiSvg / tinggiRangka;
-  const pusatKompasY = tinggiLencana + ujung * skala;
+  const tajuX = 42 - offset / skala;
+  const tajuY = tinggiRangka - 1;
+  const titikJangkar = tinggiLencana + tajuY * skala;
   const arahMuka = gambarArahMukaRambu(rambu.arahMuka ?? daun.map(d => d.arahMuka),
-    jangkarX, pusatKompasY, lebar, pusatKompasY - 8 * skala);
-  const titikJangkar = arahMuka ? pusatKompasY : tinggi;
+    jangkarX, titikJangkar, lebar, tinggiLencana + (ujung - 8) * skala);
   const tinggiIkon = arahMuka ? titikJangkar + DIAMETER_KOMPAS_RAMBU / 2 : tinggi;
   const warna = typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color : "#64748b";
   const tepi = selected ? "#f59e0b" : complete ? "#16a34a" : "#fff";
@@ -411,11 +416,11 @@ export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, co
     html: `<div data-rambu-tiang="${d.tiang}" data-rambu-susunan="${d.susunan}" data-rambu-jumlah="${jumlahDaun}" style="position:relative;width:${lebar}px;height:${tinggiIkon}px;filter:drop-shadow(0 1px 1.5px #0f172a65)">
       ${arahMuka}
       ${barisLencana}
-      <svg data-rambu-gambar width="${lebar}" height="${tinggiSvg}" viewBox="${(84-lebar)/2} 0 ${lebar} ${tinggiRangka}" aria-hidden="true" style="position:relative;display:block">
+      <svg data-rambu-gambar width="${lebar}" height="${tinggiSvg}" viewBox="${(84-lebar)/2} 0 ${lebar} ${tinggiRangka}" aria-hidden="true" style="position:relative;display:block;overflow:visible">
         <path d="${rangka}" fill="none" stroke="#fff" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
         <path d="${rangka}" fill="none" stroke="#475569" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
         ${daun.map((d, i) => gambarDaun(d, ...posisi[i], ambilGaleri)).join("")}
-        <path data-rambu-taju="" d="M42 ${tinggiRangka - 1}l-5-6h10Z" fill="${warna}" stroke="${tepi}" stroke-width="1.5"/>
+        <path data-rambu-taju="" d="M${tajuX} ${tajuY}l-5-6h10Z" fill="${warna}" stroke="${tepi}" stroke-width="1.5" stroke-linejoin="round" pointer-events="none"/>
         <ellipse cx="42" cy="${ujung}" rx="7" ry="3" fill="${warna}" stroke="${tepi}" stroke-width="${selected ? 2.5 : 1.5}"/>
       </svg>
     </div>`,

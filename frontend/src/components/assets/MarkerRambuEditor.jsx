@@ -159,6 +159,11 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
     return true;
   };
   const ubahDaun = (index, patch) => ubah({ daun: d.daun.map((item, i) => i === index ? { ...item, ...patch } : item) });
+  const tukarDaun = (asal, tujuan) => {
+    const daun = [...d.daun];
+    [daun[asal], daun[tujuan]] = [daun[tujuan], daun[asal]];
+    ubah({ daun });
+  };
   const unggah = async (i, key, sumber) => {
     const tiket = ++tiketRef.current;
     setGalat(""); setBusy(true);
@@ -243,12 +248,22 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
           {[2, 3, 4].map(n => <option key={n} value={n}>{n} tiang</option>)}
         </select>
       </label>}
+      {d.daun.length === 2 && <button type="button"
+        className="min-h-9 rounded-md border border-border px-2 text-xs font-medium text-primary hover:bg-muted"
+        onClick={() => tukarDaun(0, 1)}>Tukar posisi daun 1 dan 2</button>}
       {d.daun.map((daun, i) => <div className="space-y-2 rounded-md border border-border p-2" key={i}>
         <label className={field}>Bentuk daun {i + 1}
           <select className={pilihan} value={daun.bentuk} onChange={e => ubahDaun(i, { bentuk: e.target.value, jenis: "" })}>
             {Object.entries(BENTUK_RAMBU).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </label>
+        {d.daun.length > 2 && <label className={field}>Tukar posisi daun {i + 1}
+          <select className={pilihan} value="" onChange={e => tukarDaun(i, Number(e.target.value))}>
+            <option value="" disabled>Pilih daun tujuan</option>
+            {d.daun.map((_, tujuan) => tujuan !== i &&
+              <option key={tujuan} value={tujuan}>Daun {tujuan + 1}</option>)}
+          </select>
+        </label>}
         <div className="flex items-center gap-1">
           <button type="button" className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-background px-2 text-left text-xs hover:bg-muted"
             aria-expanded={bidik === i} onClick={() => setBidik(bidik === i ? null : i)}>
