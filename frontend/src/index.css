@@ -315,7 +315,22 @@ aside .overflow-x-auto::-webkit-scrollbar-thumb:hover, .category-dropdown-scroll
 .leaflet-container .leaflet-popup-content { margin: 14px 18px; }
 
 .peta-popup-rambu { position: relative; }
-.peta-sembunyikan-panah-rambu [data-arah-muka] { display: none; }
+.peta-sembunyikan-arah-rambu [data-rambu-arah-muka] { display: none; }
+
+.peta-rambu-info { position: relative; flex-shrink: 0; }
+.peta-rambu-info summary {
+  display: grid; place-items: center; width: 32px; height: 32px;
+  padding: 0; list-style: none; cursor: pointer;
+  border-radius: 6px; color: #075985; font-size: 17px;
+}
+.peta-rambu-info summary::-webkit-details-marker { display: none; }
+.peta-rambu-info summary:hover, .peta-rambu-info summary:focus-visible { background: #e0f2fe; }
+.peta-rambu-info span.peta-rambu-info-teks {
+  position: absolute; z-index: 1; right: 0; bottom: 100%; width: 160px;
+  padding: 6px 8px; border-radius: 6px;
+  background: #0f172a; color: #fff; font-size: 11px;
+}
+.peta-rambu-info:not([open]) .peta-rambu-info-teks { display: none; }
 
 .peta-rambu-ganti-gaya {
   flex: 0 0 36px; min-height: 34px;

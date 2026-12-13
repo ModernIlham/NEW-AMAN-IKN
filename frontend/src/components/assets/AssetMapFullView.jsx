@@ -1421,18 +1421,14 @@ const AssetMapFullView = memo(function AssetMapFullView({
     if (asetRambu) {
       const arah = document.createElement("div");
       arah.className = "peta-rambu-catatan";
-      const judul = document.createElement("strong");
-      judul.textContent = "Arah muka rambu";
-      arah.appendChild(judul);
-      const petunjuk = document.createElement("div");
-      petunjuk.textContent = PETUNJUK_ARAH_MUKA_RAMBU;
-      arah.appendChild(petunjuk);
       const desain = konfigurasiRambu(row.marker_pin);
       const bolehBidik = canEditRef.current && simpanGayaRef.current && desain.gayaFoto === "rambu";
       labelArahMukaRambu(row).forEach((label, index) => {
         const baris = document.createElement("div");
         baris.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:4px";
         baris.textContent = label;
+        const aksi = document.createElement("div");
+        aksi.style.cssText = "display:flex;align-items:center;flex-shrink:0;gap:2px";
         if (bolehBidik) {
           const bidik = document.createElement("button");
           bidik.type = "button";
@@ -1445,8 +1441,21 @@ const AssetMapFullView = memo(function AssetMapFullView({
             entry.marker.closePopup();
             setBidikanRambu({ row, index, awal: desain.daun[index].arahMuka });
           });
-          baris.appendChild(bidik);
+          aksi.appendChild(bidik);
         }
+        if (index === 0) {
+          const info = document.createElement("details");
+          info.className = "peta-rambu-info";
+          const ikon = document.createElement("summary");
+          ikon.setAttribute("aria-label", "Info arah muka rambu");
+          ikon.textContent = "ⓘ";
+          const petunjuk = document.createElement("span");
+          petunjuk.className = "peta-rambu-info-teks";
+          petunjuk.textContent = PETUNJUK_ARAH_MUKA_RAMBU;
+          info.append(ikon, petunjuk);
+          aksi.appendChild(info);
+        }
+        if (aksi.childElementCount) baris.appendChild(aksi);
         arah.appendChild(baris);
       });
       el.appendChild(arah);
