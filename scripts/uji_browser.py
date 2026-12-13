@@ -842,10 +842,15 @@ def run(args):
         simbol = marker_dua + ' [data-rambu-arah-muka]'
         tampil_simbol = f"Boolean(document.querySelector({json.dumps(simbol)})?.getClientRects().length)"
         browser.wait(tampil_simbol)
-        for tombol, tampil in (("in", False), ("out", True), ("out", False), ("in", True)):
-            browser.click('[data-testid=asset-map-canvas] .leaflet-control-zoom-' + tombol)
-            browser.wait(tampil_simbol if tampil else f"!{tampil_simbol}")
-        report["checks"].append("road_sign_direction_symbol_visible_only_at_zoom_19")
+        kanvas = '[data-testid=asset-map-canvas]'
+        skala = f"document.querySelector({json.dumps(kanvas + ' .leaflet-bottom.leaflet-left')})"
+        browser.wait(f"{skala}?.textContent.includes(' · zoom 19')")
+        for tombol, tingkat in (("in", 20), ("in", 21), ("in", 22), ("out", 21),
+                                ("out", 20), ("out", 19), ("out", 18), ("in", 19)):
+            browser.click(f"{kanvas} .leaflet-control-zoom-{tombol}")
+            browser.wait(f"{skala}?.textContent.includes(' · zoom {tingkat}')")
+            browser.wait(tampil_simbol if tingkat >= 19 else f"!{tampil_simbol}")
+        report["checks"].append("road_sign_direction_symbol_visible_from_zoom_19_to_maximum")
         deadline = time.monotonic() + 25
         sesudah = asset(rambu_pertama)
         while sesudah["version"] == sebelum["version"]:
