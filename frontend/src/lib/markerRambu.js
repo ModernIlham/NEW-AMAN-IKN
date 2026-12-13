@@ -338,7 +338,7 @@ const DIAMETER_KOMPAS_RAMBU = 32;
 const PANJANG_PANAH_RAMBU = 27;
 
 export function aturZoomArahRambu(wadah, zoom) {
-  wadah?.classList.toggle("peta-sembunyikan-arah-rambu", zoom !== 19);
+  wadah?.classList.toggle("peta-sembunyikan-arah-rambu", zoom < 19);
 }
 
 function panjangPanahRambu(arah, x, y, lebar, bawah) {
