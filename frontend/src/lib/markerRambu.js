@@ -335,25 +335,45 @@ function tataRambu(d, daun, ambilGaleri) {
 }
 
 const DIAMETER_KOMPAS_RAMBU = 32;
+const PANJANG_PANAH_RAMBU = 27;
 
-function gambarArahMukaRambu(nilai, pusatX, posisiAtas) {
+function panjangPanahRambu(arah, x, y, lebar, bawah) {
+  const radian = arah * Math.PI / 180;
+  const dx = Math.sin(radian), dy = -Math.cos(radian);
+  // Cadangkan lebar kepala panah. Kotak ini meliputi daun, papan tambahan,
+  // dan lencana. Bagian bawah tiang tetap berada di depan pangkal panah.
+  const batas = (posisi, arahSumbu, min, max) => {
+    if (Math.abs(arahSumbu) < 1e-9) return posisi >= min && posisi <= max
+      ? [-Infinity, Infinity] : [Infinity, -Infinity];
+    const a = (min - posisi) / arahSumbu, b = (max - posisi) / arahSumbu;
+    return [Math.min(a, b), Math.max(a, b)];
+  };
+  const [masukX, keluarX] = batas(x, dx, -6, lebar + 6);
+  const [masukY, keluarY] = batas(y, dy, -6, bawah);
+  const masuk = Math.max(0, masukX, masukY);
+  const keluar = Math.min(keluarX, keluarY);
+  return masuk <= keluar && keluar >= PANJANG_PANAH_RAMBU - 11
+    ? Math.max(PANJANG_PANAH_RAMBU, Math.ceil(keluar) + 12) : PANJANG_PANAH_RAMBU;
+}
+
+function gambarArahMukaRambu(nilai, pusatX, pusatY, lebar, bawahDaun) {
   const tercatat = nilai.filter(arahMukaValid);
   if (!tercatat.length) return "";
   const arah = [...new Set(tercatat)].sort((a, b) => a - b);
   const sebagian = tercatat.length < nilai.length;
   const label = `Arah muka rambu menuju sisi pembaca ${arah.map(formatArahMuka).join(", ")}.`;
-  // Lapisan putih tipis menjaga garis terbaca di citra gelap maupun peta jalan.
-  const lintasan = "M16 16V4M12.5 8 16 4l3.5 4";
   return `<svg data-rambu-arah-muka width="${DIAMETER_KOMPAS_RAMBU}" height="${DIAMETER_KOMPAS_RAMBU}" viewBox="0 0 32 32" role="img"
     aria-label="${label}${sebagian ? " Sebagian arah belum dicatat." : ""}"
-    style="position:absolute;pointer-events:none;left:${pusatX - DIAMETER_KOMPAS_RAMBU / 2}px;top:${posisiAtas}px"
+    style="position:absolute;pointer-events:none;overflow:visible;left:${pusatX - DIAMETER_KOMPAS_RAMBU / 2}px;top:${pusatY - DIAMETER_KOMPAS_RAMBU / 2}px"
     fill="none" stroke="#075985" stroke-linecap="round" stroke-linejoin="round">
-    <circle cx="16" cy="16" r="14" stroke="#fff" stroke-width="3.5"/>
-    <circle cx="16" cy="16" r="14" stroke-width="1.5"${sebagian ? ' stroke-dasharray="3 3"' : ""}/>
-    ${arah.map(d => `<g data-arah-muka="${d}" transform="rotate(${d} 16 16)">
-      <path d="${lintasan}" stroke="#fff" stroke-width="4"/>
-      <path d="${lintasan}" stroke-width="2.2"/>
-    </g>`).join("")}
+    <circle cx="16" cy="16" r="14" stroke-width="2" stroke-dasharray="3 3"/>
+    ${arah.map(d => {
+      const ujung = 16 - panjangPanahRambu(d, pusatX, pusatY, lebar, bawahDaun);
+      const leher = ujung + 9;
+      return `<g data-arah-muka="${d}" transform="rotate(${d} 16 16)">
+        <path d="M14 16V${leher}H11L16 ${ujung} 21 ${leher}H18V16Z" fill="#075985" stroke="#fff" stroke-width="2"/>
+      </g>`;
+    }).join("")}
   </svg>`;
 }
 
@@ -368,18 +388,20 @@ export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, co
   // dan seluruh papan tetap terlihat pada peta HP.
   const tinggiSvg = d.tiang === "gawang" ? Math.min(tinggiRangka, 176) : tinggiRangka;
   const tinggi = tinggiLencana + tinggiSvg;
-  const atasKompas = tinggi - 5;
   const lebar = tinggiLencana ? Math.max(lebarRangka, 68) : lebarRangka;
   // Ilustrasi tiang dapat digeser mendatar agar tetap bisa dipilih satu per satu.
   // Pusat kompas memakai jangkar Leaflet yang sama dengan koordinat aset.
   const jangkarX = lebar / 2 - offset;
-  const arahMuka = gambarArahMukaRambu(rambu.arahMuka ?? daun.map(d => d.arahMuka), jangkarX, atasKompas);
-  const tinggiIkon = arahMuka ? atasKompas + DIAMETER_KOMPAS_RAMBU : tinggi;
-  const titikJangkar = arahMuka ? atasKompas + DIAMETER_KOMPAS_RAMBU / 2 : tinggi;
+  const skala = tinggiSvg / tinggiRangka;
+  const pusatKompasY = tinggiLencana + ujung * skala;
+  const arahMuka = gambarArahMukaRambu(rambu.arahMuka ?? daun.map(d => d.arahMuka),
+    jangkarX, pusatKompasY, lebar, pusatKompasY - 8 * skala);
+  const titikJangkar = arahMuka ? pusatKompasY : tinggi;
+  const tinggiIkon = arahMuka ? titikJangkar + DIAMETER_KOMPAS_RAMBU / 2 : tinggi;
   const warna = typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color : "#64748b";
   const tepi = selected ? "#f59e0b" : complete ? "#16a34a" : "#fff";
   const lencana = (isi, fill, jenis) => `<span data-marker-badge="${jenis}" style="box-sizing:border-box;border:1px solid #fff;border-radius:9px;min-width:17px;height:17px;display:inline-flex;align-items:center;justify-content:center;padding:0 3px;background:${fill};color:#fff;font:700 10px/1 system-ui">${isi}</span>`;
-  const barisLencana = tinggiLencana ? `<div data-rambu-lencana style="height:${tinggiLencana}px;display:flex;justify-content:center;gap:3px;align-items:flex-start">
+  const barisLencana = tinggiLencana ? `<div data-rambu-lencana style="position:relative;height:${tinggiLencana}px;display:flex;justify-content:center;gap:3px;align-items:flex-start">
     ${lencanaDaun ? lencana(jumlahDaun > 99 ? "99+" : jumlahDaun, "#162637", "daun") : ""}
     ${hitungKomentar ? lencana(hitungKomentar > 9 ? "9+" : Math.floor(hitungKomentar), "#2563eb", "comment") : ""}
   </div>` : "";
@@ -387,15 +409,15 @@ export function opsiMarkerRambu(rambu, { color = "#64748b", selected = false, co
     className: "aman-pin-rambu", iconSize: [lebar, tinggiIkon], iconAnchor: [jangkarX, titikJangkar],
     popupAnchor: [offset, -titikJangkar + 4],
     html: `<div data-rambu-tiang="${d.tiang}" data-rambu-susunan="${d.susunan}" data-rambu-jumlah="${jumlahDaun}" style="position:relative;width:${lebar}px;height:${tinggiIkon}px;filter:drop-shadow(0 1px 1.5px #0f172a65)">
+      ${arahMuka}
       ${barisLencana}
-      <svg data-rambu-gambar width="${lebar}" height="${tinggiSvg}" viewBox="${(84-lebar)/2} 0 ${lebar} ${tinggiRangka}" aria-hidden="true" style="display:block">
+      <svg data-rambu-gambar width="${lebar}" height="${tinggiSvg}" viewBox="${(84-lebar)/2} 0 ${lebar} ${tinggiRangka}" aria-hidden="true" style="position:relative;display:block">
         <path d="${rangka}" fill="none" stroke="#fff" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
         <path d="${rangka}" fill="none" stroke="#475569" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
         ${daun.map((d, i) => gambarDaun(d, ...posisi[i], ambilGaleri)).join("")}
-        ${arahMuka ? "" : `<path d="M42 ${tinggiRangka - 1}l-5-6h10Z" fill="${warna}" stroke="${tepi}" stroke-width="1.5"/>`}
+        <path data-rambu-taju="" d="M42 ${tinggiRangka - 1}l-5-6h10Z" fill="${warna}" stroke="${tepi}" stroke-width="1.5"/>
         <ellipse cx="42" cy="${ujung}" rx="7" ry="3" fill="${warna}" stroke="${tepi}" stroke-width="${selected ? 2.5 : 1.5}"/>
       </svg>
-      ${arahMuka}
     </div>`,
   };
 }

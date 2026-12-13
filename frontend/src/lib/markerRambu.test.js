@@ -105,6 +105,24 @@ test("pusat kompas tetap di koordinat yang sama saat dua jenis tiang ditampilkan
   }
 });
 
+test("panah yang terhalang memanjang hingga melewati daun dan taju tetap di depan", () => {
+  const konfigurasi = { ...RAMBU_BAWAAN, tiang: "gawang", penyangga: 3 };
+  const wadah = document.createElement("div");
+  const daun = [{ bentuk: "wajik", arahMuka: 0 }, { bentuk: "kotak", arahMuka: 180 }];
+  wadah.innerHTML = opsiMarkerRambu({ konfigurasi, daun, jumlahDaun: daun.length }, { badge: 1 }).html;
+
+  const simbol = wadah.querySelector("[data-rambu-arah-muka]");
+  const gambar = wadah.querySelector("[data-rambu-gambar]");
+  expect(simbol.nextElementSibling).toHaveAttribute("data-rambu-lencana");
+  expect(simbol.querySelector("circle")).toHaveAttribute("stroke-dasharray", "3 3");
+  expect(simbol.style.overflow).toBe("visible");
+  expect(gambar.querySelector("[data-rambu-taju]")).not.toBeNull();
+  const ujung = arah => Number(simbol.querySelector(`[data-arah-muka="${arah}"] path`)
+    .getAttribute("d").match(/L16 (-?\d+)/)[1]);
+  expect(parseFloat(simbol.style.top) + ujung(0)).toBeLessThan(0);
+  expect(ujung(180)).toBe(-11);
+});
+
 test.each(["tunggal", "f", "gawang"])("layout %s menyediakan ruang sesuai papan pada setiap daun", tiang => {
   const konfigurasi = { ...RAMBU_BAWAAN, tiang };
   for (const papan1 of ["", "horizontal", "vertikal"]) {
