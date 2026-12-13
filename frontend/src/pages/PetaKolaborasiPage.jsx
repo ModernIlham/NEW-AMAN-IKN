@@ -1632,9 +1632,14 @@ export default function PetaKolaborasiPage() {
                     {rambuDipilih.jumlahDaun > rambuDipilih.daun.length &&
                       <p className="text-[11px] text-muted-foreground">Marker menampilkan dua daun. Pilih aset untuk melihat catatan lainnya.</p>}
                     <div className="text-xs">
-                      <p className="font-semibold">Arah muka rambu</p>
-                      <p className="text-muted-foreground">{PETUNJUK_ARAH_MUKA_RAMBU}</p>
-                      {labelArahMukaRambu(asetRambuDipilih).map(label => <p key={label}>{label}</p>)}
+                      {labelArahMukaRambu(asetRambuDipilih).map((label, index) =>
+                        <div key={label} className="flex items-center justify-between gap-1">
+                          <span>{label}</span>
+                          {index === 0 && <details className="peta-rambu-info">
+                            <summary aria-label="Info arah muka rambu">ⓘ</summary>
+                            <span className="peta-rambu-info-teks">{PETUNJUK_ARAH_MUKA_RAMBU}</span>
+                          </details>}
+                        </div>)}
                     </div>
                     {papanRambuAset(asetRambuDipilih, gambarRambuPublik).map(papan =>
                       <div key={papan.nomor} className="text-xs">

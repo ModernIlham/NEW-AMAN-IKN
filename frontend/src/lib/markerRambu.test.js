@@ -122,11 +122,11 @@ test.each([1, 10])("ujung taju tetap pada koordinat dengan atau tanpa arah pada 
   expect(y * skala + 20).toBeCloseTo(ikon.iconAnchor[1]);
 });
 
-test("panah terlihat hingga zoom 19 dan kembali setelah peta diperkecil", () => {
+test("lingkaran dan panah tampil hanya pada zoom 19 dari kedua arah", () => {
   const wadah = document.createElement("div");
-  for (const [zoom, tersembunyi] of [[18, false], [19, false], [20, true], [22, true], [19, false]]) {
+  for (const [zoom, tersembunyi] of [[18, true], [19, false], [20, true], [22, true], [19, false], [18, true]]) {
     aturZoomArahRambu(wadah, zoom);
-    expect(wadah.classList.contains("peta-sembunyikan-panah-rambu")).toBe(tersembunyi);
+    expect(wadah.classList.contains("peta-sembunyikan-arah-rambu")).toBe(tersembunyi);
   }
 });
 

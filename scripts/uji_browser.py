@@ -815,6 +815,15 @@ def run(args):
         assert browser.js("!document.querySelector('[data-rambu-tiang] [data-marker-badge=photo]')")
         browser.click(marker_dua)
         browser.wait("document.querySelector('.leaflet-popup-content')?.textContent.includes('Khusus bus')")
+        info_arah = '.leaflet-popup .peta-rambu-info'
+        petunjuk_arah = info_arah + ' .peta-rambu-info-teks'
+        assert not browser.visible(petunjuk_arah)
+        browser.click(info_arah + ' summary')
+        assert browser.visible(petunjuk_arah)
+        assert browser.js(f"document.querySelector({json.dumps(petunjuk_arah)}).textContent") == "Panah mengarah ke sisi pembaca rambu."
+        browser.click(info_arah + ' summary')
+        assert not browser.visible(petunjuk_arah)
+        report["checks"].append("road_sign_direction_help_opens_by_info_icon")
         report["stage"] = "bidik_arah_muka_rambu"
         sebelum = asset(rambu_pertama)
         browser.click('[aria-label="Bidik arah muka daun 2"]')
@@ -830,7 +839,13 @@ def run(args):
         assert asset(rambu_pertama)["version"] == sebelum["version"]
         for jenis in ("mousePressed", "mouseReleased"):
             browser.call("Input.dispatchMouseEvent", {"type": jenis, "button": "left", "clickCount": 1, **target})
-        browser.wait("""!!document.querySelector('.leaflet-marker-icon [data-arah-muka="90"]')""")
+        simbol = marker_dua + ' [data-rambu-arah-muka]'
+        tampil_simbol = f"Boolean(document.querySelector({json.dumps(simbol)})?.getClientRects().length)"
+        browser.wait(tampil_simbol)
+        for tombol, tampil in (("in", False), ("out", True), ("out", False), ("in", True)):
+            browser.click('[data-testid=asset-map-canvas] .leaflet-control-zoom-' + tombol)
+            browser.wait(tampil_simbol if tampil else f"!{tampil_simbol}")
+        report["checks"].append("road_sign_direction_symbol_visible_only_at_zoom_19")
         deadline = time.monotonic() + 25
         sesudah = asset(rambu_pertama)
         while sesudah["version"] == sebelum["version"]:
