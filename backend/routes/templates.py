@@ -5,8 +5,10 @@ column widths, dropdown placement and 'Panduan' sheet are guaranteed to stay
 in sync. Adding a new column means appending a single dict — no off-by-one
 bugs are possible from drifting parallel arrays.
 """
+import asyncio
 import io
 import logging
+from pathlib import Path
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 import xlsxwriter
@@ -45,7 +47,7 @@ templates_router = APIRouter()
 # ----------------------------------------------------------------------------
 ASSET_TEMPLATE_SCHEMA = [
     {"field": "asset_code", "required": True, "width": 15,
-     "rule": "Wajib. Tepat 10 digit angka. Di Excel, isi kode atau nama kategori pada kolom pertama.",
+     "rule": "Wajib. Tepat 10 digit angka. Isi kode atau pilih kategori.",
      "sample1": "3030103001", "sample2": "3050105007", "dropdown": None},
     {"field": "NUP", "required": False, "width": 8,
      "rule": "Nomor Urut Pendaftaran (angka).",
@@ -54,7 +56,7 @@ ASSET_TEMPLATE_SCHEMA = [
      "rule": "Wajib. Nama aset.",
      "sample1": "Laptop Dell", "sample2": "Meja Kantor", "dropdown": None},
     {"field": "category", "required": True, "width": 18,
-     "rule": "Wajib. Di Excel, terisi dari kode atau nama kategori pada kolom pertama.",
+     "rule": "Wajib. Makro mengisi nama dari kode. Untuk nama yang dipakai lebih dari satu kode, isi kodenya.",
      "sample1": "Elektronik & IT", "sample2": "Furniture/Mebel",
      "dropdown": "_DYNAMIC_CATEGORY_"},
     {"field": "brand", "required": False, "width": 12,
@@ -271,61 +273,40 @@ async def download_csv_template(_user: dict = Depends(require_user)):
 # ============================================================================
 # XLSX TEMPLATE
 # ============================================================================
-@templates_router.get("/templates/xlsx")
-async def download_xlsx_template(_user: dict = Depends(require_user)):
-    """Download Excel import template with dropdowns and professional formatting.
-
-    Headers, sample data, dropdowns, widths, and Panduan sheet are all derived
-    from a single ASSET_TEMPLATE_SCHEMA list, so they cannot drift out of sync.
-    """
-    # Kategori dinamis dari DB.
-    #
-    # PLAFON 500 DIBUANG — itu sebab laporan "kategori tidak memuat seluruh
-    # data Kelola Kategori Aset, hanya sebagian saja". Daftar kodefikasi barang
-    # BMN berisi ribuan entri, sedangkan `to_list(500)` memotongnya diam-diam
-    # DAN tanpa urutan, sehingga 500 mana yang lolos pun tak menentu. Batas
-    # kini disamakan dengan endpoint `GET /categories/all` (50.000) supaya satu
-    # sumber kebenaran: apa yang tampil di layar Kelola Kategori = apa yang ada
-    # di dropdown template.
+async def _template_excel(makro=False):
+    """Workbook dengan kolom dan katalog terkini dari aplikasi."""
     categories = await db.categories.find(
         {}, {"_id": 0, "label": 1, "kode_aset": 1}
     ).sort("kode_aset", 1).to_list(50000)
+    return await asyncio.to_thread(_rakit_template_excel, categories, makro)
 
-    # Pasangan label ↔ kode_aset untuk auto-isi kolom asset_code. Label ganda
-    # (dua kode berbeda dengan deskripsi sama) SENGAJA tak dipetakan: menebak
-    # salah satunya akan mengisi kode barang yang keliru — lebih baik operator
-    # mengetiknya sendiri.
-    hitung_label = {}
-    for c in categories:
-        lab = str(c.get("label") or "").strip()
-        if lab:
-            hitung_label[lab] = hitung_label.get(lab, 0) + 1
 
-    cat_labels, pasangan_kode = [], []
-    terlihat = set()
-    for c in categories:
-        lab = str(c.get("label") or "").strip()
-        if not lab or lab in terlihat:
+def _rakit_template_excel(categories, makro):
+    pasangan = {}
+    kode_per_nama = {}
+    nama_ditampilkan = {}
+    for entri in categories:
+        nama = str(entri.get("label") or "").strip()
+        kode = str(entri.get("kode_aset") or "").strip()
+        if not nama:
             continue
-        terlihat.add(lab)
-        cat_labels.append(lab)
-        kode = str(c.get("kode_aset") or "").strip()
-        if kode and hitung_label.get(lab) == 1:
-            pasangan_kode.append((lab, kode))
-
-    if not cat_labels:
-        cat_labels = [
-            "Elektronik & IT", "Furniture/Mebel", "Kendaraan",
-            "Mesin & Peralatan", "Lainnya",
-        ]
-
-    input_kategori = "Kode barang atau nama kategori"
-    n_cols = len(ASSET_TEMPLATE_SCHEMA) + 1
+        kunci = nama.casefold()
+        nama_ditampilkan.setdefault(kunci, nama)
+        if len(kode) == 10 and kode.isascii() and kode.isdigit():
+            pasangan[kode] = nama
+            kode_per_nama.setdefault(kunci, set()).add(kode)
+    cat_labels = sorted(nama_ditampilkan.values(), key=str.casefold) or [
+        "Elektronik & IT", "Furniture/Mebel", "Kendaraan", "Mesin & Peralatan", "Lainnya",
+    ]
 
     buffer = io.BytesIO()
     workbook = xlsxwriter.Workbook(buffer, {"in_memory": True,
                                      "strings_to_formulas": False,
                                      "strings_to_urls": False})
+    if makro:
+        proyek = Path(__file__).resolve().parents[1] / "static" / "vba" / "vbaProject.bin"
+        workbook.add_vba_project(str(proyek))
+        workbook.set_vba_name("ThisWorkbook")
 
     # === Formats ===
     title_fmt = workbook.add_format({
@@ -353,98 +334,74 @@ async def download_xlsx_template(_user: dict = Depends(require_user)):
         "font_size": 9, "font_color": "#ef4444", "italic": True,
     })
 
-    # === MAIN DATA SHEET ===
     ws = workbook.add_worksheet("Data Import")
-
-    # Merged title spans every column
-    last_col_letter = _excel_col_letter(n_cols - 1)
-    ws.merge_range(f"A1:{last_col_letter}1", "TEMPLATE IMPORT DATA ASET", title_fmt)
-    ws.merge_range(
-        f"A2:{last_col_letter}2",
-        "Baris 5–6 berisi contoh. Mulai di baris 7. Isi kolom A dengan kode 10 digit "
-        "atau pilih nama kategori. Kolom asset_code dan category terisi otomatis.",
-        subtitle_fmt,
-    )
-    ws.set_row(0, 30)
-    ws.set_row(1, 20)
-    ws.merge_range(
-        f"A3:{last_col_letter}3",
-        "ATURAN: asset_code = 10 digit angka | kode_register = 32 karakter hex | "
-        "nomor_spm = format: 02847T/621001/2024",
-        note_fmt,
-    )
-
-    # Headers row (row 4 → 0-indexed 3)
-    header_row = 3
-    ws.write(header_row, 0, input_kategori, header_fmt)
-    for col, c in enumerate(ASSET_TEMPLATE_SCHEMA, start=1):
-        label = f"{c['field']} *" if c["required"] else c["field"]
-        fmt = required_header_fmt if c["required"] else header_fmt
-        ws.write(header_row, col, label, fmt)
-    ws.set_row(header_row, 30)
-
-    # Sample rows (rows 5 & 6 → 0-indexed 4 & 5)
-    for col, c in enumerate(ASSET_TEMPLATE_SCHEMA, start=1):
-        ws.write(header_row + 1, col, c["sample1"], sample_fmt)
-        ws.write(header_row + 2, col, c["sample2"], sample_fmt)
-
-    # Column widths
-    for col, c in enumerate(ASSET_TEMPLATE_SCHEMA, start=1):
-        ws.set_column(col, col, c["width"])
-
-    # === Hidden helper sheet for dropdown lists that exceed Excel's 255-char
-    # inline source limit (Excel allows max 255 chars for comma-joined source).
-    # We always create it; xlsxwriter will only reference it for long lists.
     helper = workbook.add_worksheet("_lists")
     helper.hide()
+    if makro:
+        ws.set_vba_name("Sheet1")
+        helper.set_vba_name("Sheet2")
 
-    # Dua daftar agar kode selalu bisa menentukan kategori, termasuk saat
-    # beberapa kode memiliki label yang sama.
-    pasangan_terdaftar = {}
-    for c in categories:
-        kode = str(c.get("kode_aset") or "").strip()
-        label = str(c.get("label") or "").strip()
-        if kode and label:
-            pasangan_terdaftar[kode] = label
-    for i, (label, kode) in enumerate(pasangan_kode):
-        helper.write_string(i, 0, label)
-        helper.write_string(i, 1, kode)
-    for i, (kode, label) in enumerate(pasangan_terdaftar.items()):
+    last_col = len(ASSET_TEMPLATE_SCHEMA) - 1
+    last_col_letter = _excel_col_letter(last_col)
+    ws.merge_range(f"A1:{last_col_letter}1", "TEMPLATE IMPOR DATA ASET", title_fmt)
+    instruksi = ("Buka .xlsm di Excel desktop dan izinkan makro dari AMAN. "
+                 "Isi kode atau pilih kategori, lalu Simpan Sebagai .xlsx untuk diunggah."
+                 if makro else "Isi kode dan kategori. Impor dapat melengkapi salah satunya dari katalog.")
+    ws.merge_range(f"A2:{last_col_letter}2", instruksi, subtitle_fmt)
+    ws.merge_range(f"A3:{last_col_letter}3",
+                   "Timpa atau hapus contoh pada baris 5–6 sebelum impor. "
+                   "Tarik atau salin baris tabel ke bawah untuk meneruskan format.", note_fmt)
+    ws.set_row(0, 30)
+    ws.set_row(1, 20)
+    header_row = 3
+    ws.set_row(header_row, 30)
+    fmt_teks = workbook.add_format({"num_format": "@"})
+    contoh_teks = workbook.add_format({
+        "num_format": "@", "font_color": "#6b7280", "italic": True,
+    })
+    teks = {"asset_code", "category", "pengguna_nip", "kode_register", "serial_number"}
+    kolom = []
+    for col, c in enumerate(ASSET_TEMPLATE_SCHEMA):
+        field = c["field"]
+        kolom.append({"header": field, "header_format": required_header_fmt if c["required"] else header_fmt,
+                      "format": fmt_teks if field in teks else None})
+        ws.set_column(col, col, max(17, c["width"]), fmt_teks if field in teks else None)
+    ws.add_table(header_row, 0, header_row + 2, last_col,
+                 {"name": "DataAset", "style": "Table Style Medium 2", "columns": kolom})
+    for col, c in enumerate(ASSET_TEMPLATE_SCHEMA):
+        for indeks in (1, 2):
+            nilai = c[f"sample{indeks}"]
+            if c["field"] == "category":
+                kode = ASSET_TEMPLATE_SCHEMA[0][f"sample{indeks}"]
+                nilai = pasangan.get(kode, nilai)
+            ws.write_string(header_row + indeks, col, nilai,
+                            contoh_teks if c["field"] in teks else sample_fmt)
+    ws.freeze_panes(header_row + 1, 1)
+
+    # A/B: kategori unik ke kode. C/D: kode ke kategori. E: daftar kategori.
+    i = 0
+    for kunci, kode_set in kode_per_nama.items():
+        if len(kode_set) == 1:
+            helper.write_string(i, 0, nama_ditampilkan[kunci])
+            helper.write_string(i, 1, next(iter(kode_set)))
+            i += 1
+    for i, (kode, nama) in enumerate(pasangan.items()):
         helper.write_string(i, 2, kode)
-        helper.write_string(i, 3, label)
+        helper.write_string(i, 3, nama)
     for i, label in enumerate(cat_labels):
         helper.write_string(i, 4, label)
     workbook.define_name("KategoriBarang", f"=_lists!$E$1:$E${len(cat_labels)}")
-
-    kode_col = next(i for i, c in enumerate(ASSET_TEMPLATE_SCHEMA, start=1) if c["field"] == "asset_code")
-    kategori_col = next(i for i, c in enumerate(ASSET_TEMPLATE_SCHEMA, start=1) if c["field"] == "category")
-    fmt_teks = workbook.add_format({"num_format": "@"})
-    ws.set_column(0, 0, 35, fmt_teks)
-    ws.set_column(kode_col, kode_col, 15, fmt_teks)
-    ws.freeze_panes(header_row + 1, 1)
-    ws.data_validation(header_row + 3, 0, 1000, 0, {
+    kategori_col = next(i for i, c in enumerate(ASSET_TEMPLATE_SCHEMA) if c["field"] == "category")
+    terakhir = 1048575
+    ws.data_validation(header_row + 1, kategori_col, terakhir, kategori_col, {
         "validate": "list", "source": "=KategoriBarang", "show_error": False,
-        "input_title": "Kode atau kategori",
-        "input_message": "Ketik kode 10 digit atau pilih kategori. Bila nama dipakai oleh beberapa kode, masukkan kodenya.",
+        "input_title": "Kategori barang",
+        "input_message": "Pilih kategori. Jika kategori memiliki beberapa kode, ketik kode pada asset_code.",
     })
-
-    n_label, n_kode = len(pasangan_kode), len(pasangan_terdaftar)
-    for r in range(header_row + 3, 1001):
-        sumber = f'TRIM(A{r + 1}&"")'
-        # MATCH memakai wildcard. Perlakukan *, ? dan ~ sebagai teks katalog.
-        cocok = f'SUBSTITUTE(SUBSTITUTE(SUBSTITUTE({sumber},"~","~~"),"*","~*"),"?","~?")'
-        kode_manual = f'IF(AND(LEN({sumber})=10,IFERROR(TEXT(VALUE({sumber}),"0000000000")={sumber},FALSE)),{sumber},"")'
-        kode_rumus = (f'IFERROR(INDEX(_lists!$B$1:$B${n_label},MATCH({cocok},_lists!$A$1:$A${n_label},0)),{kode_manual})'
-                      if n_label else kode_manual)
-        kode_sel = f'{_excel_col_letter(kode_col)}{r + 1}'
-        nama_rumus = (f'IFERROR(INDEX(_lists!$D$1:$D${n_kode},MATCH({kode_sel},_lists!$C$1:$C${n_kode},0)),"")'
-                      if n_kode else '""')
-        ws.write_formula(r, kode_col, f'=IF({sumber}="","",{kode_rumus})', None, "")
-        ws.write_formula(r, kategori_col, f'=IF({kode_sel}="","",{nama_rumus})', None, "")
     helper_col = 5
 
-    # Data validation dropdowns (rows 5-1000 → user data rows)
-    for col, c in enumerate(ASSET_TEMPLATE_SCHEMA, start=1):
+    # Validasi kolom sejak baris 5, termasuk saat tabel diperpanjang.
+    for col, c in enumerate(ASSET_TEMPLATE_SCHEMA):
         dropdown = c.get("dropdown")
         if not dropdown or dropdown == "_DYNAMIC_CATEGORY_":
             continue
@@ -466,7 +423,7 @@ async def download_xlsx_template(_user: dict = Depends(require_user)):
             source_arg = source
 
         ws.data_validation(
-            header_row + 1, col, 1000, col,
+            header_row + 1, col, terakhir, col,
             {
                 "validate": "list",
                 "source": source_arg,
@@ -479,6 +436,8 @@ async def download_xlsx_template(_user: dict = Depends(require_user)):
 
     # === PANDUAN SHEET ===
     guide = workbook.add_worksheet("Panduan")
+    if makro:
+        guide.set_vba_name("Sheet3")
     guide_title = workbook.add_format({"bold": True, "font_size": 14, "font_color": "#1e40af"})
     guide_header = workbook.add_format({"bold": True, "bg_color": "#e2e8f0", "border": 1, "font_size": 10})
     guide_cell = workbook.add_format({"border": 1, "font_size": 10, "text_wrap": True, "valign": "top"})
@@ -512,8 +471,20 @@ async def download_xlsx_template(_user: dict = Depends(require_user)):
     workbook.close()
     buffer.seek(0)
 
+    ext = "xlsm" if makro else "xlsx"
+    mime = ("application/vnd.ms-excel.sheet.macroEnabled.12" if makro else
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     return StreamingResponse(
-        buffer,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": "attachment; filename=template_import_aset.xlsx"},
+        buffer, media_type=mime,
+        headers={"Content-Disposition": f"attachment; filename=template_import_aset.{ext}"},
     )
+
+
+@templates_router.get("/templates/xlsx")
+async def download_xlsx_template(_user: dict = Depends(require_user)):
+    return await _template_excel()
+
+
+@templates_router.get("/templates/xlsm")
+async def download_xlsm_template(_user: dict = Depends(require_user)):
+    return await _template_excel(makro=True)

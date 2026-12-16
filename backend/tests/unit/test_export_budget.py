@@ -134,6 +134,8 @@ def test_actual_file_route_inventory_requires_budget_or_explicit_non_renderer_re
     import ast
     from pathlib import Path
     exemptions = {
+        "/api/peta-lapisan/{lapisan_id}/unduh":
+            "serve original TIFF, stored GeoJSON or stream existing XYZ tiles with ZIP_STORED, no rendering",
         "/api/backup/download/{job_id}": "download existing ZIP",
         "/api/backup/arsip/{nama}": "download existing ZIP",
         "/api/assets/{asset_id}/doc-file/{item_idx}/{file_type}/{file_idx}": "serve existing attachment",

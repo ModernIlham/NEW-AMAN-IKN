@@ -3,6 +3,7 @@ import io
 import asyncio
 import uuid
 import logging
+import zipfile
 from datetime import datetime, timezone
 from typing import List
 from fastapi import APIRouter, HTTPException, UploadFile, File, Request, Header, Depends
@@ -173,55 +174,65 @@ def parse_csv_content(content: bytes) -> list:
             rows.append(cleaned)
     return rows
 
-def parse_excel_content(content: bytes) -> tuple:
-    """Parse Excel content and return (list of dicts, header_row_number)"""
-    import openpyxl
-    # read_only: mode biasa membangun objek sel penuh untuk SELURUH sheet
-    # (~10x memori nilai mentahnya) padahal fungsi ini hanya butuh nilai.
-    wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True,
-                                data_only=True)
-    ws = wb["Data Aset"] if "Data Aset" in wb.sheetnames else wb.active
-    # Metadata dimensi file bisa berbohong ("mengaku 1 baris") dan mode
-    # read-only MEMPERCAYAINYA — pelajaran nyata dari ekspor SIMAN di
-    # siman.py. Reset memaksa openpyxl menghitung ulang dari isi nyata.
-    ws.reset_dimensions()
+BATAS_IMPOR = 15 * 1024**2
+BATAS_XML_IMPOR = 128 * 1024**2
+BATAS_ENTRI_IMPOR = 512
+BATAS_BARIS_ASET = 100_000
+BATAS_KOLOM_ASET = 256
 
-    # Find the header row by looking for 'asset_code' in any cell
-    header_row_idx = None
-    headers = []
-    all_rows = list(ws.iter_rows(values_only=True))
-    wb.close()
-    
-    for row_idx, row in enumerate(all_rows):
-        row_strs = [str(cell or '').strip().lower().replace('*', '').strip() for cell in row]
-        if 'asset_code' in row_strs or 'asset_code *' in row_strs:
-            header_row_idx = row_idx
-            # Clean header names - remove *, whitespace
-            headers = []
-            for cell in row:
-                h = str(cell or '').strip().replace('*', '').strip()
-                headers.append(h)
-            break
-    
-    if header_row_idx is None:
-        # Fallback: try first row as header
-        header_row_idx = 0
-        headers = [str(cell or '').strip() for cell in all_rows[0]]
-    
-    rows_data = []
-    for row_idx in range(header_row_idx + 1, len(all_rows)):
-        row = all_rows[row_idx]
-        if not any(cell for cell in row):
-            continue
-        row_dict = {}
-        for col_idx, cell in enumerate(row):
-            if col_idx < len(headers) and headers[col_idx]:
-                row_dict[headers[col_idx]] = str(cell or '').strip() if cell is not None else ''
-        if any(v for v in row_dict.values()):
-            rows_data.append(row_dict)
-    
-    # Return data and the Excel row number where data starts (1-indexed for user display)
-    return rows_data, header_row_idx + 2  # +2 because header_row_idx is 0-based and data starts after header
+
+def _periksa_excel(content):
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as paket:
+            entries = paket.infolist()
+            if (len(entries) > BATAS_ENTRI_IMPOR
+                    or sum(entry.file_size for entry in entries) > BATAS_XML_IMPOR):
+                raise HTTPException(400, "Isi Excel terlalu besar. Bagi data ke beberapa berkas.")
+            nama = {entry.filename.casefold() for entry in entries}
+            tipe = paket.read("[Content_Types].xml").lower()
+            if (b"macroenabled" in tipe or b"vbaproject" in tipe or any(
+                    entry.endswith("vbaproject.bin") or entry.startswith(("xl/macrosheets/", "xl/activex/", "xl/embeddings/"))
+                    for entry in nama)):
+                raise HTTPException(400, "Simpan Sebagai Excel Workbook (.xlsx) tanpa makro sebelum mengunggah.")
+    except (zipfile.BadZipFile, KeyError, RuntimeError, NotImplementedError) as exc:
+        raise HTTPException(400, "Berkas Excel tidak sah atau terkunci. Simpan kembali sebagai .xlsx.") from exc
+
+
+def parse_excel_content(content: bytes, nomor_baris=None) -> tuple:
+    """Baca nilai saja, tanpa menyimpan VBA atau memuat tautan eksternal."""
+    import openpyxl
+
+    _periksa_excel(content)
+    wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True,
+                                keep_vba=False, keep_links=False)
+    try:
+        ws = next((wb[name] for name in ("Data Import", "Data Aset") if name in wb.sheetnames), wb.active)
+        ws.reset_dimensions()
+        rows = iter(ws.iter_rows(max_col=BATAS_KOLOM_ASET, values_only=True))
+        header_row = 1
+        for header_row, row in enumerate(rows, 1):
+            headers = [str(cell or "").strip().removesuffix("*").strip() for cell in row]
+            if any(h.lower() == "asset_code" for h in headers):
+                break
+            if header_row >= 50:
+                break
+        else:
+            return [], 2
+        if not any(h.lower() == "asset_code" for h in headers):
+            raise HTTPException(400, "Kolom asset_code tidak ditemukan. Gunakan template impor aset.")
+        kolom = [(i, h) for i, h in enumerate(headers) if h]
+        data = []
+        for nomor, row in enumerate(rows, header_row + 1):
+            nilai = {h: str(row[i]).strip() for i, h in kolom if row[i] is not None and row[i] != ""}
+            if any(nilai.values()):
+                data.append(nilai)
+                if nomor_baris is not None:
+                    nomor_baris.append(nomor)
+                if len(data) > BATAS_BARIS_ASET:
+                    raise HTTPException(400, "Maksimal 100.000 baris data per impor.")
+        return data, header_row + 1
+    finally:
+        wb.close()
 
 @imports_router.post("/import")
 @limiter.limit("3/minute")
@@ -240,15 +251,18 @@ async def import_assets(request: Request, file: UploadFile = File(...), force_up
         raise HTTPException(status_code=423, detail="Kegiatan sudah disahkan dan terkunci")
 
     filename = (file.filename or "").lower()
+    if filename.endswith(".xlsm"):
+        raise HTTPException(400, "Simpan Sebagai Excel Workbook (.xlsx) tanpa makro sebelum mengunggah.")
     if not (filename.endswith('.csv') or filename.endswith('.xlsx') or filename.endswith('.xls')):
         raise HTTPException(status_code=400, detail="File harus berformat CSV atau Excel (.xlsx)")
 
     try:
-        content = await file.read()
+        content = await file.read(BATAS_IMPOR + 1)
         # Batas ukuran (cegah zip-bomb/decompression openpyxl & OOM).
-        if len(content) > 15 * 1024 * 1024:
+        if len(content) > BATAS_IMPOR:
             raise HTTPException(status_code=400, detail="Berkas melebihi 15MB")
         
+        nomor_baris = []
         # Parse file
         if filename.endswith('.csv'):
             rows = parse_csv_content(content)
@@ -257,24 +271,22 @@ async def import_assets(request: Request, file: UploadFile = File(...), force_up
             # Parsing openpyxl SINKRON -> thread (temuan C28). `iter_rows` di
             # dalamnya memateralisasi seluruh sheet; pada berkas 15 MB (batas
             # yang ditegakkan tepat di atas) itu bukan sepersekian detik.
-            rows, data_start_row = await asyncio.to_thread(parse_excel_content, content)
+            rows, data_start_row = await asyncio.to_thread(parse_excel_content, content, nomor_baris)
         
         if not rows:
             raise HTTPException(status_code=400, detail="File kosong atau tidak ada data valid")
         
+        def baris_file(idx):
+            return nomor_baris[idx] if nomor_baris else data_start_row + idx
+
         # Get valid categories and build mapping kode_aset -> label
         categories = await db.categories.find({}, {"_id": 0, "label": 1, "kode_aset": 1}).to_list(100000)
         valid_categories = [cat.get("label", "") for cat in categories] + [cat.get("kode_aset", "") for cat in categories if cat.get("kode_aset")]
         # Map kode_aset to label for validation
         category_map = {cat.get("kode_aset", ""): cat.get("label", "") for cat in categories if cat.get("kode_aset")}
 
-        # Peta BALIK label → kode_aset, HANYA untuk label yang unik. Dipakai
-        # sebagai jaring pengaman auto-isi `asset_code`: template menaruh rumus
-        # yang mengisi kode dari kategori terpilih, tetapi rumus baru punya
-        # nilai setelah berkasnya dibuka & disimpan di aplikasi spreadsheet —
-        # dan jalur CSV tak punya rumus sama sekali. Label ganda sengaja
-        # DILEWATI: menebak salah satu dari dua kode akan mencatat kode barang
-        # yang keliru, jauh lebih berbahaya daripada meminta operator mengetik.
+        # Lengkapi kolom yang kosong dari katalog, termasuk pada template
+        # tanpa makro. Nama dengan beberapa kode perlu diisi kodenya.
         _hitung_label = {}
         for cat in categories:
             lab = str(cat.get("label") or "").strip()
@@ -287,7 +299,7 @@ async def import_assets(request: Request, file: UploadFile = File(...), force_up
             if lab and kode and _hitung_label.get(lab) == 1:
                 label_ke_kode[lab] = kode
 
-        # Cadangan bila spreadsheet belum menghitung rumus, juga berlaku untuk CSV.
+        # Kolom gabungan lama tetap dibaca untuk template yang sudah beredar.
         for row in rows:
             kode = str(row.get("asset_code") or "").strip()
             kategori = str(row.get("category") or "").strip()
@@ -328,18 +340,18 @@ async def import_assets(request: Request, file: UploadFile = File(...), force_up
             file_key = (asset_code, nup)
             if file_key in seen_keys and asset_code:
                 prev_row = seen_keys[file_key]
-                all_errors.append(f"Baris {data_start_row + idx}: Data ganda dalam file - Kode Aset '{asset_code}' + NUP '{nup}' sudah ada di Baris {prev_row}")
+                all_errors.append(f"Baris {baris_file(idx)}: Data ganda dalam file - Kode Aset '{asset_code}' + NUP '{nup}' sudah ada di Baris {prev_row}")
             elif asset_code:
-                seen_keys[file_key] = data_start_row + idx
+                seen_keys[file_key] = baris_file(idx)
             
             # Check Kode Register duplicate within file
             if kode_register:
                 kr_key = ("kr", kode_register)
                 if kr_key in seen_keys:
                     prev_row = seen_keys[kr_key]
-                    all_errors.append(f"Baris {data_start_row + idx}: Data ganda dalam file - Kode Register '{kode_register}' sudah ada di Baris {prev_row}")
+                    all_errors.append(f"Baris {baris_file(idx)}: Data ganda dalam file - Kode Register '{kode_register}' sudah ada di Baris {prev_row}")
                 else:
-                    seen_keys[kr_key] = data_start_row + idx
+                    seen_keys[kr_key] = baris_file(idx)
         
         # Kolom tanggal dibaca & DINORMALKAN sebelum validasi baris. Sebelum
         # ini tak ada pemeriksaan tanggal sama sekali — sel bertipe tanggal
@@ -349,10 +361,10 @@ async def import_assets(request: Request, file: UploadFile = File(...), force_up
         # MEMBATALKAN seluruh impor (lihat gerbang `all_errors` di bawah),
         # jadi tak ada tanggal salah yang menyelinap ke pembukuan.
         for idx, row in enumerate(rows):
-            all_errors.extend(normalkan_tanggal_baris(row, data_start_row + idx))
+            all_errors.extend(normalkan_tanggal_baris(row, baris_file(idx)))
 
         for idx, row in enumerate(rows):
-            row_errors = validate_import_row(row, valid_categories, data_start_row + idx, category_map)
+            row_errors = validate_import_row(row, valid_categories, baris_file(idx), category_map)
             all_errors.extend(row_errors)
             # Validasi SEMUA desain sebelum satu baris pun ditulis. Satu ikon
             # rusak tidak boleh baru ditemukan setelah separuh impor tersimpan.
@@ -360,13 +372,13 @@ async def import_assets(request: Request, file: UploadFile = File(...), force_up
             try:
                 await bersihkan_marker_doc(row)
             except HTTPException as exc:
-                all_errors.append(f"Baris {data_start_row + idx}: {exc.detail}")
+                all_errors.append(f"Baris {baris_file(idx)}: {exc.detail}")
             
             # Check for duplicates within existing data in this activity
             asset_code = str(row.get('asset_code', '')).strip()
             nup = str(row.get('NUP', '')).strip()
             if (asset_code, nup) in existing_asset_keys:
-                all_errors.append(f"Baris {data_start_row + idx}: Kode Barang '{asset_code}' dan NUP '{nup}' sudah ada dalam kegiatan ini. Data duplikat akan ditolak.")
+                all_errors.append(f"Baris {baris_file(idx)}: Kode Barang '{asset_code}' dan NUP '{nup}' sudah ada dalam kegiatan ini. Data duplikat akan ditolak.")
         
         # If any errors, reject ALL data
         if all_errors:
@@ -388,7 +400,7 @@ async def import_assets(request: Request, file: UploadFile = File(...), force_up
             existing = existing_map.get((asset_code, nup))
             if existing:
                 duplicates.append({
-                    "row": data_start_row + idx,
+                    "row": baris_file(idx),
                     "asset_code": asset_code,
                     "asset_name": row.get('asset_name', ''),
                     "existing_name": existing.get('asset_name', '')

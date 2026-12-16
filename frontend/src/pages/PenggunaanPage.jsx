@@ -95,6 +95,19 @@ const WARNA_STATUS_HENTI = {
   digunakan_kembali: WARNA_CHIP.emerald,
 };
 
+const nomorPegawai = (n) => {
+  const teks = String(n || "").normalize("NFKC").trim();
+  return /^[0-9.\s\u200b-]+$/u.test(teks) ? teks.replace(/[.\s\u200b-]/gu, "") : teks;
+};
+const saranPenerima = (pegawai, pihak) => {
+  if (!pihak?.nip || pihak.pegawai_id) return null;
+  const nomor = nomorPegawai(pihak.nip);
+  if (!nomor) return null;
+  const cocok = (pegawai || []).filter(p => nomorPegawai(p.nip) === nomor);
+  if (cocok.length !== 1 || (cocok[0].status || "aktif").trim().toLowerCase() !== "aktif") return null;
+  return cocok[0].nama !== pihak.nama || cocok[0].nip !== pihak.nip ? cocok[0] : null;
+};
+
 export default function PenggunaanPage({ user, onBack }) {
   const isAdmin = user?.role === "admin";
   const lingkupBaca = JSON.stringify([user?.id, String(user?.kode_satker || "").trim() || getSatkerAktif()]);
@@ -327,13 +340,23 @@ export default function PenggunaanPage({ user, onBack }) {
     }).catch(() => {});
   }, []);
 
+  const calonPenerima = bolehSppbmn && formBast?.sertakan_sppbmn
+    ? saranPenerima(pegawaiList, formBast.pihak_kedua) : null;
+
+  const formulirTerbuka = Boolean(formBast);
+  // Muat ulang ketika formulir dibuka, termasuk setelah koreksi di Master Pegawai.
+  useEffect(() => {
+    if (!formulirTerbuka) return undefined;
+    let berlaku = true;
+    setPegawaiList(null);
+    axios.get(`${API}/pegawai`).then((r) => {
+      if (berlaku) setPegawaiList(r.data?.items || []);
+    }).catch(() => { if (berlaku) setPegawaiList([]); });
+    return () => { berlaku = false; };
+  }, [formulirTerbuka, lingkupBaca]);
+
   const bukaBast = () => {
     const p = detail?.pemegang || {};
-    if (pegawaiList === null) {
-      axios.get(`${API}/pegawai`)
-        .then((r) => setPegawaiList(r.data?.items || []))
-        .catch(() => setPegawaiList([]));
-    }
     // Bawaan saklar nilai = KEBIJAKAN satker, supaya yang terlihat di layar
     // sama dengan yang nanti tercetak (form tak perlu menebak).
     axios.get(`${API}/kebijakan-dokumen`)
@@ -489,7 +512,6 @@ export default function PenggunaanPage({ user, onBack }) {
   // membetulkan isinya, memilih mode (mengubah/mencabut) dan wajib beralasan.
   const bukaRevisiBast = (b) => {
     setRiwayatBast(null);
-    if (pegawaiList === null) axios.get(`${API}/pegawai`).then(r => setPegawaiList(r.data?.items || [])).catch(() => setPegawaiList([]));
     axios.get(`${API}/kebijakan-dokumen`)
       .then((r) => setFormBast((f) => (f
         ? { ...f, tampilkan_nilai: r.data?.tampilkan_nilai !== false } : f)))
@@ -2558,6 +2580,15 @@ export default function PenggunaanPage({ user, onBack }) {
                   <div className="flex min-w-0 items-start gap-2"><div className="min-w-0 flex-1"><PilihPegawaiBast daftar={pegawaiList || []} value={formBast.pihak_kedua.pegawai_id}
                     pihak={formBast.pihak_kedua} label="Pegawai pihak kedua" testId="bast-penerima-pegawai" onPilih={p => setFormBast(f => ({ ...f, pihak_kedua: pihakDariPegawai(p) }))} /></div>
                     <button type="button" title="Tap kartu pegawai (e-KTP/NFC)" aria-label="Pilih pihak kedua dari kartu pegawai" onClick={() => setKartuTapUntuk("pihak_kedua")} className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-input bg-card hover:bg-accent" data-testid="bast-penerima-tap-kartu"><IdCard className="h-4 w-4 text-blue-600" /></button></div>
+                  {calonPenerima && (
+                    <div className="my-2 rounded-lg bg-amber-500/10 p-3 text-sm" data-testid="bast-saran-master">
+                      <p>NIP/NIK ini terdaftar atas nama <b>{calonPenerima.nama}</b>. Periksa sebelum menautkan.</p>
+                      <Button type="button" size="sm" variant="outline" className="mt-2"
+                        onClick={() => setFormBast(f => ({ ...f, pihak_kedua: pihakDariPegawai(calonPenerima) }))}>
+                        Gunakan identitas Master Pegawai
+                      </Button>
+                    </div>
+                  )}
                   {!formBast.pihak_kedua.pegawai_id && <Input value={formBast.pihak_kedua.nama}
                     placeholder="Nama pihak di luar master / identitas dokumen"
                     className="flex-1 min-w-0"

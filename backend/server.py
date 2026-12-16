@@ -227,6 +227,8 @@ async def startup_event():
     start_observability(app)
     await create_indexes()
     await jalankan_backfill_startup()
+    from citra_worker import start_citra
+    start_citra()
     # Start cross-worker WebSocket event bus (capped collection + tailable cursor)
     try:
         from routes.websocket import start_event_bus
@@ -298,7 +300,8 @@ async def shutdown_event():
     # berjalan sengaja dibiarkan: membatalkannya di tengah jalan adalah
     # keputusan integritas data, bukan kebersihan shutdown (lihat
     # `stop_backup_scheduler`).
-    for _modul, _fn in (("jobs", "stop_job_maintenance"),
+    for _modul, _fn in (("citra_worker", "stop_citra"),
+                        ("jobs", "stop_job_maintenance"),
                         ("webp_converter", "stop_webp_converter"),
                         ("routes.backup", "stop_backup_scheduler")):
         try:

@@ -1,15 +1,15 @@
 // Kelola LAPISAN EKSISTING — dialog admin di halaman Hierarki Spasial.
 //
 // Citra: pilih berkas GeoTIFF → lokasi, batas, dan zoom terbaca otomatis →
-// peramban memotongnya jadi ubin WGS84/Web Mercator dan mengunggahnya.
+// unggahan bertahap, server membuat ubin Web Mercator.
 // Gambar: titik/garis/area yang digambar langsung di peta (EditorGambarPeta).
 // Urutan: tombol naik/turun per jenis; gambar selalu di atas citra.
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import axios from "axios";
 import { toast } from "sonner";
 import {
   ChevronDown, ChevronUp, Image as IkonGambar, Loader2, PenLine, Pencil, Plus, Satellite,
-  Trash2, Upload,
+  Trash2, Upload, Download, Pause, Play,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,6 +19,9 @@ import {
 } from "@/components/ui/dialog";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { formatTanggalCitra, lupakanDaftarCitra } from "@/lib/lapisanCitra";
+
+import { authMediaUrl } from "@/lib/mediaUrl";
+import { amatiCitra, statusCitra, mulaiCitra, lanjutCitra, jedaCitra, lupakanTugas } from "@/lib/unggah-citra";
 
 const EditorGambarPeta = lazy(() => import("./EditorGambarPeta"));
 
@@ -36,13 +39,36 @@ function bodyUbah(l, ubah = {}) {
   return { ...dasar, ...ubah, version: l.version };
 }
 
-function BarisLapisan({ l, pertama, terakhir, onNaik, onTurun, onAktif, onUbah, onHapus }) {
+function infoLapisan(l, progres) {
+  if (l.jenis === "gambar") return `${(l.fitur || []).length} objek`;
+  const t = l.transfer;
+  if (l.status !== "memproses") {
+    return `${formatTanggalCitra(l.tanggal_rekam)} · ${ukuranMb(t?.ukuran || l.ukuran_byte || 0)} MB`;
+  }
+  if (t?.fase === "unggah") {
+    const posisi = progres?.id === l.id && progres.fase !== "periksa" ? Math.max(t.offset, progres.posisi) : t.offset;
+    return `${ukuranMb(posisi)} / ${ukuranMb(t.ukuran)} MB tersimpan`;
+  }
+  if (t?.fase === "gagal") return t.pesan || "Pengolahan terhenti";
+  if (t?.fase === "antre") return "Menunggu pengolahan server";
+  if (t?.fase === "proses") return t.total ? `Mengolah ${t.lewat} / ${t.total} ubin` : "Membaca GeoTIFF…";
+  return "Unggahan lama belum selesai";
+}
+
+function BarisLapisan({ l, pertama, terakhir, onNaik, onTurun, onAktif, onUbah, onHapus, onLanjut, progres }) {
   const memproses = l.jenis === "citra" && l.status === "memproses";
-  const info = l.jenis === "citra"
-    ? (memproses ? "Unggahan belum selesai" : `${formatTanggalCitra(l.tanggal_rekam)} · ${ukuranMb(l.ukuran_byte || 0)} MB`)
-    : `${(l.fitur || []).length} objek`;
+  const sumberAda = l.transfer && !l.transfer.sumber_dihapus;
+  const format = l.jenis === "gambar" ? "GeoJSON" : sumberAda ? "GeoTIFF" : "ZIP ubin XYZ";
+  const batasUnduh = sumberAda && l.transfer.sumber_hapus_setelah;
+  const judulUnduh = batasUnduh
+    ? `Unduh GeoTIFF asli hingga ${new Date(batasUnduh).toLocaleString("id-ID")}`
+    : `Unduh ${format}`;
+  const sedang = progres?.id === l.id;
+  const proses = l.transfer?.fase === "proses";
+  const cobaLagi = l.transfer?.fase === "gagal";
+  const bolehLanjut = l.transfer?.fase === "unggah" && l.transfer.bisa_lanjut;
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-border px-2 py-1.5" data-testid={`lapisan-${l.id}`}>
+    <div className="flex flex-wrap items-center gap-1 sm:gap-2 rounded-lg border border-border px-2 py-2" data-testid={`lapisan-${l.id}`}>
       <div className="flex flex-col">
         <button type="button" onClick={onNaik} disabled={pertama} aria-label={`Naikkan ${l.nama}`}
           className="min-w-0 min-h-0 w-8 h-6 sm:w-6 sm:h-5 flex items-center justify-center rounded hover:bg-muted disabled:opacity-30"
@@ -51,10 +77,23 @@ function BarisLapisan({ l, pertama, terakhir, onNaik, onTurun, onAktif, onUbah, 
           className="min-w-0 min-h-0 w-8 h-6 sm:w-6 sm:h-5 flex items-center justify-center rounded hover:bg-muted disabled:opacity-30"
           data-testid={`lapisan-turun-${l.id}`}><ChevronDown className="w-4 h-4" /></button>
       </div>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-[6rem] flex-1">
         <div className="text-sm font-medium truncate">{l.nama}</div>
-        <div className={`text-xs truncate ${memproses ? "text-amber-600" : "text-muted-foreground"}`}>{info}</div>
+        <div className={`text-xs break-words ${memproses ? "text-amber-600" : "text-muted-foreground"}`}>{infoLapisan(l, progres)}</div>
       </div>
+      {l.bisa_ubah && !memproses && (
+        <Button variant="ghost" size="icon" asChild>
+          <a href={authMediaUrl(`${API}/peta-lapisan/${l.id}/unduh`)} download
+            referrerPolicy="no-referrer" aria-label={`Unduh ${l.nama} (${format})`} title={judulUnduh}>
+            <Download className="w-4 h-4" />
+          </a>
+        </Button>
+      )}
+      {l.bisa_ubah && (cobaLagi || (bolehLanjut && !sedang)) && (
+        <Button size="sm" variant="outline" onClick={() => onLanjut(l)} disabled={!cobaLagi && !!progres}>
+          {cobaLagi ? "Proses ulang" : "Lanjutkan"}
+        </Button>
+      )}
       {!memproses && (
         <Switch className="min-w-0 min-h-0" checked={!!l.aktif} onCheckedChange={onAktif} disabled={!l.bisa_ubah}
           aria-label={l.aktif ? `Sembunyikan ${l.nama}` : `Tampilkan ${l.nama}`} data-testid={`lapisan-aktif-${l.id}`} />
@@ -65,7 +104,7 @@ function BarisLapisan({ l, pertama, terakhir, onNaik, onTurun, onAktif, onUbah, 
         </Button>
       )}
       {l.bisa_ubah && (
-        <Button variant="ghost" size="icon" onClick={onHapus} aria-label={`Hapus ${l.nama}`} data-testid={`lapisan-hapus-${l.id}`}>
+        <Button variant="ghost" size="icon" onClick={onHapus} disabled={proses || (sedang && progres.fase !== "jeda")} aria-label={`Hapus ${l.nama}`} data-testid={`lapisan-hapus-${l.id}`}>
           <Trash2 className="w-4 h-4 text-red-600" />
         </Button>
       )}
@@ -83,7 +122,7 @@ function Bagian({ judul, ikon: Ikon, daftar, kosong, onPindah, ...aksi }) {
       {daftar.length === 0 && <p className="text-xs text-muted-foreground px-1">{kosong}</p>}
       {daftar.map((l, i) => (
         <BarisLapisan key={l.id} l={l} pertama={i === 0} terakhir={i === daftar.length - 1}
-          onNaik={() => onPindah(daftar, i, -1)} onTurun={() => onPindah(daftar, i, 1)}
+          onLanjut={aksi.onLanjut} progres={aksi.progres} onNaik={() => onPindah(daftar, i, -1)} onTurun={() => onPindah(daftar, i, 1)}
           onAktif={(v) => aksi.onAktif(l, v)} onUbah={() => aksi.onUbah(l)} onHapus={() => aksi.onHapus(l)} />
       ))}
     </section>
@@ -95,35 +134,46 @@ export default function LapisanEksistingDialog({ onClose }) {
   const [memuat, setMemuat] = useState(true);
   const [form, setForm] = useState(null);        // {mode: "citra"|"ubah"|"gambar", ...}
   const [sibuk, setSibuk] = useState(false);
-  const [progres, setProgres] = useState(null);  // {selesai, total}
+  const progres = useSyncExternalStore(amatiCitra, statusCitra);
   const [editor, setEditor] = useState(null);    // lapisan gambar yang dibuka
   const sumberRef = useRef(null);
-  const sinyalRef = useRef({ batal: false });
+  const lanjutRef = useRef(null);
   const fileRef = useRef(null);
   const { confirm, confirmDialog } = useConfirm();
 
-  const muat = useCallback(async () => {
-    setMemuat(true);
+  const nomorMuat = useRef(0);
+  const muat = useCallback(async (senyap = false, hanyaCitra = false) => {
+    const nomor = ++nomorMuat.current;
+    if (!senyap) setMemuat(true);
     try {
-      const r = await axios.get(`${API}/peta-lapisan`);
-      setDaftar(Array.isArray(r.data?.items) ? r.data.items : []);
+      const r = await axios.get(`${API}/peta-lapisan${hanyaCitra ? "?hanya_citra=true" : ""}`);
+      if (nomor !== nomorMuat.current) return;
+      const items = Array.isArray(r.data?.items) ? r.data.items : [];
+      if (hanyaCitra) {
+        setDaftar((lama) => [...lama.filter((l) => l.jenis === "gambar"), ...items]);
+      } else {
+        setDaftar(items);
+      }
+      lupakanDaftarCitra();
     } catch (e) {
-      toast.error(e?.response?.data?.detail || "Daftar lapisan gagal dimuat");
+      if (!senyap) toast.error(e?.response?.data?.detail || "Daftar lapisan gagal dimuat");
     } finally {
-      setMemuat(false);
+      if (nomor === nomorMuat.current) setMemuat(false);
     }
   }, []);
-  useEffect(() => { muat(); }, [muat]);
-
-  // Jangan biarkan tab tertutup di tengah unggahan.
+  useEffect(() => { muat(!!progres?.id); }, [muat, progres?.id]);
+  const mengolah = daftar.some((l) => ["antre", "proses"].includes(l.transfer?.fase));
   useEffect(() => {
-    if (!progres) return undefined;
-    const tahan = (e) => { e.preventDefault(); e.returnValue = ""; };
-    window.addEventListener("beforeunload", tahan);
-    return () => window.removeEventListener("beforeunload", tahan);
-  }, [progres]);
-
-  useEffect(() => () => { sumberRef.current?.tutup?.(); }, []);
+    if (!mengolah) return undefined;
+    let terhenti = false;
+    let timer;
+    const perbarui = async () => {
+      if (!document.hidden) await muat(true, true);
+      if (!terhenti) timer = setTimeout(perbarui, 6000);
+    };
+    timer = setTimeout(perbarui, 6000);
+    return () => { terhenti = true; clearTimeout(timer); };
+  }, [mengolah, muat]);
 
   const urut = (jenis) => daftar.filter((l) => l.jenis === jenis).sort((a, b) => (b.urutan || 0) - (a.urutan || 0));
   const citra = urut("citra");
@@ -159,6 +209,7 @@ export default function LapisanEksistingDialog({ onClose }) {
     if (!ok) return;
     try {
       await axios.delete(`${API}/peta-lapisan/${l.id}`);
+      lupakanTugas(l.id);
       toast.success("Lapisan dihapus");
       selesaiUbah();
     } catch (e) {
@@ -173,68 +224,64 @@ export default function LapisanEksistingDialog({ onClose }) {
   };
 
   // ── Unggah citra ──────────────────────────────────────────────────────────
-  const pilihBerkas = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
+  const baca = async (file, handle = null) => {
     if (!file) return;
+    const lanjut = lanjutRef.current;
+    lanjutRef.current = null;
+    if (lanjut) {
+      mulaiCitra(file, handle, lanjut);
+      return;
+    }
     setForm({ mode: "citra", membaca: true, namaBerkas: file.name });
     try {
       const { bukaGeoTiff } = await import("@/lib/ubinCitra");
-      sumberRef.current?.tutup?.();
       const s = await bukaGeoTiff(file);
-      sumberRef.current = s;
+      sumberRef.current = { file, handle };
       setForm({ mode: "citra", namaBerkas: file.name, nama: namaDariBerkas(file.name),
-        tanggal_rekam: s.tanggal || hariIni(), sumber: "", rencana: s.rencana,
-        luas: { lebarKm: s.lebar * s.meterPerPiksel / 1000, tinggiKm: s.tinggi * s.meterPerPiksel / 1000 },
-        resolusiCm: s.meterPerPiksel * 100 });
+        tanggal_rekam: s?.tanggal || hariIni(), sumber: "", pratinjau: s, ukuran: file.size });
     } catch (err) {
       setForm(null);
       toast.error(err?.message || "Berkas tidak bisa dibaca");
     }
   };
 
-  const mulaiUnggah = async () => {
-    const s = sumberRef.current;
-    if (!s || !form?.nama?.trim()) { toast.error("Nama citra wajib diisi"); return; }
-    setSibuk(true);
-    sinyalRef.current = { batal: false };
-    let id = null;
+  const pilihBerkas = async (lanjut = null) => {
+    lanjutRef.current = lanjut;
+    if (window.showOpenFilePicker) {
+      try {
+        const [handle] = await window.showOpenFilePicker({
+          types: [{ description: "GeoTIFF", accept: { "image/tiff": [".tif", ".tiff"] } }],
+        });
+        await baca(await handle.getFile(), handle);
+        return;
+      } catch (err) {
+        if (err.name === "AbortError") return;
+      }
+    }
+    fileRef.current?.click();
+  };
+
+  const mulaiUnggah = () => {
+    if (!form?.nama?.trim() || !form.tanggal_rekam) {
+      toast.error("Isi nama dan tanggal rekam citra.");
+      return;
+    }
+    const { file, handle } = sumberRef.current;
+    mulaiCitra(file, handle, { nama: form.nama.trim(), tanggal_rekam: form.tanggal_rekam, sumber: form.sumber });
+    sumberRef.current = null;
+    setForm(null);
+  };
+
+  const lanjut = async (l) => {
+    if (l.transfer.fase === "unggah") {
+      await pilihBerkas({ id: l.id, nama: l.nama, ukuran: l.transfer.ukuran });
+      return;
+    }
     try {
-      const { pilihFormatUbin, potongCitra } = await import("@/lib/ubinCitra");
-      const format = await pilihFormatUbin();
-      const { zmin, zmaks } = s.rencana;
-      const r = await axios.post(`${API}/peta-lapisan`, {
-        jenis: "citra", nama: form.nama.trim(), tanggal_rekam: form.tanggal_rekam, sumber: form.sumber,
-        batas: s.batas, zoom_min: zmin, zoom_maks: zmaks, format, crs_asal: s.crs.label,
-      });
-      id = r.data.id;
-      setProgres({ selesai: 0, total: s.rencana.jumlah });
-      const kirim = async (isi) => {
-        for (let coba = 1; ; coba += 1) {
-          const fd = new FormData();
-          isi.forEach(({ nama, blob }) => fd.append("files", blob, nama));
-          try {
-            await axios.post(`${API}/peta-lapisan/${id}/ubin`, fd, { timeout: 120000 });
-            return;
-          } catch (err) {
-            const status = err?.response?.status;
-            if (coba >= 3 || (status && status < 500)) throw err;
-            await new Promise((ok) => setTimeout(ok, 1500 * coba));
-          }
-        }
-      };
-      await potongCitra(s, { zmin, zmaks, format, kirim, sinyal: sinyalRef.current, onProgres: setProgres });
-      await axios.post(`${API}/peta-lapisan/${id}/selesai`);
-      toast.success("Citra siap tampil di peta");
-      setForm(null);
-      sumberRef.current?.tutup?.(); sumberRef.current = null;
+      await axios.post(`${API}/peta-lapisan/${l.id}/proses`);
+      muat(true);
     } catch (err) {
-      if (id) await axios.delete(`${API}/peta-lapisan/${id}`).catch(() => {});
-      toast.error(sinyalRef.current.batal ? "Unggahan dibatalkan"
-        : (err?.response?.data?.detail || err?.message || "Unggahan gagal"));
-    } finally {
-      setSibuk(false); setProgres(null);
-      selesaiUbah();
+      toast.error(err.response?.data?.detail || "Gagal memulai pengolahan");
     }
   };
 
@@ -269,28 +316,50 @@ export default function LapisanEksistingDialog({ onClose }) {
   };
 
   const isi = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const persen = progres?.total ? Math.min(100, Math.round(progres.selesai / progres.total * 100)) : 0;
+  const persen = progres?.ukuran ? Math.floor(progres.posisi / progres.ukuran * 100) : 0;
 
   return (
     <>
       {/* Dialog disembunyikan selama editor terbuka: dialog modal menahan
           klik di luar isinya, padahal editor berada di luar dialog. */}
-      <Dialog open={!editor} onOpenChange={(v) => { if (!v && !progres && !editor) onClose?.(); }}>
+      <Dialog open={!editor} onOpenChange={(v) => { if (!v && !editor) onClose?.(); }}>
         {confirmDialog}
-        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto" data-testid="lapisan-eksisting-dialog">
+        <DialogContent className="max-w-2xl max-h-[90dvh] overflow-y-auto" data-testid="lapisan-eksisting-dialog">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2"><Satellite className="w-5 h-5 text-amber-600" /> Lapisan Eksisting</DialogTitle>
             <DialogDescription>Citra dan gambar kondisi lapangan terbaru di atas peta.</DialogDescription>
           </DialogHeader>
-          <input ref={fileRef} type="file" accept=".tif,.tiff,image/tiff" className="hidden" onChange={pilihBerkas}
+          <input ref={fileRef} type="file" accept=".tif,.tiff,image/tiff" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; baca(file); }}
             data-testid="lapisan-berkas" />
+
+          {progres && (
+            <div className="space-y-2 rounded-lg bg-muted p-3 text-sm" data-testid="progres-unggah">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong className="min-w-0 truncate">{progres.nama}</strong>
+                {progres.fase === "jeda"
+                  ? <div className="flex flex-wrap gap-1">
+                      <Button size="sm" onClick={() => { if (!lanjutCitra()) pilihBerkas(progres); }}>
+                        <Play className="mr-1 h-4 w-4" /> Lanjutkan
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => pilihBerkas(progres)}>Pilih ulang</Button>
+                      <Button size="sm" variant="ghost" onClick={() => lupakanTugas(progres.id)}>Tutup</Button>
+                    </div>
+                  : <Button size="sm" variant="outline" onClick={jedaCitra}>
+                      <Pause className="mr-1 h-4 w-4" /> Jeda
+                    </Button>}
+              </div>
+              <progress aria-label="Progres citra" className="block w-full h-2 accent-teal-600" value={persen} max={100} />
+              <p className="text-xs" role="status">{progres.pesan ||
+                `${progres.fase === "periksa" ? "Memeriksa berkas" : "Mengunggah"} ${persen}% · Dialog boleh ditutup.`}</p>
+            </div>
+          )}
 
           {!form && (memuat
             ? <div className="py-6 flex justify-center"><Loader2 className="w-5 h-5 animate-spin" /></div>
             : <div className="space-y-4">
                 <Bagian judul="Gambar" ikon={PenLine} daftar={gambar} kosong="Belum ada gambar."
                   onPindah={pindah} onAktif={aturAktif} onUbah={ubah} onHapus={hapus} />
-                <Bagian judul="Citra" ikon={IkonGambar} daftar={citra} kosong="Belum ada citra."
+                <Bagian judul="Citra" ikon={IkonGambar} daftar={citra} progres={progres} onLanjut={lanjut} kosong="Belum ada citra."
                   onPindah={pindah} onAktif={aturAktif} onUbah={ubah} onHapus={hapus} />
               </div>)}
 
@@ -301,32 +370,25 @@ export default function LapisanEksistingDialog({ onClose }) {
                 ? <div className="flex items-center gap-2 text-sm"><Loader2 className="w-4 h-4 animate-spin" /> Membaca lokasi citra…</div>
                 : <>
                     <div className="rounded-lg bg-muted px-3 py-2 text-xs space-y-0.5" data-testid="ringkasan-citra">
-                      <div>Lokasi terbaca otomatis · ±{form.luas.lebarKm.toFixed(1)} × {form.luas.tinggiKm.toFixed(1)} km</div>
-                      <div>Resolusi ±{form.resolusiCm.toFixed(1)} cm · zoom {form.rencana.zmin}–{form.rencana.zmaks}
-                        · {form.rencana.jumlah.toLocaleString("id-ID")} ubin</div>
+                      <div>{ukuranMb(form.ukuran)} MB {form.pratinjau &&
+                        `· ${form.pratinjau.lebar} × ${form.pratinjau.tinggi} px · ±${(form.pratinjau.meterPerPiksel * 100).toFixed(1)} cm/px`}</div>
+                      <div>Biarkan tab terbuka sampai berkas terkirim. Server lalu mengolah lokasi dan ubin secara otomatis.</div>
+                      <div>Berkas asli bisa diunduh selama 24 jam setelah citra siap. Setelah itu tersedia ZIP ubin.</div>
                     </div>
-                    <Input value={form.nama} onChange={isi("nama")} placeholder="Nama citra" disabled={sibuk} data-testid="citra-nama" />
+                    <Input maxLength={120} value={form.nama} onChange={isi("nama")} placeholder="Nama citra" disabled={sibuk} data-testid="citra-nama" />
                     <div className="grid grid-cols-2 gap-2">
                       <Input type="date" value={form.tanggal_rekam} onChange={isi("tanggal_rekam")} disabled={sibuk}
                         aria-label="Tanggal rekam" data-testid="citra-tanggal" />
-                      <Input value={form.sumber} onChange={isi("sumber")} placeholder="Sumber (opsional)" disabled={sibuk}
+                      <Input maxLength={120} value={form.sumber} onChange={isi("sumber")} placeholder="Sumber (opsional)" disabled={sibuk}
                         data-testid="citra-sumber" />
                     </div>
-                    {progres && (
-                      <div className="space-y-1" data-testid="progres-unggah">
-                        <div className="h-2 rounded bg-muted overflow-hidden">
-                          <div className="h-full bg-teal-600 transition-all" style={{ width: `${persen}%` }} />
-                        </div>
-                        <p className="text-xs text-muted-foreground">Memproses {persen}% — biarkan halaman ini terbuka.</p>
-                      </div>
-                    )}
                   </>}
             </div>
           )}
 
           {form?.mode === "ubah" && (
             <div className="space-y-2" data-testid="form-ubah-citra">
-              <Input value={form.nama} onChange={isi("nama")} placeholder="Nama citra" data-testid="ubah-nama" />
+              <Input maxLength={120} value={form.nama} onChange={isi("nama")} placeholder="Nama citra" data-testid="ubah-nama" />
               <div className="grid grid-cols-2 gap-2">
                 <Input type="date" value={form.tanggal_rekam} onChange={isi("tanggal_rekam")} aria-label="Tanggal rekam" />
                 <Input value={form.sumber} onChange={isi("sumber")} placeholder="Sumber" />
@@ -351,14 +413,14 @@ export default function LapisanEksistingDialog({ onClose }) {
                 <Button variant="outline" onClick={() => setForm({ mode: "gambar", nama: "" })} data-testid="lapisan-gambar-baru">
                   <Plus className="w-4 h-4 mr-1" /> Gambar baru
                 </Button>
-                <Button onClick={() => fileRef.current?.click()} data-testid="lapisan-unggah-citra">
+                <Button disabled={!!progres} onClick={() => pilihBerkas()} data-testid="lapisan-unggah-citra">
                   <Upload className="w-4 h-4 mr-1" /> Unggah citra
                 </Button>
               </>
             )}
             {form && (
-              <Button variant="outline" disabled={sibuk && !progres}
-                onClick={() => { if (progres) { sinyalRef.current.batal = true; } else setForm(null); }}
+              <Button variant="outline" disabled={sibuk || form.membaca}
+                onClick={() => { sumberRef.current = null; setForm(null); }}
                 data-testid="lapisan-batal">
                 Batal
               </Button>

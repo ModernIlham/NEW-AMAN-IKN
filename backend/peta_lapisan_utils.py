@@ -2,11 +2,7 @@
 
 Dua jenis lapisan menggambarkan kondisi lapangan terbaru di atas peta dasar OSM:
 
-- ``citra``  — foto udara (GeoTIFF drone/ortofoto). Peramban admin membaca
-  berkasnya, memproyeksikan ulang ke WGS84/Web Mercator, dan memotongnya jadi
-  ubin XYZ; server hanya MENYIMPAN ubin dan menyajikannya. Server 2 vCPU tanpa
-  GDAL (docs/ARSITEKTUR-SPASIAL-IOT.md §0 #9) — memotong citra besar di server
-  akan memakan CPU yang sama dengan yang melayani seluruh pengguna.
+- ``citra`` — GeoTIFF asli dan ubin XYZ. Proses latar ada di citra_worker.py.
 - ``gambar`` — titik, garis, dan area yang digambar langsung di peta, lengkap
   dengan gaya (warna, tebal, opasitas) dan label.
 

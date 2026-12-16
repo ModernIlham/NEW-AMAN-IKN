@@ -228,6 +228,23 @@ function InternalApp() {
     };
   }, [forceLogout]);
 
+  // Transfer tetap berjalan saat dialog atau halaman peta ditutup. Saat keluar,
+  // putuskan permintaan dan hanya pulihkan untuk pemilik pada satker yang sama.
+  useEffect(() => {
+    if (user?.role !== "admin") return undefined;
+    let aktif = true;
+    let modul;
+    import("./lib/unggah-citra").then((m) => {
+      if (!aktif) return;
+      modul = m;
+      return m.pulihkanCitra();
+    }).catch(() => { /* Pemulihan manual tetap tersedia di Lapisan Eksisting. */ });
+    return () => {
+      aktif = false;
+      modul?.putusSesiCitra();
+    };
+  }, [user?.id, user?.role, user?.kode_satker]);
+
   // Idle timeout: logout after IDLE_TIMEOUT_MS without interaction. Activity
   // is sampled cheaply (timestamp ref + a 1-minute check interval) instead of
   // resetting a timer on every mousemove.
@@ -236,7 +253,7 @@ function InternalApp() {
     if (!user) return;
     lastActivityRef.current = Date.now();
     const markActivity = () => { lastActivityRef.current = Date.now(); };
-    const events = ['mousedown', 'keydown', 'touchstart', 'scroll', 'mousemove'];
+    const events = ['mousedown', 'keydown', 'touchstart', 'scroll', 'mousemove', 'aman:citra-aktif'];
     events.forEach(evt => window.addEventListener(evt, markActivity, { passive: true }));
     const check = setInterval(() => {
       if (Date.now() - lastActivityRef.current >= IDLE_TIMEOUT_MS) {

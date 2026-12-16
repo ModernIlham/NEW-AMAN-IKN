@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 from pymongo.errors import DuplicateKeyError
 
+from identitas_bast import pegawai_satker
 from portal_auth import (email_normal, identitas_portal_hash,
                          pegawai_email_tunggal, pegawai_layak_portal)
 from portal_pemegang_utils import alias_identitas_aset, ikatan_sumber, teks
@@ -46,11 +47,13 @@ async def _segarkan_aset(asset, oleh):
         logger.warning("Notifikasi perubahan amanah tertunda; sumber database tetap berlaku")
 
 
-async def _pegawai(database, pihak, kode):
+async def _pegawai(database, pihak, kode, penunjukan=False):
     """FK eksplisit atau nomor identitas unik, tidak pernah menebak dari nama."""
     nip, pid = teks(pihak.get("nip")), teks(pihak.get("pegawai_id"))
     if not nip:
         return None, "Lengkapi identitas penerima di Master Pegawai dan BAST"
+    if penunjukan:
+        return (await pegawai_satker(database, kode, [pihak]))[0]
     query = {"kode_satker": kode, "nip": nip}
     rows = await database.pegawai.find(query, {"_id": 0}).limit(2).to_list(2)
     if len(rows) != 1:
@@ -71,10 +74,13 @@ async def siapkan_otomasi_bast(database, bast, assets):
     p2 = bast.get("pihak_kedua") or {}
     pjs = bast.get("penanggung_jawab_tambahan") or []
     resolved = {}
-    if aksi == "serah":
+    if aksi == "serah" and bast.get("sppbmn"):
+        orang = [p2, *pjs]
+        master = await pegawai_satker(database, kode, orang)
+        resolved = {id(p): hasil for p, hasil in zip(orang, master, strict=True)}
+    elif aksi == "serah":
         for pihak in [p2, *pjs]:
-            peg, alasan = await _pegawai(database, pihak, kode)
-            resolved[id(pihak)] = (peg, alasan)
+            resolved[id(pihak)] = await _pegawai(database, pihak, kode)
     items, used_aliases = [], set()
     for asset in assets:
         pihak = p2
@@ -174,7 +180,7 @@ async def _terapkan_item(database, bast, item, bukti, oleh):
     peg = None
     if item["aksi"] == "serah":
         pihak = dict(item["penerima"])
-        peg, alasan = await _pegawai(database, pihak, kode)
+        peg, alasan = await _pegawai(database, pihak, kode, bool(bast.get("sppbmn")))
         if not peg or peg["id"] != item["penerima"]["pegawai_id"]:
             raise HTTPException(409, alasan or "Identitas penerima berubah")
         # Email/status boleh diperbaiki setelah dokumen, namun akses tidak
