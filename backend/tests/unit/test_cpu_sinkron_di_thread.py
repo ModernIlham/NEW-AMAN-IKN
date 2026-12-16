@@ -352,7 +352,15 @@ class TestC28:
 
     def test_imports_py_lewat_thread(self):
         src = (ROUTES / "imports.py").read_text(encoding="utf-8")
-        assert "await asyncio.to_thread(parse_excel_content, content)" in src
+        assert any(
+            isinstance(node, ast.Await)
+            and isinstance(node.value, ast.Call)
+            and ast.unparse(node.value.func) == "asyncio.to_thread"
+            and node.value.args
+            and isinstance(node.value.args[0], ast.Name)
+            and node.value.args[0].id == "parse_excel_content"
+            for node in ast.walk(ast.parse(src))
+        )
 
     @pytest.mark.parametrize("berkas,helper", [
         ("siman.py", "_parse_siman_xlsx"),

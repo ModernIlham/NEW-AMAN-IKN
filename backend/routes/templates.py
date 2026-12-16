@@ -5,6 +5,7 @@ column widths, dropdown placement and 'Panduan' sheet are guaranteed to stay
 in sync. Adding a new column means appending a single dict — no off-by-one
 bugs are possible from drifting parallel arrays.
 """
+import asyncio
 import io
 import logging
 from pathlib import Path
@@ -277,6 +278,10 @@ async def _template_excel(makro=False):
     categories = await db.categories.find(
         {}, {"_id": 0, "label": 1, "kode_aset": 1}
     ).sort("kode_aset", 1).to_list(50000)
+    return await asyncio.to_thread(_rakit_template_excel, categories, makro)
+
+
+def _rakit_template_excel(categories, makro):
     pasangan = {}
     kode_per_nama = {}
     nama_ditampilkan = {}
