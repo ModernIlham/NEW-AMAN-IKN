@@ -924,3 +924,166 @@ def test_tautan_ttd_dua_pihak_saja_tanpa_kpb_saksi(dbx):
         return await rb._penanda_tangan_bast(_bast_dok(), USER)
     s = _jalan(skenario())
     assert len(s) == 2
+
+
+async def _penunjukan(dbx, **opsi):
+    await _seed_dasar(dbx)
+    await dbx.pegawai.insert_many([
+        {"id": "p1", "kode_satker": SATKER, "nama": "Rina Utama", "nip": "198001011999012001"},
+        {"id": "p2", "kode_satker": SATKER, "nama": "Budi Unit", "nip": "198001011999011001"},
+    ])
+    await dbx.pejabat.update_one({"id": "pj-1"}, {"$set": {"jenis_pelaksana": "plt", "sk_nomor": "SK-123"}})
+    data = dict(sertakan_sppbmn=True, nomor_sppbmn="SP-10", tujuan_sppbmn="Pelayanan & pengawasan",
+                dasar_sppbmn="Nota 123", tampilkan_nilai=False, surat_pernyataan=True,
+                pihak_kedua=rb.PihakIn(nama="Rina Utama", nip="198001011999012001"))
+    data.update(opsi)
+    return await _unwrap(rb.buat_bast)(_payload(**data), request=None, user=USER)
+
+
+@pytest.mark.parametrize("operasional", [True, False])
+def test_sppbmn_pejabat_beku_lampiran_dan_pembagian(dbx, operasional):
+    from bast_pasal import daftar_penyata
+    from sppbmn import peserta
+    from ttd_lembar_pernyataan import terapkan_lembar_pernyataan
+
+    async def skenario():
+        opsi = {}
+        if operasional:
+            await dbx.pejabat.insert_one({"id": "d", "nama": "Penyerah", "nip": "123",
+                "peran": ["pengelola_bmn_satker"], "kode_satker": SATKER})
+            opsi = dict(jenis="operasional_unit", penyerah_atas_nama_kpb=True,
+                        pihak_pertama=rb.PihakIn(nama="Penyerah", nip="123"),
+                        penanggung_jawab_tambahan=[rb.PjTambahanIn(nama="Budi Unit",
+                            nip="198001011999011001", unit_tempat_tugas="Pos A", asset_ids=["aset-1"])])
+        b = await _penunjukan(dbx, **opsi)
+        await dbx.pejabat.update_one({"id": "pj-1"}, {"$set": {"nama": "Pengganti Baru"}})
+        dasar = await rb._penanda_tangan_bast(b, USER)
+        penyata = daftar_penyata(b["jenis"], b["pihak_kedua"], b["pihak_pertama"],
+                                 b["penanggung_jawab_tambahan"], b["aset"])
+        daftar = peserta(b, terapkan_lembar_pernyataan(dasar, penyata), penyata)
+        return await rb.bast_pdf(b["id"], _user=SUPER), {s["nama"]: s["jumlah_ttd"] for s in daftar}
+
+    resp, wajib = _jalan(skenario())
+    assert 1 <= resp.halaman_kpb < resp.awal_sppbmn
+    assert resp.awal_sppbmn >= 3
+    teks = " ".join(_teks_pdf(resp).split())
+    surat = teks.split("SURAT PENUNJUKAN PENGGUNAAN BARANG MILIK NEGARA")[-1]
+    assert surat != teks and "SPPBMN" in surat and "SP-10" in surat and "BAST-01" in surat
+    assert "SK-123" in surat and "Nota 123" in surat and "Pelayanan & pengawasan" in surat
+    assert "Rina Utama" in surat and "Laptop Kerja" in surat and "15.000.000" not in surat
+    assert "Plt. Kuasa Pengguna Barang" in surat and "Ratna Pemilik Dokumen" in surat
+    assert "Pengganti Baru" not in teks and "Bambang Satker Lain" not in surat
+    assert "Yang Menerima" not in surat and "Yang Menyatakan" not in surat
+    assert wajib["Ratna Pemilik Dokumen"] == 2
+    if operasional:
+        assert "Budi Unit" in surat and "BMN nomor 1" in surat and "Pos A" in surat
+        assert wajib["Penyerah"] == wajib["Rina Utama"] == wajib["Budi Unit"] == 1
+    else:
+        assert wajib["Rina Utama"] == 2
+
+
+@pytest.mark.parametrize("opsi", [
+    {"jenis": "pengembalian"}, {"jenis": "lainnya"}, {"tanggal": "2025-12-31"},
+    {"pihak_kedua": rb.PihakIn(nama="Nama Berbeda", nip="198001011999012001")},
+    {"pihak_kedua": rb.PihakIn(nama="Ratna Pemilik Dokumen", nip="197001011990032001")},
+    {"pihak_pertama": rb.PihakIn(nama="Bambang Satker Lain", nip="196501011989031001")},
+    {"penyerah_atas_nama_kpb": True},
+])
+def test_sppbmn_tolak_sebelum_booking(dbx, opsi):
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as e:
+        _jalan(_penunjukan(dbx, booking_otomatis=True, nomor="", **opsi))
+    assert e.value.status_code == 400
+    assert not _jalan(dbx.bast_serah_terima.find_one({}))
+    assert not _jalan(dbx.surat.find_one({}))
+
+
+def test_sppbmn_batas_halaman_dan_sidik():
+    from fastapi import HTTPException
+    from portal_bast_validitas import sidik_isi_bast
+    from sppbmn import aturan_ttd, cek_posisi
+    kpb = {"nama": "KPB", "nip": "123", "signer_id": "A", "jumlah_ttd": 2}
+    pengguna = {"nama": "Pengguna", "nip": "456", "signer_id": "B", "jumlah_ttd": 1}
+    surat = {"kpb": kpb}
+    aturan = aturan_ttd(surat, [kpb, pengguna], 3, 5, 2)
+    cek_posisi(aturan, kpb, {"halaman": 2}, [{"halaman": 5}])
+    cek_posisi(aturan, pengguna, {"halaman": 1}, [])
+    for orang, h1, h2 in [(kpb, 1, 5), (kpb, 2, 2), (kpb, 3, 5), (kpb, 5, 5), (pengguna, 2, 4)]:
+        with pytest.raises(HTTPException):
+            cek_posisi(aturan, orang, {"halaman": h1}, [{"halaman": h2}])
+    assert sidik_isi_bast({}) == sidik_isi_bast({"sppbmn": None})
+    assert sidik_isi_bast({"sppbmn": surat}) != sidik_isi_bast({})
+
+
+def test_sppbmn_ttd_paket_banyak_halaman(dbx, monkeypatch):
+    import io
+    import gerbang_media
+    import routes.ttd as rt
+    import shared_utils as su
+    import tautan_pendek_utils as tp
+    import ttd_penautan as tpn
+    from pypdf import PdfReader
+    for mod in (rt, tp, tpn):
+        monkeypatch.setattr(mod, "db", dbx, raising=False)
+        monkeypatch.setattr(mod, "log_audit", _diam, raising=False)
+    berkas = {}
+
+    async def tulis(data, **kwargs):
+        berkas["dok"] = data
+        return "dok", {}
+
+    async def baca(fid):
+        return berkas[fid]
+
+    monkeypatch.setattr(gerbang_media, "tulis_media", tulis)
+    monkeypatch.setattr(su, "get_document_from_gridfs", baca)
+    monkeypatch.setattr(rt, "_link_ttd_pendek", _diam)
+
+    async def skenario():
+        tambahan = [{"id": f"aset-{i}", "asset_name": f"Komputer nomor {i}",
+                     "asset_code": "3100102001", "NUP": str(i)} for i in range(2, 61)]
+        await dbx.assets.insert_many(tambahan)
+        b = await _penunjukan(dbx, asset_ids=["aset-1"] + [t["id"] for t in tambahan],
+                              surat_pernyataan=False, nomor_sppbmn="")
+        hasil = await _unwrap(rb.kirim_bast_ke_ttd)(b["id"], user=USER)
+        return await dbx.signature_requests.find_one({"id": hasil["id"]})
+
+    sr = _jalan(skenario())
+    pdf = PdfReader(io.BytesIO(berkas["dok"]))
+    aturan = sr["sppbmn"]
+    assert aturan == sr["bast_otomasi_manifest"]["sppbmn"]
+    assert 1 < aturan["bast"] < aturan["awal"] < aturan["akhir"] == len(pdf.pages)
+    assert "Ratna Pemilik Dokumen" in pdf.pages[aturan["bast"] - 1].extract_text()
+    assert "SPPBMN" in pdf.pages[aturan["awal"] - 1].extract_text()
+    assert "Ratna Pemilik Dokumen" in pdf.pages[-1].extract_text()
+    assert [s["nip"] for s in sr["signers"] if s["signer_id"] == aturan["kpb_id"]] == ["197001011990032001"]
+
+
+@pytest.mark.parametrize("kasus", ["satker_lain", "pegawai_nonaktif", "kpb_ganda", "pj_sama", "pegawai_id_salah"])
+def test_sppbmn_otoritas_dan_identitas_tidak_ambigu(dbx, kasus):
+    from fastapi import HTTPException
+
+    async def skenario():
+        opsi = {}
+        if kasus == "satker_lain":
+            await dbx.assets.insert_one({"id": "asing", "kode_satker": "999999"})
+            opsi["asset_ids"] = ["aset-1", "asing"]
+        if kasus == "pegawai_nonaktif":
+            await dbx.pegawai.insert_one({"id": "x", "kode_satker": SATKER, "nama": "Mantan",
+                                          "nip": "1234", "status": "pensiun"})
+            opsi["pihak_kedua"] = rb.PihakIn(nama="Mantan", nip="1234")
+        if kasus == "kpb_ganda":
+            await dbx.pejabat.insert_one({"id": "lain", "kode_satker": SATKER, "nama": "Lain",
+                "nip": "451", "peran": ["kuasa_pengguna_barang"], "berlaku_mulai": "2026-01-01"})
+        if kasus == "pj_sama":
+            opsi.update(jenis="operasional_unit", penanggung_jawab_tambahan=[
+                rb.PjTambahanIn(nama="Rina Utama", nip="198001011999012001", asset_ids=["aset-1"])])
+        if kasus == "pegawai_id_salah":
+            opsi["pihak_kedua"] = rb.PihakIn(nama="Rina Utama", nip="198001011999012001", pegawai_id="p2")
+        await _penunjukan(dbx, booking_otomatis=True, nomor="", **opsi)
+
+    with pytest.raises(HTTPException) as e:
+        _jalan(skenario())
+    assert e.value.status_code == 400
+    assert not _jalan(dbx.surat.find_one({}))
+    assert not _jalan(dbx.bast_serah_terima.find_one({}))

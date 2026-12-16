@@ -40,6 +40,9 @@ def sidik_isi_bast(bast) -> str:
     """Identitas/isi dokumen dan tujuan per aset; abaikan status proyeksi runtime."""
     b = bast or {}
     isi = {k: b.get(k) for k in _ISI_BAST}
+    # Jangan mengubah sidik lama dengan menambahkan kunci bernilai null.
+    if b.get("sppbmn"):
+        isi["sppbmn"] = b["sppbmn"]
     isi["portal_items"] = [{k: item.get(k) for k in _ITEM_OTOMASI}
                             for item in (b.get("portal_otomasi") or {}).get("items", [])]
     # Foto dapat ditambah untuk dokumentasi tanpa mengubah naskah yang tidak
@@ -99,6 +102,12 @@ async def bekukan_manifest_bast(db, bast, sr_id):
                 "dok_sha256": hashlib.sha256(data).hexdigest(),
                 "wajib": [{**_identitas_signer(s), "jumlah_ttd": _jumlah_wajib(s)} for s in signers],
                 "dibekukan_pada": datetime.now(timezone.utc).isoformat()}
+    if b.get("sppbmn"):
+        from sppbmn import aturan_ttd
+        aturan = sr.get("sppbmn") or {}
+        if aturan != aturan_ttd(b["sppbmn"], signers, aturan.get("awal"), sr.get("dok_halaman"), aturan.get("bast")):
+            raise HTTPException(409, "Halaman atau penanda tangan SPPBMN tidak sesuai.")
+        manifest["sppbmn"] = aturan
     res = await db.signature_requests.update_one(
         {"id": sr_id, "dok_file_id": fid, "signers": signers,
          "status": sr.get("status"), "bast_otomasi_manifest": {"$exists": False}},
@@ -106,8 +115,8 @@ async def bekukan_manifest_bast(db, bast, sr_id):
     if not res.modified_count:
         terkini = await db.signature_requests.find_one({"id": sr_id}) or {}
         stored = terkini.get("bast_otomasi_manifest") or {}
-        if all(stored.get(k) == manifest[k] for k in
-               ("schema", "bast_sidik", "dok_file_id", "dok_sha256", "wajib")):
+        if all(stored.get(k) == manifest.get(k) for k in
+               ("schema", "bast_sidik", "dok_file_id", "dok_sha256", "wajib", "sppbmn")):
             return stored
         raise HTTPException(409, "Permintaan TTD berubah ketika manifest dibekukan")
     return manifest
@@ -219,6 +228,17 @@ async def evaluasi_bast_sah(db, bast) -> dict:
             or any(not sudah_terverifikasi(s) or not _teks(s.get("signature_file_id"))
                    or not _teks(s.get("hash")) for s in signers)):
         return _hasil(alasan="Seluruh peserta dan bukti pembubuhan belum tervalidasi")
+    if b.get("sppbmn"):
+        from sppbmn import aturan_ttd, cek_posisi
+        aturan = manifest.get("sppbmn") or {}
+        try:
+            if aturan != sr.get("sppbmn") or aturan != aturan_ttd(
+                    b["sppbmn"], signers, aturan.get("awal"), sr.get("dok_halaman"), aturan.get("bast")):
+                return _hasil(alasan="Data penunjukan KPB berubah")
+            for signer in signers:
+                cek_posisi(aturan, signer, signer.get("posisi_ttd"), signer.get("posisi_ttd_lain"))
+        except HTTPException as exc:
+            return _hasil(alasan=exc.detail)
     wajib = manifest.get("wajib") or []
     if not wajib:
         return _hasil(alasan="Manifest peserta wajib BAST kosong")
