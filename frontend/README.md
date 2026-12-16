@@ -65,6 +65,23 @@ src/
 └── index.css                   # TailwindCSS imports
 ```
 
+## Pemeriksaan kode
+
+Gunakan Node.js 22 mulai 22.22.2 dan Yarn Classic 1.22.22 dari folder `frontend`. CI memakai Node 22. Ultracite 8.3.2 memuat preset ESLint core, React dan Jest, kemudian aturan proyek untuk referensi, JSX dan React Hooks. Prettier juga mengurutkan kelas Tailwind. Stylelint memeriksa CSS.
+
+```sh
+yarn install --frozen-lockfile
+yarn ultracite doctor
+yarn ultracite fix src/lib/grafik-aset.js
+yarn ultracite check src/lib/grafik-aset.js
+yarn ultracite check
+yarn lint
+```
+
+`yarn lint` menjalankan pemeriksaan yang sudah digunakan CI. `yarn ultracite check` menjalankan seluruh preset dan melaporkan temuan lama juga. Gunakan nama lengkap ini karena `yarn check` adalah perintah bawaan Yarn Classic. Untuk migrasi bertahap, batasi `fix` ke berkas yang sedang dikerjakan, tinjau diff, lalu jalankan pengujian terkait. Beberapa perubahan otomatis API peramban memerlukan pengujian kompatibilitas dengan Jest 27 dan perangkat pengguna.
+
+Lihat [evaluasi WebP dan kontrak data dasbor](../docs/EVALUASI-WEBP-ANALITIK.md) untuk cara memeriksa kualitas gambar, lingkup dan presisi angka.
+
 ## Scripts
 
 ```bash
@@ -77,6 +94,7 @@ yarn test           # Run tests
 ## Environment
 
 File `.env`:
+
 ```env
 REACT_APP_BACKEND_URL=https://amanikn-inventarisasi.com
 ```

@@ -215,3 +215,90 @@ def test_jpeg_terpotong_ditolak_meski_pillow_global_permisif(monkeypatch, potong
     assert fk.verifikasi_foto(jpeg, hasil)
     # Helper tidak menyetel ulang global: thread milik modul lain tidak diubah.
     assert ImageFile.LOAD_TRUNCATED_IMAGES is True
+
+
+def test_label_dan_garis_tipis_identik_sampai_di_webp():
+    gambar = _detail()
+    sumber = _bita(gambar)
+    hasil = fk.enkode_webp(sumber)
+    assert fk.verifikasi_foto(sumber, hasil)
+    with Image.open(io.BytesIO(hasil)) as akhir:
+        assert akhir.tobytes() == gambar.tobytes()
+    # Kompresi ulang tidak boleh merusak satu garis walau RMS global kecil.
+    rusak = gambar.copy()
+    rusak.paste("white", (0, 0, 1, 30))
+    assert not fk.verifikasi_foto(hasil, _bita(rusak, "WEBP", lossless=True))
+
+
+def test_profil_rgb_dipertahankan_tanpa_membawa_exif():
+    from PIL import ImageCms
+    profil = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    exif = Image.Exif()
+    exif[315] = "Nama penguji"
+    data = _bita(_detail(), "JPEG", icc_profile=profil, exif=exif)
+    hasil = fk.enkode_webp(data)
+    with Image.open(io.BytesIO(hasil)) as img:
+        assert img.info["icc_profile"] == profil
+        assert not img.getexif()
+        assert not fk.verifikasi_foto(data, _bita(img, "WEBP", lossless=True))
+
+
+@pytest.mark.parametrize("mode,kunci", [("RGB", (50, 70, 90)), ("L", 70)])
+def test_transparansi_trns_tanpa_kanal_alfa_tetap_terlihat(mode, kunci):
+    gambar = Image.new(mode, (64, 64), kunci)
+    gambar.paste("white", (12, 8, 32, 32))
+    data = _bita(gambar, transparency=kunci)
+    hasil = fk.enkode_webp(data)
+    assert fk.verifikasi_foto(data, hasil)
+    with Image.open(io.BytesIO(hasil)) as img:
+        assert img.convert("RGBA").getpixel((0, 0))[3] == 0
+        assert img.convert("RGBA").getpixel((20, 20))[3] == 255
+
+
+def test_lokal_tidak_meratakan_animasi_atau_mengulang_webp():
+    gambar = _detail()
+    assert fk.enkode_webp(_bita(gambar, "WEBP")) is None
+    assert fk.enkode_webp(_bita(gambar, save_all=True, append_images=[
+        Image.new("RGB", gambar.size, "white")])) is None
+    assert fk.enkode_webp(_bita(gambar.convert("CMYK"), "JPEG")) is None
+    assert fk.enkode_webp(_bita(gambar, "JPEG")[:-2]) is None
+
+
+def test_unggahan_lokal_tidak_mengecilkan_dimensi_dan_tidak_mengulang_webp():
+    from routes.media import compress_with_pillow
+    gambar = _detail()
+    for fmt in ("JPEG", "PNG", "WEBP"):
+        data = _bita(gambar, fmt)
+        hasil = compress_with_pillow(data, max_size_kb=1)
+        assert len(hasil) <= len(data)
+        with Image.open(io.BytesIO(hasil)) as img:
+            assert img.size == gambar.size
+            assert img.format == fmt
+            if fmt == "PNG":
+                assert img.tobytes() == gambar.tobytes()
+            if fmt == "WEBP":
+                assert hasil == data
+
+
+@pytest.mark.asyncio
+async def test_png_trns_tidak_dikirim_ke_penyedia_yang_meratakan_alfa(monkeypatch):
+    import base64
+    from unittest.mock import AsyncMock
+    from routes import media
+    from gerbang_media import punya_alfa
+    gambar = _detail()
+    sumber = _bita(gambar, transparency=(216, 220, 219))
+    palsu = AsyncMock(return_value=b"jpeg")
+    monkeypatch.setitem(media._FUNGSI_KOMPRESI, "tinify", palsu)
+    uri = "data:image/png;base64," + base64.b64encode(sumber).decode()
+    hasil, _, lama, baru = await media.auto_compress_image(uri)
+    palsu.assert_not_awaited()
+    assert baru <= lama
+    assert punya_alfa(base64.b64decode(hasil.split(",", 1)[1]))
+
+
+def test_geser_satu_kanal_pada_tepi_teks_translusen_ditolak():
+    gambar = Image.new("RGBA", (20, 20), (150, 100, 50, 1))
+    ubah = gambar.copy()
+    ubah.putpixel((1, 1), (151, 100, 50, 1))
+    assert not fk.verifikasi_foto(_bita(gambar), _bita(ubah, "WEBP", lossless=True))

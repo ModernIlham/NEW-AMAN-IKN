@@ -71,3 +71,35 @@ async def test_aggregate_overflow_never_becomes_zero_on_linked_create(contract):
     finally:
         await contract.db.assets.delete_many({"activity_id": activity})
         await contract.db.inventory_activities.delete_one({"id": activity})
+
+
+async def test_grafik_menghitung_semua_kategori_dan_memisahkan_satker(contract):
+    activity = "grafik-" + uuid.uuid4().hex
+    await contract.db.inventory_activities.insert_one({"id": activity, "kode_satker": "99000a"})
+    try:
+        categories = [f"Kategori {i:02}" for i in range(20, 0, -1)] + [None, "", "   ", " Kategori 01 "]
+        await contract.db.assets.insert_many([
+            {"id": f"{activity}-{i}", "asset_code": f"{activity}-{i}", "NUP": "1",
+             "activity_id": activity, "category": category, "purchase_price": "0.10",
+             "location": "  ", "status": None, "condition": ["data lama"]}
+            for i, category in enumerate(categories)
+        ])
+        params = {"activity_id": activity}
+        path = "/api/assets/analytics"
+        response = await contract.http.get(path, headers=contract.headers["a"], params=params)
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["total_assets"] == 24
+        assert len(result["by_category"]) == 15
+        assert [r["name"] for r in result["by_category"]] == ["Lainnya"] + [
+            f"Kategori {i:02}" for i in range(1, 15)]
+        assert result["by_category"][0]["count"] == 3
+        assert Decimal(result["by_category"][1]["value_exact"]) == Decimal("0.20")
+        for field in ("by_condition", "by_location", "by_status"):
+            assert result[field] == [{"name": "Tidak Diketahui", "count": 24}]
+        # Cache yang baru diisi tetap harus melalui pemeriksaan akses.
+        denied = await contract.http.get(path, headers=contract.headers["b"], params=params)
+        assert denied.status_code == 403
+    finally:
+        await contract.db.assets.delete_many({"activity_id": activity})
+        await contract.db.inventory_activities.delete_one({"id": activity})

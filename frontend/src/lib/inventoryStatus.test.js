@@ -1,4 +1,3 @@
-/* eslint-env jest */
 import {
   STATUS_BELUM, STATUS_SUDAH,
   autoInventarisasiEnabled, statusInventarisasiOtomatis,

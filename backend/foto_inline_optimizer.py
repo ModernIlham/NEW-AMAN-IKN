@@ -222,8 +222,8 @@ async def _proses(owner, nama, slot, data, key, masalah, cadangan, masih_berwena
     hasil_lokal = False
     if (LOKAL_AKTIF and not sumber_webp and hasil.status in ("kuota", "tidak_tersedia")):
         lokal = await asyncio.to_thread(webp_lokal, data)
-        if (lokal and await asyncio.to_thread(verifikasi_foto, data, lokal)
-                and hemat_persen(len(data), len(lokal)) >= AMBANG_HEMAT_PERSEN):
+        if (lokal and hemat_persen(len(data), len(lokal)) >= AMBANG_HEMAT_PERSEN
+                and await asyncio.to_thread(verifikasi_foto, data, lokal)):
             hasil, hasil_lokal = HasilTinify(data=lokal, status="ok"), True
     if hasil.status != "ok":
         if hasil.status == "input_rusak":
@@ -234,7 +234,7 @@ async def _proses(owner, nama, slot, data, key, masalah, cadangan, masih_berwena
         await _catat(key, token, "retry", reason=alasan,
                      retry_at=_ulang_nanti(alasan, hasil.retry_at))
         return "kuota" if alasan == "kuota" else "sementara"
-    if not await asyncio.to_thread(verifikasi_foto, data, hasil.data):
+    if not hasil_lokal and not await asyncio.to_thread(verifikasi_foto, data, hasil.data):
         await _catat(key, token, "manual_review", reason="hasil_tidak_lolos_verifikasi")
         return "manual_review"
     savings = hemat_persen(len(data), len(hasil.data))

@@ -1,4 +1,3 @@
-/* eslint-env jest */
 // (Dulu bernama `hooks/useOptimisticQueue.test.js` padahal tak pernah
 // mengimpor hook itu — nama yang menyesatkan membuat seolah perkabelan
 // antrean sudah berujikan. Aturan gabungnya kini diuji di

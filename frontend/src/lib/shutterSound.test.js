@@ -1,4 +1,3 @@
-/* eslint-env jest */
 import { shutterSoundEnabled } from "./shutterSound";
 
 // Preferensi bunyi rana (default AKTIF). Hanya bagian MURNI yang diuji —

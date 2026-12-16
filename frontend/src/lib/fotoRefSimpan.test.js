@@ -1,4 +1,3 @@
-/* eslint-env jest */
 /**
  * FOTO MODE KAMERA PENUH TIDAK BOLEH HILANG — temuan C1 tinjauan 2026-08.
  *

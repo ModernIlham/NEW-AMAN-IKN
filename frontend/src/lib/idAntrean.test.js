@@ -47,7 +47,6 @@ describe("buatTempId", () => {
     // Jalur cadangan garam-sesi + penghitung monoton harus sama kuatnya; kalau
     // tidak, justru perangkat paling tua di lapangan yang kehilangan data.
     const asli = global.crypto;
-    // eslint-disable-next-line no-global-assign
     global.crypto = { getRandomValues: asli?.getRandomValues?.bind(asli) };
     try {
       jest.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
@@ -55,14 +54,12 @@ describe("buatTempId", () => {
       for (let i = 0; i < 500; i++) ids.add(buatTempId());
       expect(ids.size).toBe(500);
     } finally {
-      // eslint-disable-next-line no-global-assign
       global.crypto = asli;
     }
   });
 
   test("tetap unik tanpa crypto sama sekali", () => {
     const asli = global.crypto;
-    // eslint-disable-next-line no-global-assign
     global.crypto = undefined;
     try {
       jest.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
@@ -70,7 +67,6 @@ describe("buatTempId", () => {
       for (let i = 0; i < 500; i++) ids.add(buatTempId());
       expect(ids.size).toBe(500);
     } finally {
-      // eslint-disable-next-line no-global-assign
       global.crypto = asli;
     }
   });

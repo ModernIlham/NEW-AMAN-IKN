@@ -1,4 +1,3 @@
-/* eslint-env jest */
 import { peekAnim } from "./lightboxAnim";
 
 // Animasi peek kartu info lightbox: opacity kartu tetangga bertambah mengikuti
