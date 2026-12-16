@@ -445,7 +445,7 @@ const compressOnePhoto = async (photo, { localOnly = false } = {}) => {
   // 2) Offline / server gagal: kompresi lokal via canvas (resize 1920px, JPEG
   //    q0.85) — mencegah base64 mentah menembus batas payload 14MB saat offline
   try {
-    const local = await compressDataUrl(photo, { maxDim: 1920, quality: 0.85 });
+    const local = await compressDataUrl(photo, { reuseCameraOutput: true });
     // Jangan pernah hasilkan output lebih besar dari aslinya
     if (dataUrlBytes(local) < bytes) return local;
     return photo;

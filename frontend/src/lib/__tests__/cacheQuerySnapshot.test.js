@@ -71,3 +71,16 @@ test("query baru dan pending queue baru memakai metadata tanpa clone thumbnail s
   expect(f.source.keys).toHaveBeenCalledTimes(1); expect(f.source.rows.mock.calls.length - reads).toBe(1);
   expect(cache.metrics().baseRows).toBe(1000); expect(cache.metrics().baseBytes).toBeLessThan(24*1024*1024);
 });
+
+test("total kartu tetap eksak lintas batch, halaman dan cache", async () => {
+  const f = fixture(3);
+  const harga = ["9007199254740993.01", "1.99", "-0.1"];
+  [...f.data.values()].forEach((row, i) => { row.purchase_price = harga[i]; });
+  const opsi = { source: f.source, cache: buatCacheQuerySnapshot(), scope, meta: { ...meta, count: 3 },
+    query: { filters: {}, sort: "newest" }, size: 1, batchSize: 1 };
+  const pertama = await queryHalamanSnapshot(opsi);
+  const kedua = await queryHalamanSnapshot({ ...opsi, page: 2 });
+  expect(pertama.stats.totalValue).toBe("9.007.199.254.740.994,9");
+  expect(kedua.stats).toEqual(pertama.stats);
+  expect(kedua.timing.cacheHit).toBe(true);
+});

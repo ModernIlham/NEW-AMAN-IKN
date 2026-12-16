@@ -1,4 +1,3 @@
-/* eslint-env jest */
 /**
  * KURSOR DELTA vs KESEGARAN — temuan C20 tinjauan sistem 2026-08.
  *

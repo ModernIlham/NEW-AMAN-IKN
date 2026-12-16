@@ -216,3 +216,46 @@ test.each([false, true])("unggah bukti tidak mengesahkan tanpa centang eksplisit
   const fd = axios.post.mock.calls.find(([url]) => url.endsWith("/b1/bukti"))[1];
   expect(fd.get("verifikasi_lengkap")).toBe(String(lengkap));
 });
+
+test.each(["penggunaan_melekat", "operasional_unit"])("SPPBMN mengikuti penyerahan %s", async jenis => {
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-buat-bast"));
+  fireEvent.change(await screen.findByTestId("bast-jenis"), { target: { value: jenis } });
+  expect(screen.getByTestId("bast-sppbmn")).toBeChecked();
+  fireEvent.change(screen.getByTestId("bast-sppbmn-nomor"), { target: { value: " SP-01 " } });
+  fireEvent.change(screen.getByTestId("bast-sppbmn-dasar"), { target: { value: "SK 123" } });
+  fireEvent.change(screen.getByTestId("bast-sppbmn-tujuan"), { target: { value: "Pelayanan" } });
+  fireEvent.click(screen.getByTestId("bast-simpan"));
+  await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/bast$/),
+    expect.objectContaining({ jenis, sertakan_sppbmn: true, nomor_sppbmn: "SP-01", dasar_sppbmn: "SK 123",
+      tujuan_sppbmn: "Pelayanan" }), expect.anything()));
+});
+
+test("SPPBMN nonaktif tidak mengirim informasi yang disembunyikan", async () => {
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-buat-bast"));
+  fireEvent.change(await screen.findByTestId("bast-sppbmn-nomor"), { target: { value: "SP-02" } });
+  fireEvent.change(screen.getByTestId("bast-jenis"), { target: { value: "mutasi_pengguna" } });
+  expect(screen.queryByTestId("bast-sppbmn")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByTestId("bast-jenis"), { target: { value: "penggunaan_melekat" } });
+  fireEvent.click(screen.getByTestId("bast-sppbmn"));
+  expect(screen.queryByTestId("bast-sppbmn-nomor")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("bast-simpan"));
+  await waitFor(() => expect(axios.post).toHaveBeenCalled());
+  const body = axios.post.mock.calls.find(([url]) => url.endsWith("/bast"))[1];
+  expect(body).not.toHaveProperty("sertakan_sppbmn");
+  expect(body).not.toHaveProperty("nomor_sppbmn");
+});
+
+test("revisi SPPBMN mempertahankan dasar, tanpa nomor lama atau penunjukan pada pencabutan", async () => {
+  bastRiwayat = { ...bast, sppbmn: { nomor: "SP-LAMA", kpb: { nama: "Ibu KPB" }, dasar: "Nota 01" },
+    portal_otomasi: { ...bast.portal_otomasi, ever_applied: true, status: "selesai" } };
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-riwayat-bast"));
+  expect(await screen.findByText(/SPPBMN SP-LAMA/)).toHaveTextContent("Ibu KPB");
+  fireEvent.click(screen.getByTestId("bast-revisi-b1"));
+  expect(await screen.findByTestId("bast-sppbmn-nomor")).toHaveValue("");
+  expect(screen.getByTestId("bast-sppbmn-dasar")).toHaveValue("Nota 01");
+  fireEvent.change(screen.getByTestId("bast-revisi-mode"), { target: { value: "mencabut" } });
+  expect(screen.queryByTestId("bast-sppbmn")).not.toBeInTheDocument();
+});

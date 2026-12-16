@@ -19,7 +19,7 @@ function ImportDialog({ open, onClose, onSuccess, activityId, preloadFile }) {
   const fileRef = useRef(null);
 
   // Process a file (shared between file input and drag-drop preload)
-  const processFile = async (file) => {
+  const processFile = React.useCallback(async (file) => {
     if (!file) return;
     if (!activityId) { toast.error("Tidak ada kegiatan inventarisasi yang dipilih"); return; }
     const ext = file.name.split('.').pop().toLowerCase();
@@ -34,9 +34,9 @@ function ImportDialog({ open, onClose, onSuccess, activityId, preloadFile }) {
       const detail = getApiError(err, "Gagal import");
       setResult({ success: false, message: detail, errors: [detail], duplicates: [] });
     } finally { setImporting(false); }
-  };
+  }, [activityId, onSuccess]);
 
-  const handleFileSelect = async e => {
+  const handleFileSelect = e => {
     processFile(e.target.files?.[0]);
   };
 
@@ -48,7 +48,7 @@ function ImportDialog({ open, onClose, onSuccess, activityId, preloadFile }) {
       processFile(preloadFile);
     }
     if (!open) preloadProcessed.current = false;
-  }, [preloadFile, open]);
+  }, [preloadFile, open, processFile]);
   
   const handleForceUpdate = async () => {
     if (!fileRef.current?.files?.[0]) { toast.error("Pilih file kembali"); return; }
@@ -92,14 +92,14 @@ function ImportDialog({ open, onClose, onSuccess, activityId, preloadFile }) {
             </ul>
           </div>
           <div className="space-y-1.5">
-            <Label>Pilih File (CSV / Excel)</Label>
+            <Label htmlFor="asset-import-file">Pilih File (CSV / Excel)</Label>
             {preloadFile && (
               <div className="flex items-center gap-2 text-xs text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20 px-2 py-1.5 rounded" data-testid="import-preload-info">
                 <FileSpreadsheet className="w-3.5 h-3.5" />
                 <span>File: <b>{preloadFile.name}</b> (drag & drop)</span>
               </div>
             )}
-            <Input ref={fileRef} type="file" accept=".csv,.xlsx,.xls" onChange={handleFileSelect} disabled={importing} data-testid="import-file-input" />
+            <Input id="asset-import-file" ref={fileRef} type="file" accept=".csv,.xlsx,.xls" onChange={handleFileSelect} disabled={importing} data-testid="import-file-input" />
             {importing && <div className="flex items-center gap-2 text-sm text-blue-600"><Loader2 className="w-4 h-4 animate-spin" />Memproses...</div>}
           </div>
           {result && (

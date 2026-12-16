@@ -972,7 +972,7 @@ def ukuran_zona_ttd(lebar_gambar, tinggi_gambar, lebar_maks, tinggi_zona):
     return lw * skala, tinggi, max(0.0, zona - tinggi)
 
 
-def _signature_block(signers, doc_width, celah_mm=20, jarak_baris_mm=8):
+def _signature_block(signers, doc_width, celah_mm=20, jarak_baris_mm=8, *, pengantar=()):
     """Tidy, uniform signature layout as an invisible-borders table.
 
     signers: list of 1..2 dicts with optional keys:
@@ -1087,7 +1087,7 @@ def _signature_block(signers, doc_width, celah_mm=20, jarak_baris_mm=8):
             ('TOPPADDING', (0, 0), (-1, -1), 0),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
         ]))
-        return atas + [Spacer(1, jarak_baris_mm * rl_mm), KeepTogether(bawah_tbl)]
+        return atas + [Spacer(1, jarak_baris_mm * rl_mm), KeepTogether([*pengantar, bawah_tbl])]
 
     if len(signers) == 1:
         cells = [["", _zona_kepala(signers[0])],
@@ -1114,7 +1114,9 @@ def _signature_block(signers, doc_width, celah_mm=20, jarak_baris_mm=8):
         ('TOPPADDING', (0, 0), (-1, -1), 0),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
     ]))
-    return [KeepTogether(table)]
+    # Gabungkan dengan penutup dalam satu KeepTogether agar tidak memaksa
+    # pergantian halaman pada surat pendek.
+    return [KeepTogether([*pengantar, table])]
 
 
 def _page_footer_factory(report_name):

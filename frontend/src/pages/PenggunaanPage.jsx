@@ -36,6 +36,7 @@ import { bagikanWa, bagikanEmail, hasilTtd } from "@/lib/pesanTtd";
 import PilihanKirimTtd from "@/components/ttd/PilihanKirimTtd";
 import { ringkasTtdDokumen, kelasNada } from "@/lib/statusTtd";
 import TautanTtdDialog from "@/components/ttd/TautanTtdDialog";
+import LampiranBast from "@/components/penggunaan/lampiran-bast";
 import PortalPemegangPanel from "@/components/penggunaan/PortalPemegangPanel";
 import PilihPegawaiBast, { pihakDariPegawai } from "@/components/penggunaan/PilihPegawaiBast";
 import IkonKelompok from "@/components/pegawai/IkonKelompok";
@@ -166,7 +167,13 @@ export default function PenggunaanPage({ user, onBack }) {
   // Referensi pejabat yang layak jadi "yang menyerahkan" BAST (peran
   // pengelolaan BMN: KPB / Petugas Penatausahaan / Pengelola BMN Satker),
   // aktif hari ini — dari registry pejabat + metadata peran_penyerah_bast.
-  const [pejabatPenyerah, setPejabatPenyerah] = useState([]);
+  const [semuaPenyerah, setSemuaPenyerah] = useState([]);
+  const tanggalBast = formBast?.tanggal || new Date().toISOString().slice(0, 10);
+  const pejabatPenyerah = semuaPenyerah.filter((p) =>
+    (!p.berlaku_mulai || tanggalBast >= p.berlaku_mulai.slice(0, 10)) &&
+    (!p.berlaku_selesai || tanggalBast <= p.berlaku_selesai.slice(0, 10)));
+  const bolehSppbmn = formBast?.revisi?.mode !== "mencabut" &&
+    ["penggunaan_melekat", "operasional_unit"].includes(formBast?.jenis);
   // Master Pegawai utk autocomplete penerima BAST (dimuat sekali saat dialog
   // BAST pertama dibuka) — identitas satu sumber, NIP tak diketik ulang.
   const [pegawaiList, setPegawaiList] = useState(null);
@@ -309,23 +316,14 @@ export default function PenggunaanPage({ user, onBack }) {
   useEffect(() => {
     axios.get(`${API}/bast/referensi`).then((r) => setJenisBast(r.data?.jenis || [])).catch(() => {});
     // Kandidat "yang menyerahkan": pejabat berperan penyerah BAST (peran
-    // pengelolaan BMN pusat) yang masih berlaku hari ini.
+    // pengelolaan BMN pusat) disaring lagi pada tanggal BAST.
     Promise.all([
       axios.get(`${API}/pejabat/referensi`),
       axios.get(`${API}/pejabat`),
     ]).then(([ref, list]) => {
       const boleh = new Set(ref.data?.peran_penyerah_bast || []);
-      const now = new Date();
-      const hariIni = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-      setPejabatPenyerah((list.data?.items || []).filter((p) => {
-        if (!(p.peran || []).some((x) => boleh.has(x))) return false;
-        if (p.aktif === false) return false;
-        const mulai = String(p.berlaku_mulai || "").slice(0, 10);
-        const selesai = String(p.berlaku_selesai || "").slice(0, 10);
-        if (mulai && hariIni < mulai) return false;
-        if (selesai && hariIni > selesai) return false;
-        return true;
-      }));
+      setSemuaPenyerah((list.data?.items || []).filter((p) =>
+        p.aktif !== false && (p.peran || []).some((x) => boleh.has(x))));
     }).catch(() => {});
   }, []);
 
@@ -346,6 +344,7 @@ export default function PenggunaanPage({ user, onBack }) {
       jenis: "penggunaan_melekat", nomor: "", tanggal: "",
       jangka_dari: "", jangka_sampai: "", sertakan_foto: false,
       surat_pernyataan: false, keterangan: "",
+      sertakan_sppbmn: true, nomor_sppbmn: "", dasar_sppbmn: "", tujuan_sppbmn: "",
       pihak_kedua: { nama: p.nama || "", nip: p.nip || "", jabatan: p.jabatan || p.pegawai_master_jabatan || "", alamat: "" },
       // Utk mutasi/handover: PIHAK KESATU = pemegang lama (prefill dari
       // pemegang yang sedang dibuka); PIHAK KEDUA = pemegang baru.
@@ -421,7 +420,7 @@ export default function PenggunaanPage({ user, onBack }) {
 
   const kirimBast = async () => {
     const f = formBast;
-    if (!f) return;
+    if (!f || f.saving) return;
     if (f.aset.size === 0) { toast.error("Pilih minimal satu aset"); return; }
     if (!f.pihak_kedua.nama.trim()) { toast.error("Nama penerima wajib diisi"); return; }
     if (f.revisi && !f.revisi.alasan.trim()) {
@@ -446,7 +445,11 @@ export default function PenggunaanPage({ user, onBack }) {
         penyerah_atas_nama_kpb: f.jenis !== "mutasi_pengguna" && !!f.penyerah?.atas_nama_kpb,
         nomor: f.nomor, tanggal: f.tanggal, jangka_dari: f.jangka_dari,
         jangka_sampai: f.jangka_sampai,
-        penanggung_jawab_tambahan: payloadPj(f.pj_tambahan),
+        penanggung_jawab_tambahan: f.jenis === "operasional_unit" ? payloadPj(f.pj_tambahan) : [],
+        ...(bolehSppbmn && f.sertakan_sppbmn ? {
+          sertakan_sppbmn: true, nomor_sppbmn: f.nomor_sppbmn.trim(),
+          dasar_sppbmn: f.dasar_sppbmn.trim(), tujuan_sppbmn: f.tujuan_sppbmn.trim(),
+        } : {}),
         ...(f.jenis === "pengembalian_almarhum"
           ? { almarhum: f.almarhum,
               saksi: (f.saksi || []).filter((x) => (x.nama || "").trim()) }
@@ -477,7 +480,7 @@ export default function PenggunaanPage({ user, onBack }) {
       // reservasi "pending" ±30 detik di server — submit ulang setelah user
       // membetulkan isian adalah PENGAJUAN BARU, bukan retry yang sama.
       setFormBast((x) => (x
-        ? { ...x, saving: false, idem: crypto.randomUUID() } : x));
+        ? { ...x, saving: false, idem: [400, 422].includes(e.response?.status) ? crypto.randomUUID() : x.idem } : x));
     }
   };
 
@@ -495,14 +498,13 @@ export default function PenggunaanPage({ user, onBack }) {
       jenis: b.jenis, nomor: "", tanggal: "",
       jangka_dari: b.jangka_dari || "", jangka_sampai: b.jangka_sampai || "",
       sertakan_foto: !!b.sertakan_foto,
+      sertakan_sppbmn: !!b.sppbmn, nomor_sppbmn: "",
+      dasar_sppbmn: b.sppbmn?.dasar || "", tujuan_sppbmn: b.sppbmn?.tujuan || "",
       surat_pernyataan: !!b.surat_pernyataan, keterangan: b.keterangan || "",
       pihak_kedua: { ...(b.pihak_kedua || { nama: "", nip: "", jabatan: "", alamat: "" }) },
       pihak_pertama: { ...(b.pihak_pertama || { nama: "", nip: "", jabatan: "", alamat: "" }) },
-      penyerah: b.jenis === "mutasi_pengguna"
-        ? { id: "", nama: "", nip: "", jabatan: "" }
-        : { id: "", nama: b.pihak_pertama?.nama || "", nip: b.pihak_pertama?.nip || "",
-            jabatan: b.pihak_pertama?.jabatan || "",
-            atas_nama_kpb: !!b.penyerah_atas_nama_kpb },
+      // Pada revisi, pilih penyerah sesuai masa tugas yang baru.
+      penyerah: { id: "", nama: "", nip: "", jabatan: "" },
       alamat_pihak1: b.pihak_pertama?.alamat || "",
       pj_tambahan: (b.penanggung_jawab_tambahan || []).map(
         (x) => ({ ...pjKosong(), ...x })),
@@ -969,7 +971,7 @@ export default function PenggunaanPage({ user, onBack }) {
     <div className="min-h-screen bg-background" data-testid="penggunaan-page">
       {/* ── Header ── */}
       <header className={KEPALA_HALAMAN}>
-        <div className={`max-w-5xl mx-auto ${BARIS_KEPALA}`}>
+        <div className={`max-w-[1600px] mx-auto ${BARIS_KEPALA}`}>
           <button
             type="button"
             onClick={kembali}
@@ -983,59 +985,72 @@ export default function PenggunaanPage({ user, onBack }) {
             <UserCheck className="w-4 h-4 text-white" />
           </span>
           <div className={BLOK_JUDUL}>
-            <h1 className={JUDUL_KEPALA}>Aset per Pemegang</h1>
+            <h1 className={JUDUL_KEPALA}>Penggunaan BMN</h1>
             <p className={SUBJUDUL_KEPALA}>
-              {total} pemegang · {totalLengkap} berkas lengkap (identitas + semua BAST) · lintas kegiatan
+              {total} pemegang · {totalLengkap} berkas lengkap
             </p>
           </div>
           <BookingNomorButton modul="penggunaan" jenisNaskah="Berita Acara" referensi="BAST" />
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-3 sm:px-6 py-4 space-y-3">
-        <section className="rounded-xl border border-border bg-card p-3">
+      <main className="max-w-[1600px] mx-auto px-3 sm:px-6 xl:px-8 py-5 space-y-5">
+        <section>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <nav aria-label="Bagian penggunaan" className="flex flex-wrap gap-1 rounded-xl bg-muted p-1">
+              {[
+                ["pemegang", "Pemegang"], ...(idle ? [["idle", "BMN idle"]] : []),
+                ["henti", "Penghentian"], ["proses", "Alih status"], ...(psp ? [["psp", "PSP"]] : []),
+              ].map(([id, nama]) => (
+                <button key={id} type="button" className="rounded-lg px-3 py-2 text-sm font-medium hover:bg-background focus-visible:bg-background"
+                  onClick={() => document.getElementById(`bagian-${id}`)?.scrollIntoView({ block: "start" })}>
+                  {nama}
+                </button>
+              ))}
+            </nav>
           <Button variant="outline" onClick={() => { setPortalDimulai(true); setPortalTerbuka((v) => !v); }}
             aria-expanded={portalTerbuka} aria-controls="portal-pemegang-panel"
             data-testid="penggunaan-portal-pemegang">
-            <UserCheck className="w-4 h-4 mr-2" />Portal Pemegang — BMN Saya
+            <UserCheck className="w-4 h-4 mr-2" />Portal Pemegang
           </Button>
+          </div>
           {portalDimulai && <div id="portal-pemegang-panel" className="mt-3" hidden={!portalTerbuka}><PortalPemegangPanel user={user} onRiskChange={setPortalBerisiko} /></div>}
         </section>
         {/* Ringkasan statistik modul — kesehatan Penggunaan sekilas tanpa scroll */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" data-testid="penggunaan-statistik">
-          <div className="bg-card rounded-xl border border-border p-2.5 flex items-center gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 lg:gap-5" data-testid="penggunaan-statistik">
+          <div className="bg-card rounded-xl border border-border p-3 sm:p-5 flex items-center gap-3">
             <UserCheck className="w-4 h-4 text-sky-600 flex-shrink-0" />
             <div className="min-w-0">
-              <p className="text-sm font-bold text-foreground leading-tight tabular-nums">{total}</p>
-              <p className="text-[10px] text-muted-foreground truncate">Total pemegang</p>
+              <p className="text-xl font-bold text-foreground leading-tight tabular-nums">{total}</p>
+              <p className="text-xs text-muted-foreground truncate">Total pemegang</p>
             </div>
           </div>
-          <div className="bg-card rounded-xl border border-border p-2.5 flex items-center gap-2">
+          <div className="bg-card rounded-xl border border-border p-3 sm:p-5 flex items-center gap-3">
             <BadgeCheck className="w-4 h-4 text-emerald-500 flex-shrink-0" />
             <div className="min-w-0">
-              <p className="text-sm font-bold text-foreground leading-tight tabular-nums">{totalLengkap}</p>
-              <p className="text-[10px] text-muted-foreground truncate">Berkas lengkap</p>
+              <p className="text-xl font-bold text-foreground leading-tight tabular-nums">{totalLengkap}</p>
+              <p className="text-xs text-muted-foreground truncate">Berkas lengkap</p>
             </div>
           </div>
-          <div className="bg-card rounded-xl border border-border p-2.5 flex items-center gap-2">
+          <div className="bg-card rounded-xl border border-border p-3 sm:p-5 flex items-center gap-3">
             <FileWarning className="w-4 h-4 text-amber-500 flex-shrink-0" />
             <div className="min-w-0">
-              <p className="text-sm font-bold text-foreground leading-tight tabular-nums">{idle?.ringkasan?.kandidat || 0}</p>
-              <p className="text-[10px] text-muted-foreground truncate">Kandidat idle</p>
+              <p className="text-xl font-bold text-foreground leading-tight tabular-nums">{idle?.ringkasan?.kandidat || 0}</p>
+              <p className="text-xs text-muted-foreground truncate">Kandidat idle</p>
             </div>
           </div>
-          <div className="bg-card rounded-xl border border-border p-2.5 flex items-center gap-2">
+          <div className="bg-card rounded-xl border border-border p-3 sm:p-5 flex items-center gap-3">
             <ScrollText className="w-4 h-4 text-sky-500 flex-shrink-0" />
             <div className="min-w-0">
-              <p className="text-sm font-bold text-foreground leading-tight tabular-nums">
+              <p className="text-xl font-bold text-foreground leading-tight tabular-nums">
                 {psp?.ringkasan?.aset_tercakup || 0}<span className="font-normal text-muted-foreground">/{psp?.ringkasan?.total_aset || 0}</span>
               </p>
-              <p className="text-[10px] text-muted-foreground truncate">Aset ter-PSP</p>
+              <p className="text-xs text-muted-foreground truncate">Aset ter-PSP</p>
             </div>
           </div>
         </div>
 
-        <div className="relative">
+        <div className="relative scroll-mt-24" id="bagian-pemegang">
           <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
           <Input
             value={search}
@@ -1047,14 +1062,13 @@ export default function PenggunaanPage({ user, onBack }) {
         </div>
 
         <p className="text-xs text-muted-foreground" data-testid="pemegang-lingkup-operasional">
-          Daftar operasional mencakup kegiatan yang masih berjalan; bukan rekap nilai final.
-          Pemegang tanpa NIP/NIK tetap ditampilkan. Aset dummy dan BMN yang sudah dihapus tidak disertakan.
+          Termasuk kegiatan berjalan dan pemegang tanpa NIP/NIK. Aset dummy dan terhapus dikecualikan.
         </p>
         <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
-          <div className="px-3 py-2.5 border-b border-border flex items-center gap-2">
+          <div className="px-4 sm:px-5 py-4 border-b border-border flex flex-wrap items-center gap-3">
             <UserCheck className="w-4 h-4 text-sky-600" />
-            <p className="text-xs font-bold text-foreground flex-1">Daftar Pemegang Aset</p>
-            <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-400 text-[10px] font-semibold">
+            <p className="text-sm font-semibold text-foreground flex-1">Daftar Pemegang Aset</p>
+            <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-400 text-xs font-semibold">
               {total} pemegang
             </span>
           </div>
@@ -1082,18 +1096,18 @@ export default function PenggunaanPage({ user, onBack }) {
                   <button
                     type="button"
                     onClick={() => openDetail(p)}
-                    className="w-full text-left p-3 flex items-center gap-3 hover:bg-muted/40"
+                    className="w-full text-left p-4 sm:px-5 flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-2 hover:bg-muted/40"
                     data-testid={`penggunaan-row-${p.nama}`}
                   >
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-foreground leading-tight flex items-center gap-1.5">
+                    <div className="min-w-0 basis-full sm:flex-1 [overflow-wrap:anywhere]">
+                      <p className="text-sm font-semibold text-foreground leading-snug flex flex-wrap items-center gap-2 break-words">
                         {p.nama}
                         <IkonKelompok kunciIkon={p.pegawai_master_kunci_ikon} />
                         {p.pegawai_master_instansi && (
-                          <span className="text-[10px] font-normal text-muted-foreground truncate">{p.pegawai_master_instansi}</span>
+                          <span className="text-xs font-normal text-muted-foreground truncate">{p.pegawai_master_instansi}</span>
                         )}
                       </p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
+                      <p className="text-xs text-muted-foreground mt-0.5">
                         {[p.nip && `${p.label_identitas || "NIP/NIK"} ${p.nip}`, p.jabatan, p.melekat_ke,
                           `${p.jumlah_kegiatan} kegiatan`].filter(Boolean).join(" · ")}
                         {p.pegawai_terdaftar === false && (
@@ -1110,13 +1124,13 @@ export default function PenggunaanPage({ user, onBack }) {
                         )}
                       </p>
                     </div>
-                    <span className="text-xs font-bold text-foreground flex-shrink-0">{p.jumlah_aset} aset</span>
+                    <span className="text-sm font-semibold text-foreground flex-shrink-0">{p.jumlah_aset} aset</span>
                     {p.lengkap ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-[10px] font-semibold flex-shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-xs font-semibold flex-shrink-0">
                         <BadgeCheck className="w-3 h-3" />Lengkap
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-[10px] font-semibold flex-shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-xs font-semibold flex-shrink-0">
                         <FileWarning className="w-3 h-3" />BAST {p.jumlah_bast}/{p.jumlah_aset}
                       </span>
                     )}
@@ -1141,17 +1155,17 @@ export default function PenggunaanPage({ user, onBack }) {
 
         {/* ── BMN Idle (PMK 120/2024) ── */}
         {idle && (
-          <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden" data-testid="penggunaan-idle">
-            <div className="px-3 py-2.5 border-b border-border flex items-center gap-2">
+          <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden scroll-mt-24" id="bagian-idle" data-testid="penggunaan-idle">
+            <div className="px-4 sm:px-5 py-4 border-b border-border flex flex-wrap items-center gap-3">
               <FileWarning className="w-4 h-4 text-amber-500" />
-              <p className="text-xs font-bold text-foreground flex-1">BMN Idle — Daftar Pantau (PMK 120/2024)</p>
-              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-semibold">
+              <p className="text-sm font-semibold text-foreground flex-1">Pantauan BMN Idle · PMK 120/2024</p>
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-semibold">
                 {idle.ringkasan?.kandidat || 0} kandidat
               </span>
               {(idle.tiket || []).length > 0 && (
                 <button type="button"
                   onClick={() => downloadFileWithProgress(`${API}/penggunaan/idle/export`, "register_tiket_bmn_idle.csv", { label: "Ekspor Register Tiket BMN Idle (CSV)" }).catch(() => {})}
-                  className="h-7 px-2 rounded-lg border border-border text-[11px] font-semibold text-foreground/80 flex items-center gap-1 hover:bg-muted min-h-0 flex-shrink-0"
+                  className="h-9 px-3 rounded-lg border border-border text-xs font-semibold text-foreground/80 flex items-center gap-1 hover:bg-muted min-h-0 flex-shrink-0"
                   data-testid="penggunaan-idle-export">
                   <FileDown className="w-3.5 h-3.5" /><span className="hidden sm:inline">CSV</span>
                 </button>
@@ -1160,7 +1174,7 @@ export default function PenggunaanPage({ user, onBack }) {
                 <button type="button"
                   title="Surat Usulan Penyerahan BMN Idle — tiket klarifikasi/usul serah, nomor booking otomatis"
                   onClick={() => downloadFileWithProgress(`${API}/penggunaan/idle/surat-usulan-pdf?booking=1`, "Surat_Usulan_BMN_Idle.pdf", { label: "Surat Usulan Penyerahan BMN Idle" }).catch(() => {})}
-                  className="h-7 px-2 rounded-lg border border-border text-[11px] font-semibold text-foreground/80 flex items-center gap-1 hover:bg-muted min-h-0 flex-shrink-0"
+                  className="h-9 px-3 rounded-lg border border-border text-xs font-semibold text-foreground/80 flex items-center gap-1 hover:bg-muted min-h-0 flex-shrink-0"
                   data-testid="penggunaan-idle-surat-usulan">
                   <FileDown className="w-3.5 h-3.5" /><span className="hidden sm:inline">Surat Usulan</span>
                 </button>
@@ -1178,14 +1192,14 @@ export default function PenggunaanPage({ user, onBack }) {
                       <span className="block text-xs font-semibold text-foreground truncate">
                         {k.asset_name || "-"} <span className="font-mono font-normal text-muted-foreground">({k.asset_code} · {k.NUP})</span>
                       </span>
-                      <span className="block text-[11px] text-muted-foreground truncate">{k.alasan}{k.location && ` · ${k.location}`}</span>
+                      <span className="block text-xs text-muted-foreground truncate">{k.alasan}{k.location && ` · ${k.location}`}</span>
                     </span>
                     {k.tiket ? (
                       <span className={kelasChipStatus(WARNA_STATUS_IDLE, k.tiket.status)}>
                         {idle.label_status?.[k.tiket.status] || k.tiket.status}
                       </span>
                     ) : (
-                      <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0"
+                      <Button size="sm" variant="outline" className="h-9 text-xs min-h-0"
                         onClick={() => bukaKlarifikasi(k)} data-testid={`penggunaan-idle-klarifikasi-${k.asset_id}`}>
                         Klarifikasi
                       </Button>
@@ -1193,13 +1207,13 @@ export default function PenggunaanPage({ user, onBack }) {
                   </li>
                 ))}
                 {(idle.kandidat || []).length > 50 && (
-                  <li className="text-[11px] text-muted-foreground text-center py-2">Menampilkan 50 kandidat pertama.</li>
+                  <li className="text-xs text-muted-foreground text-center py-2">Menampilkan 50 kandidat pertama.</li>
                 )}
               </ul>
             )}
             {(idle.tiket || []).length > 0 && (
               <div className="border-t border-border">
-                <p className="px-3 pt-2.5 pb-1 text-[11px] font-semibold text-foreground/80">Tiket penanganan</p>
+                <p className="px-3 pt-2.5 pb-1 text-xs font-semibold text-foreground/80">Tiket penanganan</p>
                 <ul className="divide-y divide-border/60">
                   {idle.tiket.map((t) => (
                     <li key={t.id} className="p-3" data-testid={`penggunaan-tiket-${t.id}`}>
@@ -1211,7 +1225,7 @@ export default function PenggunaanPage({ user, onBack }) {
                           {t.asset_name} <span className="font-mono font-normal text-muted-foreground">({t.asset_code} · {t.NUP})</span>
                         </p>
                       </div>
-                      <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                      <p className="text-xs text-muted-foreground mt-0.5 truncate">
                         {t.alasan}
                         {t.nomor_usulan && ` · Usulan ${t.nomor_usulan}`}
                         {t.nomor_bast_serah && ` · BAST ${t.nomor_bast_serah}`}
@@ -1222,11 +1236,11 @@ export default function PenggunaanPage({ user, onBack }) {
                         <div className="flex gap-1.5 mt-1.5 flex-wrap">
                           {t.status === "klarifikasi" && (
                             <>
-                              <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0"
+                              <Button size="sm" variant="outline" className="h-9 text-xs min-h-0"
                                 onClick={() => kirimTransisiIdle(t, "digunakan_kembali")}>
                                 Digunakan Kembali
                               </Button>
-                              <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0"
+                              <Button size="sm" variant="outline" className="h-9 text-xs min-h-0"
                                 onClick={() => setTrxIdle({ tiket: t, ke: "usul_serah", saving: false, fields: { nomor_usulan: "" } })}
                                 data-testid={`penggunaan-idle-usul-${t.id}`}>
                                 Usul Serah
@@ -1234,7 +1248,7 @@ export default function PenggunaanPage({ user, onBack }) {
                             </>
                           )}
                           {t.status === "usul_serah" && (
-                            <Button size="sm" className="h-7 text-[11px] min-h-0 bg-emerald-600 hover:bg-emerald-700 text-white"
+                            <Button size="sm" className="h-9 text-xs min-h-0 bg-emerald-600 hover:bg-emerald-700 text-white"
                               onClick={() => setTrxIdle({ tiket: t, ke: "diserahkan", saving: false, fields: { nomor_bast_serah: "" } })}
                               data-testid={`penggunaan-idle-serah-${t.id}`}>
                               Diserahkan (BAST)
@@ -1247,27 +1261,27 @@ export default function PenggunaanPage({ user, onBack }) {
                 </ul>
               </div>
             )}
-            <p className="px-3 py-2 text-[11px] text-muted-foreground border-t border-border">{idle.catatan}</p>
+            <p className="px-3 py-2 text-xs text-muted-foreground border-t border-border">{idle.catatan}</p>
           </div>
         )}
 
         {/* ── Henti guna mandiri (SK/BA di luar jalur idle; jurnal 401/402) ── */}
-        <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden" data-testid="penggunaan-henti">
+        <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden scroll-mt-24" id="bagian-henti" data-testid="penggunaan-henti">
           <div className="px-3 py-2 border-b border-border flex items-center gap-2 flex-wrap">
-            <p className="text-xs font-bold text-foreground flex-1 min-w-[160px]">Henti Guna Mandiri (SK/BA)</p>
+            <p className="text-sm font-semibold text-foreground flex-1 min-w-[160px]">Henti Guna Mandiri (SK/BA)</p>
             {(henti?.ringkasan?.dihentikan || 0) > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-semibold">
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-semibold">
                 {henti.ringkasan.dihentikan} dihentikan
               </span>
             )}
             {(henti?.items || []).length > 0 && (
-              <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0"
+              <Button size="sm" variant="outline" className="h-9 text-xs min-h-0"
                 onClick={() => downloadFileWithProgress(`${API}/penggunaan/henti/export`, "register_henti_guna.csv", { label: "Ekspor Register Henti Guna (CSV)" }).catch(() => {})}
                 data-testid="penggunaan-henti-export">
                 <Download className="w-3.5 h-3.5 sm:mr-1" /><span className="hidden sm:inline">CSV</span>
               </Button>
             )}
-            <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0"
+            <Button size="sm" variant="outline" className="h-9 text-xs min-h-0"
               onClick={() => { setCariPsp("");  setFormHenti({ aset: null, saving: false, data: { nomor_dokumen: "", tanggal_dokumen: new Date().toISOString().slice(0, 10), alasan: "" } }); }}
               data-testid="penggunaan-henti-catat">
               <Plus className="w-3.5 h-3.5 sm:mr-1" /><span className="hidden sm:inline">Catat Penghentian</span>
@@ -1286,17 +1300,17 @@ export default function PenggunaanPage({ user, onBack }) {
                     <span className={kelasChipStatus(WARNA_STATUS_HENTI, t.status)}>
                       {henti.label_status?.[t.status] || t.status}
                     </span>
-                    <span className="font-mono text-[11px]">{t.asset_code} · {t.NUP}</span>
+                    <span className="font-mono text-xs">{t.asset_code} · {t.NUP}</span>
                     <p className="text-sm font-semibold text-foreground flex-1 min-w-[140px] truncate">{t.asset_name}</p>
                     {isAdmin && t.status === "dihentikan" && (
-                      <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0"
+                      <Button size="sm" variant="outline" className="h-9 text-xs min-h-0"
                         onClick={() => gunakanKembaliHenti(t)}
                         data-testid={`penggunaan-henti-kembali-${t.id}`}>
                         Gunakan Kembali
                       </Button>
                     )}
                   </div>
-                  <p className="text-[11px] text-muted-foreground truncate">
+                  <p className="text-xs text-muted-foreground truncate">
                     {[`SK/BA ${t.nomor_dokumen}${t.tanggal_dokumen ? ` (${t.tanggal_dokumen})` : ""}`,
                       t.alasan,
                       t.nomor_dokumen_kembali && `Kembali: ${t.nomor_dokumen_kembali}`,
@@ -1307,40 +1321,40 @@ export default function PenggunaanPage({ user, onBack }) {
             </ul>
           )}
           {henti?.catatan && (
-            <p className="px-3 py-2 text-[11px] text-muted-foreground border-t border-border">{henti.catatan}</p>
+            <p className="px-3 py-2 text-xs text-muted-foreground border-t border-border">{henti.catatan}</p>
           )}
         </div>
 
         {/* ── Tiket proses alih status & penggunaan sementara (PMK 40/2024) ── */}
-        <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden" data-testid="penggunaan-proses">
-          <div className="px-3 py-2.5 border-b border-border flex items-center gap-2">
+        <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden scroll-mt-24" id="bagian-proses" data-testid="penggunaan-proses">
+          <div className="px-4 sm:px-5 py-4 border-b border-border flex flex-wrap items-center gap-3">
             <ArrowLeftRight className="w-4 h-4 text-indigo-500 flex-shrink-0" />
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-bold text-foreground">Proses Alih Status & Penggunaan Sementara</p>
-              <p className="text-[10px] text-muted-foreground truncate">
-                Alih status · sementara · dioperasikan pihak lain · bersama (PMK 40/2024) — resmi via SIMAN/DJKN
+              <p className="text-sm font-semibold text-foreground">Proses Alih Status & Penggunaan Sementara</p>
+              <p className="text-xs text-muted-foreground truncate">
+                Pengajuan resmi melalui SIMAN/DJKN · PMK 40/2024
               </p>
             </div>
             {(proses?.ringkasan?.segera_berakhir || 0) > 0 && (
-              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-semibold flex-shrink-0">
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-semibold flex-shrink-0">
                 {proses.ringkasan.segera_berakhir} segera berakhir
               </span>
             )}
             {(proses?.items || []).length > 0 && (
-              <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0 flex-shrink-0"
+              <Button size="sm" variant="outline" className="h-9 text-xs min-h-0 flex-shrink-0"
                 onClick={() => downloadFileWithProgress(`${API}/penggunaan/proses/export`, "register_proses_penggunaan.csv", { label: "Ekspor Register Proses Penggunaan (CSV)" }).catch(() => {})}
                 data-testid="penggunaan-proses-export">
                 <FileDown className="w-3.5 h-3.5 sm:mr-1" /><span className="hidden sm:inline">CSV</span>
               </Button>
             )}
-            <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0 flex-shrink-0"
+            <Button size="sm" variant="outline" className="h-9 text-xs min-h-0 flex-shrink-0"
               onClick={() => { setCariPsp("");  setFormProses({ data: { jenis_proses: "alih_status", arah: "keluar", pihak_asal: "", pihak_tujuan: "", pihak_asal_instansi_id: "", pihak_tujuan_instansi_id: "", nomor_permohonan: "", tanggal_permohonan: "", tanggal_mulai: "", tanggal_berakhir: "", keterangan: "" }, aset: [], barang: [], barangBaru: { asset_code: "", nup: "", asset_name: "", nilai: "" }, saving: false }); }}
               data-testid="penggunaan-proses-tambah">
               <Plus className="w-3.5 h-3.5 sm:mr-1" /><span className="hidden sm:inline">Buka Tiket</span>
             </Button>
           </div>
           {(proses?.items || []).length === 0 ? (
-            <p className="text-[11px] text-muted-foreground text-center py-4 px-3">
+            <p className="text-xs text-muted-foreground text-center py-4 px-3">
               Belum ada tiket — catat proses alih status (permanen) atau penggunaan sementara (berjangka 5/2 tahun).
             </p>
           ) : (
@@ -1348,17 +1362,17 @@ export default function PenggunaanPage({ user, onBack }) {
               {proses.items.map((t) => (
                 <li key={t.id} className="p-3" data-testid={`penggunaan-proses-${t.id}`}>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${WARNA_STATUS_PROSES[t.status] || "bg-muted"}`}>
+                    <span className={`px-1.5 py-0.5 rounded text-xs font-semibold ${WARNA_STATUS_PROSES[t.status] || "bg-muted"}`}>
                       {proses.label_status?.[t.status] || t.status}
                     </span>
-                    <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 text-[10px] font-semibold">
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 text-xs font-semibold">
                       {proses.label_jenis?.[t.jenis_proses] || t.jenis_proses}
                     </span>
-                    <span className="px-1.5 py-0.5 rounded bg-muted text-[10px] font-semibold text-foreground/70">
+                    <span className="px-1.5 py-0.5 rounded bg-muted text-xs font-semibold text-foreground/70">
                       {proses.label_arah?.[t.arah] || t.arah}
                     </span>
                     {t.info?.saatnya_perpanjangan && (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-semibold">
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-semibold">
                         {t.info.sisa_hari} hari — ajukan perpanjangan
                       </span>
                     )}
@@ -1373,7 +1387,7 @@ export default function PenggunaanPage({ user, onBack }) {
                       <IkonKelompok kunciIkon={ikonPihak(t, "pihak_tujuan")} />
                     </p>
                   </div>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                  <p className="text-xs text-muted-foreground mt-0.5">
                     {[`${(t.aset || []).length} aset`,
                       t.nomor_permohonan && `Permohonan ${t.nomor_permohonan}`,
                       t.nomor_persetujuan && `Persetujuan ${t.nomor_persetujuan}`,
@@ -1390,13 +1404,13 @@ export default function PenggunaanPage({ user, onBack }) {
                         `${API}/penggunaan/proses/${t.id}/surat-permohonan-pdf`,
                         `Surat_Permohonan_${t.id.slice(0, 8)}.pdf`,
                         { label: "Surat Permohonan Proses Penggunaan" }).catch(() => {})}
-                      className="h-7 px-2 rounded-lg border border-border text-[11px] font-semibold text-foreground/80 flex items-center gap-1 hover:bg-muted min-h-0 flex-shrink-0"
+                      className="h-9 px-3 rounded-lg border border-border text-xs font-semibold text-foreground/80 flex items-center gap-1 hover:bg-muted min-h-0 flex-shrink-0"
                       data-testid={`penggunaan-proses-surat-${t.id}`}>
                       <FileDown className="w-3.5 h-3.5" />Surat
                     </button>
                     {((proses.transisi?.[t.jenis_proses] || {})[t.status] || []).map((ke) => (
                       <Button key={ke} size="sm" variant="outline"
-                        className={`h-7 text-[11px] min-h-0 ${ke === "ditolak"
+                        className={`h-9 text-xs min-h-0 ${ke === "ditolak"
                           ? "text-red-500"
                           : ["disetujui", "berjalan", "bast_selesai"].includes(ke)
                             ? "border-emerald-500/50 text-emerald-600"
@@ -1408,7 +1422,7 @@ export default function PenggunaanPage({ user, onBack }) {
                     ))}
                     {isAdmin && (
                       <button type="button" onClick={() => hapusProses(t)} aria-label="Hapus tiket"
-                        className="h-7 w-7 min-h-0 min-w-0 rounded flex items-center justify-center text-muted-foreground hover:text-red-500 hover:bg-red-500/10">
+                        className="h-9 w-9 min-h-0 min-w-0 rounded flex items-center justify-center text-muted-foreground hover:text-red-500 hover:bg-red-500/10">
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     )}
@@ -1421,29 +1435,29 @@ export default function PenggunaanPage({ user, onBack }) {
 
         {/* ── Register SK Penetapan Penggunaan (PSP) ── */}
         {psp && (
-          <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden" data-testid="penggunaan-psp">
-            <div className="px-3 py-2.5 border-b border-border flex items-center gap-2">
+          <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden scroll-mt-24" id="bagian-psp" data-testid="penggunaan-psp">
+            <div className="px-4 sm:px-5 py-4 border-b border-border flex flex-wrap items-center gap-3">
               <ScrollText className="w-4 h-4 text-sky-500" />
-              <p className="text-xs font-bold text-foreground flex-1">Penetapan Status Penggunaan (PMK 40/2024)</p>
-              <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-400 text-[10px] font-semibold">
+              <p className="text-sm font-semibold text-foreground flex-1">Penetapan Status Penggunaan (PMK 40/2024)</p>
+              <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-400 text-xs font-semibold">
                 {psp.ringkasan?.aset_tercakup || 0}/{psp.ringkasan?.total_aset || 0} aset tercakup
               </span>
               {(psp.items || []).length > 0 && (
-                <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0 flex-shrink-0"
+                <Button size="sm" variant="outline" className="h-9 text-xs min-h-0 flex-shrink-0"
                   onClick={() => downloadFileWithProgress(`${API}/penggunaan/psp/export`, "register_sk_psp.csv", { label: "Ekspor Register SK PSP (CSV)" }).catch(() => {})}
                   data-testid="penggunaan-psp-export">
                   <FileDown className="w-3.5 h-3.5 sm:mr-1" /><span className="hidden sm:inline">CSV</span>
                 </Button>
               )}
               <Button size="sm" onClick={() => { setCariPsp("");  setFormPsp({ data: { nomor_sk: "", tanggal_sk: "", jenis: "psp", penetap: "", keterangan: "", sebagai_draf: true }, aset: [], saving: false }); }}
-                className="h-7 text-[11px] min-h-0 bg-sky-600 hover:bg-sky-700 text-white" data-testid="penggunaan-psp-tambah">
+                className="h-9 text-xs min-h-0 bg-sky-600 hover:bg-sky-700 text-white" data-testid="penggunaan-psp-tambah">
                 <Plus className="w-3.5 h-3.5 sm:mr-1" /><span className="hidden sm:inline">Usulan PSP</span>
               </Button>
             </div>
             {(pspSiman?.belum_tercatat || 0) > 0 && (
               <details className="border-b border-border bg-sky-50/60 dark:bg-sky-950/30"
                 data-testid="penggunaan-psp-siman">
-                <summary className="px-3 py-2 text-[11px] font-semibold text-sky-800 dark:text-sky-300 cursor-pointer select-none">
+                <summary className="px-3 py-2 text-xs font-semibold text-sky-800 dark:text-sky-300 cursor-pointer select-none">
                   PSP resmi menurut SIMAN V2 belum tercatat di register:{" "}
                   {pspSiman.belum_tercatat} SK — klik untuk mencatat tanpa mengetik ulang
                 </summary>
@@ -1452,14 +1466,14 @@ export default function PenggunaanPage({ user, onBack }) {
                     <li key={k.no_psp} className="px-3 py-2 flex flex-wrap items-center gap-2">
                       <div className="flex-1 min-w-[160px]">
                         <p className="text-xs font-semibold text-foreground break-words">{k.no_psp}</p>
-                        <p className="text-[10px] text-muted-foreground">
+                        <p className="text-xs text-muted-foreground">
                           {[k.tanggal_psp || "tanpa tanggal",
                             `${k.jumlah} aset`,
                             k.status_penggunaan].filter(Boolean).join(" · ")}
                         </p>
                       </div>
                       <Button size="sm" variant="outline"
-                        className="h-7 text-[11px] min-h-0 border-sky-300 dark:border-sky-700 text-sky-700 dark:text-sky-300"
+                        className="h-9 text-xs min-h-0 border-sky-300 dark:border-sky-700 text-sky-700 dark:text-sky-300"
                         onClick={() => catatDariSiman(k)}
                         data-testid={`penggunaan-psp-siman-catat-${k.no_psp}`}>
                         Catat 1-klik
@@ -1478,19 +1492,19 @@ export default function PenggunaanPage({ user, onBack }) {
                 {psp.items.map((sk) => (
                   <li key={sk.id} className="p-3" data-testid={`penggunaan-psp-${sk.id}`}>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 text-[10px] font-semibold">
+                      <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 text-xs font-semibold">
                         {psp.label_jenis?.[sk.jenis] || sk.jenis}
                       </span>
                       <p className="text-xs font-semibold text-foreground flex-1 min-w-[120px] truncate">{sk.nomor_sk || "(SK belum terbit)"}</p>
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${WARNA_PENGAJUAN_PSP[sk.status_pengajuan] || "bg-muted text-muted-foreground"}`}>
+                      <span className={`px-1.5 py-0.5 rounded text-xs font-semibold ${WARNA_PENGAJUAN_PSP[sk.status_pengajuan] || "bg-muted text-muted-foreground"}`}>
                         {psp.label_status_pengajuan?.[sk.status_pengajuan] || sk.status_pengajuan}
                       </span>
-                      <span className="text-[11px] text-muted-foreground">{sk.tanggal_sk || "—"} · {(sk.aset || []).length} aset</span>
+                      <span className="text-xs text-muted-foreground">{sk.tanggal_sk || "—"} · {(sk.aset || []).length} aset</span>
                     </div>
                     <div className="flex gap-1.5 mt-1.5 flex-wrap items-center">
                       {sk.status_pengajuan === "draf" && (
                         <>
-                          <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0"
+                          <Button size="sm" variant="outline" className="h-9 text-xs min-h-0"
                             onClick={() => { setCariPsp(""); setFormPsp({
                               id: sk.id,
                               data: { nomor_sk: sk.nomor_sk || "", tanggal_sk: sk.tanggal_sk || "", jenis: sk.jenis,
@@ -1499,75 +1513,75 @@ export default function PenggunaanPage({ user, onBack }) {
                               saving: false,
                             }); }}
                             data-testid={`penggunaan-psp-ubah-${sk.id}`}>Ubah</Button>
-                          <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0"
+                          <Button size="sm" variant="outline" className="h-9 text-xs min-h-0"
                             onClick={() => pindahStatusPsp(sk, "diajukan")}
                             data-testid={`penggunaan-psp-ajukan-${sk.id}`}>Ajukan</Button>
                         </>
                       )}
                       {sk.status_pengajuan === "diajukan" && isAdmin && (
                         <>
-                          <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0"
+                          <Button size="sm" variant="outline" className="h-9 text-xs min-h-0"
                             onClick={() => pindahStatusPsp(sk, "ditetapkan")}
                             data-testid={`penggunaan-psp-tetapkan-${sk.id}`}>Tetapkan</Button>
-                          <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0 text-amber-600"
+                          <Button size="sm" variant="outline" className="h-9 text-xs min-h-0 text-amber-600"
                             onClick={() => pindahStatusPsp(sk, "draf")}>Kembalikan</Button>
-                          <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0 text-red-500"
+                          <Button size="sm" variant="outline" className="h-9 text-xs min-h-0 text-red-500"
                             onClick={() => pindahStatusPsp(sk, "ditolak")}>Tolak</Button>
                         </>
                       )}
                       <button type="button" aria-label="Lampiran SK" title="Lampiran SK"
                         onClick={() => bukaLampiranPsp(sk)}
-                        className="h-7 w-7 rounded-lg border border-border text-foreground/70 flex items-center justify-center hover:bg-muted min-h-0 min-w-0"
+                        className="h-9 w-9 rounded-lg border border-border text-foreground/70 flex items-center justify-center hover:bg-muted min-h-0 min-w-0"
                         data-testid={`penggunaan-psp-lampiran-${sk.id}`}>
                         <Paperclip className="w-3 h-3" />
                       </button>
                       {sk.status_pengajuan === "ditetapkan" && (
                         sk.sk_terarsip ? (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 text-[10px] font-semibold"
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 text-xs font-semibold"
                             data-testid={`penggunaan-psp-arsip-${sk.id}`}>SK bertanda tangan terarsip</span>
                         ) : (
-                          <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0 text-amber-700 border-amber-300"
+                          <Button size="sm" variant="outline" className="h-9 text-xs min-h-0 text-amber-700 border-amber-300"
                             onClick={() => bukaLampiranPsp(sk, "sk_psp")}
                             data-testid={`penggunaan-psp-unggah-sk-${sk.id}`}>Unggah SK bertanda tangan</Button>
                         )
                       )}
                       {isAdmin && (
                         <button type="button" aria-label="Hapus SK" title="Hapus SK" onClick={() => hapusPsp(sk)}
-                          className="h-7 w-7 rounded-lg border border-border text-red-500 flex items-center justify-center hover:bg-red-500/10 min-h-0 min-w-0">
+                          className="h-9 w-9 rounded-lg border border-border text-red-500 flex items-center justify-center hover:bg-red-500/10 min-h-0 min-w-0">
                           <Trash2 className="w-3 h-3" />
                         </button>
                       )}
                     </div>
-                    <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                    <p className="text-xs text-muted-foreground mt-0.5 truncate">
                       {[sk.penetap && `Penetap: ${sk.penetap}`, sk.keterangan,
                         `oleh ${sk.created_by}`].filter(Boolean).join(" · ")}
                     </p>
                     <ul className="mt-1 space-y-0.5">
                       {(sk.aset || []).slice(0, 4).map((a) => (
-                        <li key={a.asset_id} className="text-[11px] text-foreground/80 truncate">
+                        <li key={a.asset_id} className="text-xs text-foreground/80 truncate">
                           {a.asset_name} <span className="font-mono text-muted-foreground">({a.asset_code} · {a.NUP})</span>
                         </li>
                       ))}
                       {(sk.aset || []).length > 4 && (
-                        <li className="text-[11px] text-muted-foreground">+{sk.aset.length - 4} aset lainnya</li>
+                        <li className="text-xs text-muted-foreground">+{sk.aset.length - 4} aset lainnya</li>
                       )}
                     </ul>
                   </li>
                 ))}
               </ul>
             )}
-            <p className="px-3 py-2 text-[11px] text-muted-foreground border-t border-border">{psp.catatan}</p>
+            <p className="px-3 py-2 text-xs text-muted-foreground border-t border-border">{psp.catatan}</p>
           </div>
         )}
 
-        <p className="text-center text-[11px] text-muted-foreground pb-4">
+        <p className="text-center text-xs text-muted-foreground pb-4">
           Pengajuan resmi alih status/PSP tetap melalui SIMAN/DJKN — halaman ini register pendamping satker.
         </p>
       </main>
 
       {/* ── Dialog catat henti guna mandiri ── */}
       <Dialog open={!!formHenti} onOpenChange={(o) => { if (!o) setFormHenti(null); }}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-2xl rounded-xl sm:p-7">
           <DialogHeader>
             <DialogTitle>Catat Penghentian Penggunaan</DialogTitle>
             <DialogDescription className="text-xs">
@@ -1583,10 +1597,10 @@ export default function PenggunaanPage({ user, onBack }) {
                   <div className="flex items-center justify-between gap-2 rounded-lg border border-border p-2">
                     <span className="min-w-0">
                       <span className="block text-xs font-semibold text-foreground truncate">{formHenti.aset.asset_name}</span>
-                      <span className="block text-[10px] text-muted-foreground font-mono">{formHenti.aset.asset_code} · {formHenti.aset.NUP}</span>
+                      <span className="block text-xs text-muted-foreground font-mono">{formHenti.aset.asset_code} · {formHenti.aset.NUP}</span>
                     </span>
                     <button type="button" onClick={() => setFormHenti((f) => ({ ...f, aset: null }))} aria-label="Lepas aset"
-                      className="h-7 w-7 rounded-lg border border-border text-foreground/70 flex items-center justify-center hover:bg-muted flex-shrink-0 min-h-0 min-w-0">
+                      className="h-9 w-9 rounded-lg border border-border text-foreground/70 flex items-center justify-center hover:bg-muted flex-shrink-0 min-h-0 min-w-0">
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -1597,7 +1611,7 @@ export default function PenggunaanPage({ user, onBack }) {
                   </>
                 )}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs font-medium text-foreground block mb-1" htmlFor="hg-nomor">Nomor SK/BA penghentian</label>
                   <Input id="hg-nomor" placeholder="cth. SK-4/KPB/2026" value={formHenti.data.nomor_dokumen}
@@ -1633,7 +1647,7 @@ export default function PenggunaanPage({ user, onBack }) {
 
       {/* ── Dialog buka tiket proses ── */}
       <Dialog open={!!formProses} onOpenChange={(o) => { if (!o) setFormProses(null); }}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-3xl rounded-xl sm:p-7">
           <DialogHeader>
             <DialogTitle>Buka Tiket Proses</DialogTitle>
             <DialogDescription className="text-xs">
@@ -1642,7 +1656,7 @@ export default function PenggunaanPage({ user, onBack }) {
           </DialogHeader>
           {formProses && (
             <div className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs font-medium text-foreground block mb-1" htmlFor="prs-jenis">Jenis proses</label>
                   <select id="prs-jenis" value={formProses.data.jenis_proses}
@@ -1719,7 +1733,7 @@ export default function PenggunaanPage({ user, onBack }) {
                 <label className="text-xs font-medium text-foreground block mb-1">
                   Barang masuk (belum tercatat — dibukukan otomatis saat terminal + jurnal 102)
                 </label>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <Input placeholder="Kode barang *" value={formProses.barangBaru?.asset_code || ""}
                     onChange={(e) => setFormProses((f) => ({ ...f, barangBaru: { ...f.barangBaru, asset_code: e.target.value } }))}
                     data-testid="proses-bm-kode" />
@@ -1732,7 +1746,7 @@ export default function PenggunaanPage({ user, onBack }) {
                     onChange={(e) => setFormProses((f) => ({ ...f, barangBaru: { ...f.barangBaru, nilai: e.target.value } }))}
                     data-testid="proses-bm-nilai" />
                 </div>
-                <Button size="sm" variant="outline" className="h-7 text-[11px] min-h-0 mt-1.5"
+                <Button size="sm" variant="outline" className="h-9 text-xs min-h-0 mt-1.5"
                   disabled={!formProses.barangBaru?.asset_code?.trim() || !formProses.barangBaru?.asset_name?.trim()}
                   onClick={() => setFormProses((f) => ({ ...f,
                     barang: [...(f.barang || []), { ...f.barangBaru }],
@@ -1744,7 +1758,7 @@ export default function PenggunaanPage({ user, onBack }) {
                   <ul className="mt-2 space-y-1">
                     {formProses.barang.map((b, i) => (
                       <li key={`${b.asset_code}-${i}`} className="rounded-lg border border-border p-1.5 text-xs flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate text-foreground/90">{b.asset_name} <span className="font-mono text-[10px] text-muted-foreground">({b.asset_code}{b.nup ? ` · ${b.nup}` : ""})</span></span>
+                        <span className="min-w-0 truncate text-foreground/90">{b.asset_name} <span className="font-mono text-xs text-muted-foreground">({b.asset_code}{b.nup ? ` · ${b.nup}` : ""})</span></span>
                         <button type="button" onClick={() => setFormProses((f) => ({ ...f, barang: f.barang.filter((_, j) => j !== i) }))}
                           className="h-6 w-6 min-h-0 min-w-0 rounded flex items-center justify-center text-muted-foreground hover:text-red-500 flex-shrink-0" aria-label="Hapus barang">
                           <X className="w-3 h-3" />
@@ -1763,7 +1777,7 @@ export default function PenggunaanPage({ user, onBack }) {
                   <ul className="mt-2 space-y-1">
                     {formProses.aset.map((a) => (
                       <li key={a.id} className="rounded-lg border border-border p-1.5 text-xs flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate text-foreground/90">{a.asset_name || "-"} <span className="font-mono text-[10px] text-muted-foreground">({a.asset_code})</span></span>
+                        <span className="min-w-0 truncate text-foreground/90">{a.asset_name || "-"} <span className="font-mono text-xs text-muted-foreground">({a.asset_code})</span></span>
                         <button type="button" onClick={() => setFormProses((f) => ({ ...f, aset: f.aset.filter((x) => x.id !== a.id) }))}
                           className="h-6 w-6 min-h-0 min-w-0 rounded flex items-center justify-center text-muted-foreground hover:text-red-500 flex-shrink-0" aria-label="Lepas aset">
                           <X className="w-3 h-3" />
@@ -1790,17 +1804,17 @@ export default function PenggunaanPage({ user, onBack }) {
 
       {/* ── Dialog catat SK PSP ── */}
       <Dialog open={!!formPsp} onOpenChange={(o) => { if (!o) setFormPsp(null); }}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-3xl rounded-xl sm:p-7">
           <DialogHeader>
             <DialogTitle>{formPsp?.id ? "Ubah Usulan PSP" : formPsp?.data?.sebagai_draf ? "Usulan PSP" : "Catat SK PSP yang Sudah Terbit"}</DialogTitle>
             <DialogDescription className="text-xs">
               {formPsp?.data?.sebagai_draf
-                ? "Usulan disimpan sebagai draf lalu diajukan. SK yang sudah ditandatangani diunggah saat penetapan sebagai arsip."
-                : "Untuk SK yang sudah terbit (mis. data SIMAN). Unggah SK bertanda tangan sesudahnya sebagai arsip."}
+                ? "Ajukan draf dan unggah SK bertanda tangan saat penetapan."
+                : "Catat SK terbit, lalu unggah arsip bertanda tangan."}
             </DialogDescription>
           </DialogHeader>
           {formPsp && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="text-xs font-medium text-foreground block mb-1" htmlFor="psp-nomor">Nomor SK</label>
                 <Input id="psp-nomor" placeholder="KEP-1/MK.6/2026" value={formPsp.data.nomor_sk}
@@ -1852,11 +1866,11 @@ export default function PenggunaanPage({ user, onBack }) {
                     <li key={a.id} className="rounded-lg border border-border p-2 flex items-center gap-2">
                       <span className="min-w-0 flex-1">
                         <span className="block text-xs font-semibold text-foreground truncate">{a.asset_name}</span>
-                        <span className="block text-[10px] text-muted-foreground font-mono">{a.asset_code} · {a.NUP}</span>
+                        <span className="block text-xs text-muted-foreground font-mono">{a.asset_code} · {a.NUP}</span>
                       </span>
                       <button type="button" aria-label="Keluarkan aset"
                         onClick={() => setFormPsp((f) => ({ ...f, aset: f.aset.filter((x) => x.id !== a.id) }))}
-                        className="h-7 w-7 rounded-lg border border-border text-red-500 flex items-center justify-center hover:bg-red-500/10 flex-shrink-0 min-h-0 min-w-0">
+                        className="h-9 w-9 rounded-lg border border-border text-red-500 flex items-center justify-center hover:bg-red-500/10 flex-shrink-0 min-h-0 min-w-0">
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </li>
@@ -1877,16 +1891,15 @@ export default function PenggunaanPage({ user, onBack }) {
 
       {/* ── Dialog penetapan PSP: nomor, tanggal, dan arsip SK bertanda tangan ── */}
       <Dialog open={!!tetapkanPsp} onOpenChange={(o) => { if (!o) setTetapkanPsp(null); }}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-2xl rounded-xl sm:p-7">
           <DialogHeader>
             <DialogTitle>Tetapkan PSP</DialogTitle>
             <DialogDescription className="text-xs">
-              Isi nomor dan tanggal SK, lalu unggah SK PSP yang sudah ditandatangani. Berkas ini
-              menjadi arsip SK pada register.
+              Isi nomor dan tanggal, lalu unggah SK PSP bertanda tangan.
             </DialogDescription>
           </DialogHeader>
           {tetapkanPsp && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="text-xs font-medium block mb-1" htmlFor="psp-tetap-nomor">Nomor SK</label>
                 <Input id="psp-tetap-nomor" value={tetapkanPsp.nomor}
@@ -1921,10 +1934,10 @@ export default function PenggunaanPage({ user, onBack }) {
 
       {/* ── Dialog lampiran SK PSP (arsip scan SK + dokumen pendukung) ── */}
       <Dialog open={!!lampPsp} onOpenChange={(o) => { if (!o) setLampPsp(null); }}>
-        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+        <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-3xl rounded-xl sm:p-7">
           <DialogHeader className="text-left space-y-1">
             <DialogTitle className="text-base leading-snug">Dokumen Usulan & Arsip SK PSP</DialogTitle>
-            <DialogDescription className="text-[11px] leading-relaxed">
+            <DialogDescription className="text-xs leading-relaxed">
               {lampPsp && `${lampPsp.sk.nomor_sk || "Usulan tanpa nomor"}${lampPsp.sk.tanggal_sk ? ` (${lampPsp.sk.tanggal_sk})` : ""} · PDF/JPG/PNG, maks 10MB, 10 berkas.`}
             </DialogDescription>
           </DialogHeader>
@@ -1936,7 +1949,7 @@ export default function PenggunaanPage({ user, onBack }) {
           <div className="rounded-lg border border-border p-2.5 space-y-2">
             <p className="text-xs font-bold">Keadaan objek</p>
             <div>
-              <label className="text-[11px] text-muted-foreground block mb-1"
+              <label className="text-xs text-muted-foreground block mb-1"
                 htmlFor="psp-jenis-objek">Jenis objek BMN</label>
               <select id="psp-jenis-objek" value={konteksPsp?.jenis_objek || ""}
                 onChange={(e) => setKonteksPsp((k) => ({ ...k, jenis_objek: e.target.value }))}
@@ -1959,14 +1972,14 @@ export default function PenggunaanPage({ user, onBack }) {
               ["penandatangan_didelegasikan", "Surat diteken pejabat yang menerima pendelegasian"],
               ["untuk_pmpp", "Dalam rangka Penyertaan Modal Pemerintah Pusat"],
               ["dipa_tidak_tegas", "DIPA tak tegas menyatakan BMN untuk PMPP"]].map(([kunci, label]) => (
-              <label key={kunci} className="flex items-start gap-2 text-[11px] cursor-pointer">
+              <label key={kunci} className="flex items-start gap-2 text-xs cursor-pointer">
                 <input type="checkbox" checked={!!konteksPsp?.[kunci]}
                   onChange={(e) => setKonteksPsp((k) => ({ ...k, [kunci]: e.target.checked }))}
                   className="mt-0.5 shrink-0" data-testid={`psp-konteks-${kunci}`} />
                 <span className="min-w-0">{label}</span>
               </label>
             ))}
-            <Button size="sm" variant="outline" className="h-8 text-xs min-h-0"
+            <Button size="sm" variant="outline" className="h-9 text-xs min-h-0"
               onClick={simpanKonteksPsp} data-testid="psp-konteks-simpan">
               Terapkan
             </Button>
@@ -1994,7 +2007,7 @@ export default function PenggunaanPage({ user, onBack }) {
             </select>
             <input ref={lampPspInputRef} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" className="hidden"
               onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) unggahLampiranPsp(f); }} />
-            <Button size="sm" variant="outline" className="h-8 text-xs min-h-0 self-start"
+            <Button size="sm" variant="outline" className="h-9 text-xs min-h-0 self-start"
               disabled={lampPsp?.uploading || (lampPsp?.sk?.lampiran || []).length >= 10}
               onClick={() => lampPspInputRef.current?.click()} data-testid="penggunaan-psp-lampiran-unggah">
               {lampPsp?.uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : <Upload className="w-3.5 h-3.5 mr-1.5" />}
@@ -2011,7 +2024,7 @@ export default function PenggunaanPage({ user, onBack }) {
                     onClick={() => window.open(authMediaUrl(`${API}/penggunaan/psp/${lampPsp.sk.id}/lampiran/${f.file_id}`), "_blank", "noopener")}
                     className="min-w-0 flex-1 text-left hover:underline">
                     <span className="block text-xs font-semibold text-foreground truncate">{f.filename}</span>
-                    <span className="block text-[10px] text-muted-foreground">
+                    <span className="block text-xs text-muted-foreground">
                       {/* Berkas warisan tak punya jenis. Menandainya di sini
                           adalah satu-satunya cara operator tahu KENAPA ia tak
                           terhitung memenuhi butir wajib mana pun. */}
@@ -2023,7 +2036,7 @@ export default function PenggunaanPage({ user, onBack }) {
                   </button>
                   {isAdmin && (
                     <button type="button" aria-label="Hapus lampiran" onClick={() => hapusLampiranPsp(f.file_id)}
-                      className="h-7 w-7 rounded-lg border border-border text-red-500 flex items-center justify-center hover:bg-red-500/10 flex-shrink-0 min-h-0 min-w-0">
+                      className="h-9 w-9 rounded-lg border border-border text-red-500 flex items-center justify-center hover:bg-red-500/10 flex-shrink-0 min-h-0 min-w-0">
                       <Trash2 className="w-3 h-3" />
                     </button>
                   )}
@@ -2036,7 +2049,7 @@ export default function PenggunaanPage({ user, onBack }) {
 
       {/* ── Dialog transisi tiket idle ── */}
       <Dialog open={!!trxIdle} onOpenChange={(o) => { if (!o) setTrxIdle(null); }}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-xl rounded-xl sm:p-7">
           <DialogHeader>
             <DialogTitle>{idle?.label_status?.[trxIdle?.ke] || trxIdle?.ke}</DialogTitle>
             <DialogDescription className="text-xs">
@@ -2079,27 +2092,29 @@ export default function PenggunaanPage({ user, onBack }) {
           e.target.value = "";
         }} data-testid="bast-bukti-input" />
       <Dialog open={!!buktiUntuk} onOpenChange={o => { if (!o && !buktiUntuk?.sibuk) setBuktiUntuk(null); }}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-2xl rounded-xl sm:p-7">
           <DialogHeader><DialogTitle>Periksa bukti BAST</DialogTitle><DialogDescription>
-            {buktiUntuk?.bast?.nomor || "BAST"} · Scan bertanda tangan manual boleh menggunakan format lain, selama isi dan kelengkapannya sesuai BAST ini. Unggah berkas saja belum mengaktifkan penugasan BMN Saya.
+            {buktiUntuk?.bast?.nomor || "BAST"} · Format scan boleh berbeda selama isi dan lampiran lengkap.
           </DialogDescription></DialogHeader>
           <div className="space-y-3">
             <Button type="button" variant="outline" className="min-h-[44px]" disabled={buktiUntuk?.sibuk} data-testid="bast-bukti-pilih" onClick={() => buktiRef.current?.click()}>Pilih bukti PDF/foto</Button>
             <p className="break-words text-sm">{buktiUntuk?.file?.name || "Belum ada berkas dipilih"}</p>
             <label className="flex items-start gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" className="mt-1 h-4 w-4 shrink-0" checked={!!buktiUntuk?.lengkap} disabled={buktiUntuk?.sibuk} data-testid="bast-bukti-lengkap"
               onChange={e => setBuktiUntuk(v => ({ ...v, lengkap: e.target.checked, key: crypto.randomUUID() }))} />
-              <span>Saya sudah memeriksa dokumen ini: identitas, daftar barang, seluruh halaman dan tanda tangan pihak yang diwajibkan benar serta lengkap. Nyatakan bukti sah untuk penerapan BAST dan BMN Saya.</span></label>
-            <p className="text-xs text-muted-foreground">Tanpa centang, bukti hanya diarsipkan dan tetap menunggu verifikasi. Bukti efektif tidak boleh ditimpa; perubahan menggunakan revisi resmi. Pemeriksaan ini tercatat dengan identitas petugas.</p>
+              <span>Saya sudah memeriksa identitas, barang, semua halaman dan tanda tangan.
+                {buktiUntuk?.bast?.sppbmn && <strong> SPPBMN lengkap dan hanya ditandatangani KPB {buktiUntuk.bast.sppbmn.kpb.nama}.</strong>}
+                {" "}Saya menyatakan bukti sah untuk penerapan BAST dan BMN Saya.</span></label>
+            <p className="text-xs text-muted-foreground">Tanpa centang, berkas hanya diarsipkan. Verifikasi dicatat atas nama petugas dan hanya bisa diubah melalui revisi resmi.</p>
           </div>
           <DialogFooter><Button variant="outline" disabled={buktiUntuk?.sibuk} onClick={() => setBuktiUntuk(null)} data-testid="bast-bukti-batal">Batal</Button><Button onClick={unggahBukti} disabled={!buktiUntuk?.file || buktiUntuk?.sibuk} data-testid="bast-bukti-simpan">{buktiUntuk?.sibuk ? "Menyimpan…" : buktiUntuk?.lengkap ? "Simpan & verifikasi lengkap" : "Arsipkan tanpa verifikasi"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
       <Dialog open={!!riwayatBast} onOpenChange={(o) => { if (!o) setRiwayatBast(null); }}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-5xl rounded-xl sm:p-7">
           <DialogHeader>
             <DialogTitle>Riwayat BAST — {detail?.pemegang?.nama}</DialogTitle>
             <DialogDescription className="text-xs">
-              Pratinjau menampilkan PDF di tab baru tanpa unduhan otomatis. Gunakan Unduh untuk menyimpan berkas. BAST diterapkan setelah tanda tangan lengkap tervalidasi dan QR final, atau bukti basah dinyatakan lengkap oleh petugas.
+              BAST berlaku setelah validasi tanda tangan dan QR final atau verifikasi bukti manual.
             </DialogDescription>
           </DialogHeader>
           {riwayatBast?.loading ? (
@@ -2118,56 +2133,59 @@ export default function PenggunaanPage({ user, onBack }) {
                   && (b.portal_otomasi.ever_applied || b.bukti?.verifikasi_lengkap));
                 const bolehUnggahBukti = !b.direvisi_oleh && !buktiTerkunci;
                 return (
-                <li key={b.id} className="rounded-lg border border-border p-2.5 text-xs" data-testid={`riwayat-bast-${b.id}`}>
+                <li key={b.id} className="rounded-xl border border-border p-4 text-sm" data-testid={`riwayat-bast-${b.id}`}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 flex-1 basis-full sm:basis-auto">
                       <p className="font-semibold text-foreground truncate">
                         {(riwayatBast.label_jenis || {})[b.jenis] || b.jenis}
+                        {b.sppbmn && <span className="mt-1 block text-sm font-normal text-sky-700 dark:text-sky-300">
+                          SPPBMN {b.sppbmn.nomor} · KPB {b.sppbmn.kpb.nama}
+                        </span>}
                       </p>
-                      <p className="font-mono text-[11px] text-muted-foreground break-all">
+                      <p className="font-mono text-xs text-muted-foreground break-all">
                         {b.nomor || "(tanpa nomor)"} · {String(b.tanggal || "").slice(0, 10)} · {(b.asset_ids || []).length} aset → {b.pihak_kedua?.nama}
                         {" "}<IkonKelompok kunciIkon={kelompokDari(b.pihak_kedua, null)} />
                       </p>
                       {elektronikFinal && (
-                        <p className="text-[10px] text-emerald-600 dark:text-emerald-400" data-testid={`bast-bukti-elektronik-${b.id}`}>
+                        <p className="text-xs text-emerald-600 dark:text-emerald-400" data-testid={`bast-bukti-elektronik-${b.id}`}>
                           Bukti elektronik lengkap — dokumen setelah e-meterai atau scan tambahan dapat diunggah sebagai dokumen akhir di bawah.
                         </p>
                       )}
                       {b.bukti?.file_id ? (
-                        <p className={`text-[10px] ${b.portal_otomasi && !b.bukti.verifikasi_lengkap ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                        <p className={`text-xs ${b.portal_otomasi && !b.bukti.verifikasi_lengkap ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"}`}>
                           {b.portal_otomasi ? (b.bukti.verifikasi_lengkap ? "✓ Kelengkapan bukti diverifikasi" : "Bukti diarsipkan — belum diverifikasi lengkap") : "Bukti dokumen lama terarsip"}
                           {` (${String(b.bukti.diunggah_pada || "").slice(0, 10)})`}
                         </p>
                       ) : elektronikFinal ? null : (
-                        <p className="text-[10px] text-amber-600 dark:text-amber-400">
+                        <p className="text-xs text-amber-600 dark:text-amber-400">
                           {b.direvisi_oleh ? "Dokumen lama telah digantikan — arsip tidak diubah."
                             : buktiTerkunci ? "BAST pernah diterapkan — bukti terkunci. Periksa status dokumen; perubahan isi melalui revisi resmi."
                               : "Scan bukti tanda tangan basah belum diunggah. Tidak diperlukan bila menggunakan TTD elektronik lengkap."}
                         </p>
                       )}
                       {!elektronikFinal && buktiTerkunci && b.bukti?.file_id && (
-                        <p className="text-[10px] text-muted-foreground">Bukti final terkunci; perubahan isi melalui revisi resmi.</p>
+                        <p className="text-xs text-muted-foreground">Bukti final terkunci; perubahan isi melalui revisi resmi.</p>
                       )}
                       {(() => {
                         const r = ringkasTtdDokumen(b.ttd);
                         return r ? (
-                          <p className={`mt-1 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${kelasNada(r.nada)}`}
+                          <p className={`mt-1 inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold ${kelasNada(r.nada)}`}
                             data-testid={`bast-status-ttd-${b.id}`}>{r.teks}</p>
                         ) : null;
                       })()}
                       {b.tt_dicabut && !b.bukti?.file_id ? (
-                        <p className="text-[10px] font-semibold text-red-600 dark:text-red-400" data-testid={`bast-tt-dicabut-${b.id}`}>
+                        <p className="text-xs font-semibold text-red-600 dark:text-red-400" data-testid={`bast-tt-dicabut-${b.id}`}>
                           ⚠ TTD elektronik dibatalkan — tanda tangan tidak berlaku
                         </p>
                       ) : null}
                       {b.revisi_ke ? (
-                        <p className="text-[10px] text-cyan-700 dark:text-cyan-400" data-testid={`bast-revisi-ke-${b.id}`}>
+                        <p className="text-xs text-cyan-700 dark:text-cyan-400" data-testid={`bast-revisi-ke-${b.id}`}>
                           Revisi ke-{b.revisi_ke} atas {b.revisi_dari_nomor || "BAST sebelumnya"}
                           {b.revisi_alasan ? ` — ${b.revisi_alasan}` : ""}
                         </p>
                       ) : null}
                       {b.direvisi_oleh ? (
-                        <p className="text-[10px] font-semibold text-red-600 dark:text-red-400" data-testid={`bast-direvisi-${b.id}`}>
+                        <p className="text-xs font-semibold text-red-600 dark:text-red-400" data-testid={`bast-direvisi-${b.id}`}>
                           ⚠ Telah {b.direvisi_mode === "mencabut" ? "dicabut" : "direvisi"} — digantikan {b.direvisi_oleh_nomor || "BAST pengganti"}
                         </p>
                       ) : null}
@@ -2179,37 +2197,37 @@ export default function PenggunaanPage({ user, onBack }) {
                         membungkus. `w-full` di layar sempit membuat tombol turun
                         rapi ke barisnya sendiri. */}
                     <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:justify-end">
-                      <Button size="sm" variant="outline" className="h-7 text-[11px]"
+                      <Button size="sm" variant="outline" className="h-9 text-xs"
                         onClick={() => window.open(authMediaUrl(`${API}/bast/${b.id}/pdf?pratinjau=true`), "_blank", "noopener,noreferrer")}
                         data-testid={`bast-pratinjau-${b.id}`}>Pratinjau</Button>
-                      <Button size="sm" variant="outline" className="h-7 text-[11px]"
+                      <Button size="sm" variant="outline" className="h-9 text-xs"
                         onClick={() => downloadFileWithProgress(`${API}/bast/${b.id}/pdf`,
                           `BAST_${(b.pihak_kedua?.nama || "pengguna").replace(/\s/g, "_")}.pdf`,
                           { label: "BAST Serah Terima" }).catch(() => {})}
                         data-testid={`bast-unduh-${b.id}`}>Unduh</Button>
-                      <Button size="sm" variant="outline" className="h-7 text-[11px]"
+                      <Button size="sm" variant="outline" className="h-9 text-xs"
                         onClick={() => setFotoSt({ bast: b, mode: "per", asset_id: "" })}
                         data-testid={`bast-foto-st-${b.id}`}>Foto Serah Terima</Button>
                       {elektronikFinal && (
-                        <Button size="sm" className="h-7 text-[11px]"
+                        <Button size="sm" className="h-9 text-xs"
                           onClick={() => window.open(authMediaUrl(`${API}/ttd/permintaan/${b.ttd.id}/dokumen-ttd`), "_blank", "noopener,noreferrer")}
                           data-testid={`bast-lihat-ttd-${b.id}`}>Lihat dokumen ber-TTD</Button>
                       )}
                       {b.bukti?.file_id ? (
-                        <Button size="sm" variant="outline" className="h-7 text-[11px]"
+                        <Button size="sm" variant="outline" className="h-9 text-xs"
                           onClick={() => window.open(authMediaUrl(`${API}/bast/${b.id}/bukti`), "_blank", "noopener,noreferrer")}
                           data-testid={`bast-lihat-bukti-${b.id}`}>Lihat Bukti</Button>
                       ) : !bolehUnggahBukti ? null : (
                         <>
                           {b.ttd?.id ? (
-                            <Button size="sm" variant="outline" className="h-7 text-[11px]"
+                            <Button size="sm" variant="outline" className="h-9 text-xs"
                               onClick={() => setTautanTtdBast({
                                 srId: b.ttd.id,
                                 judul: b.ttd.judul || `BAST ${b.nomor || ""}`.trim(),
                               })}
                               data-testid={`bast-tautan-ttd-${b.id}`}>Tautan TTD</Button>
                           ) : null}
-                          <Button size="sm" variant="outline" className="h-7 text-[11px]"
+                          <Button size="sm" variant="outline" className="h-9 text-xs"
                             disabled={kirimTtdId === b.id}
                             onClick={() => setPilihKirimTtd(b)}
                             data-testid={`bast-kirim-ttd-${b.id}`}>
@@ -2217,7 +2235,7 @@ export default function PenggunaanPage({ user, onBack }) {
                               ? "Mengirim…"
                               : (b.ttd?.id ? "Kirim ulang ke TTD" : "Kirim ke TTD")}
                           </Button>
-                          <Button size="sm" className="h-7 text-[11px]"
+                          <Button size="sm" className="h-9 text-xs"
                             onClick={() => setBuktiUntuk({ bast: b, file: null, lengkap: false, key: crypto.randomUUID(), sibuk: false })}
                             data-testid={`bast-unggah-bukti-${b.id}`}>Unggah Bukti TTD</Button>
                         </>
@@ -2227,7 +2245,7 @@ export default function PenggunaanPage({ user, onBack }) {
                         data-testid={`bast-verifikasi-bukti-${b.id}`}>Lengkapi / verifikasi bukti</Button>}
                       {!b.direvisi_oleh && (
                         <Button size="sm" variant="outline"
-                          className="h-7 text-[11px] text-amber-700 dark:text-amber-400 border-amber-500/40"
+                          className="h-9 text-xs text-amber-700 dark:text-amber-400 border-amber-500/40"
                           onClick={() => bukaRevisiBast(b)}
                           title="Terbitkan BAST pengganti (revisi/cabut) — arsip lama tetap utuh"
                           data-testid={`bast-revisi-${b.id}`}>Revisi</Button>
@@ -2252,7 +2270,7 @@ export default function PenggunaanPage({ user, onBack }) {
         onChange={(e) => unggahFotoSerahTerima(e.target.files?.[0])}
         data-testid="bast-foto-st-input" />
       <Dialog open={!!fotoSt} onOpenChange={(o) => { if (!o) setFotoSt(null); }}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-3xl rounded-xl sm:p-7">
           <DialogHeader>
             <DialogTitle>Foto Serah Terima Barang</DialogTitle>
             <DialogDescription className="text-xs">
@@ -2274,7 +2292,7 @@ export default function PenggunaanPage({ user, onBack }) {
 
           {fotoSt?.mode === "per" ? (
             <div className="space-y-1.5">
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Pilih barang, lalu unggah fotonya. Barang tanpa foto tetap tampil
                 di lampiran memakai foto sampulnya saja — kolomnya tidak dibiarkan
                 kosong, aset berikutnya maju mengisinya.
@@ -2294,25 +2312,25 @@ export default function PenggunaanPage({ user, onBack }) {
                     <li key={aid}>
                       <button type="button"
                         onClick={() => setFotoSt((f) => ({ ...f, asset_id: aid }))}
-                        className={`w-full text-left rounded-lg border p-2 text-[11px] transition-colors ${dipilih ? "border-sky-500 bg-sky-500/10" : "border-border hover:bg-muted"}`}
+                        className={`w-full text-left rounded-lg border p-2 text-xs transition-colors ${dipilih ? "border-sky-500 bg-sky-500/10" : "border-border hover:bg-muted"}`}
                         data-testid={`foto-st-aset-${aid}`}>
                         <span className="block font-semibold text-foreground truncate">
                           {a.asset_name || aid}
                         </span>
-                        <span className="block font-mono text-[10px] text-muted-foreground truncate">
+                        <span className="block font-mono text-xs text-muted-foreground truncate">
                           {a.asset_code || "-"} · NUP {a.NUP ?? "-"}
                         </span>
                         {sudah ? (
-                          <span className="text-[10px] text-emerald-600 dark:text-emerald-400">✓ sudah ada foto</span>
+                          <span className="text-xs text-emerald-600 dark:text-emerald-400">✓ sudah ada foto</span>
                         ) : null}
                       </button>
                       {sudah ? (
                         <div className="flex flex-wrap gap-1 pl-2 pt-0.5">
-                          <button type="button" className="text-[10px] underline text-sky-600 dark:text-sky-400"
+                          <button type="button" className="text-xs underline text-sky-600 dark:text-sky-400"
                             onClick={() => window.open(authMediaUrl(
                               `${API}/bast/${fotoSt.bast.id}/foto-serah-terima/${sudah}`), "_blank")}
                             data-testid={`foto-st-lihat-${aid}`}>Lihat</button>
-                          <button type="button" className="text-[10px] underline text-red-600 dark:text-red-400"
+                          <button type="button" className="text-xs underline text-red-600 dark:text-red-400"
                             onClick={() => hapusFotoSerahTerima(aid, false)}
                             data-testid={`foto-st-hapus-${aid}`}>Hapus</button>
                         </div>
@@ -2324,20 +2342,20 @@ export default function PenggunaanPage({ user, onBack }) {
             </div>
           ) : (
             <div className="space-y-1.5">
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Satu foto mewakili <b>seluruh barang</b> dalam BAST ini. Di lampiran,
                 foto ini dicetak sekali di bagian akhir — tidak diulang pada tiap barang.
               </p>
               {fotoSt?.bast?.foto_serah_terima_bersama ? (
                 <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-2">
-                  <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                  <span className="text-xs text-emerald-600 dark:text-emerald-400">
                     ✓ sudah ada foto perwakilan
                   </span>
-                  <button type="button" className="text-[10px] underline text-sky-600 dark:text-sky-400"
+                  <button type="button" className="text-xs underline text-sky-600 dark:text-sky-400"
                     onClick={() => window.open(authMediaUrl(
                       `${API}/bast/${fotoSt.bast.id}/foto-serah-terima/${fotoSt.bast.foto_serah_terima_bersama}`), "_blank")}
                     data-testid="foto-st-lihat-bersama">Lihat</button>
-                  <button type="button" className="text-[10px] underline text-red-600 dark:text-red-400"
+                  <button type="button" className="text-xs underline text-red-600 dark:text-red-400"
                     onClick={() => hapusFotoSerahTerima("", true)}
                     data-testid="foto-st-hapus-bersama">Hapus</button>
                 </div>
@@ -2366,7 +2384,7 @@ export default function PenggunaanPage({ user, onBack }) {
 
       {/* ── Dialog hasil "Kirim ke TTD": tautan e-sign per penanda tangan ── */}
       <Dialog open={!!ttdHasil} onOpenChange={(o) => { if (!o) setTtdHasil(null); }}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-2xl rounded-xl sm:p-7">
           <DialogHeader>
             <DialogTitle className="break-words">Tautan Tanda Tangan Elektronik</DialogTitle>
             <DialogDescription className="break-words">
@@ -2375,42 +2393,42 @@ export default function PenggunaanPage({ user, onBack }) {
           </DialogHeader>
           <div className="space-y-2">
             {(ttdHasil?.links || []).map((l, i) => (
-              <div key={i} className="rounded-lg border border-border p-2.5 text-xs space-y-1" data-testid={`ttd-link-${i}`}>
+              <div key={i} className="rounded-xl border border-border p-4 text-sm space-y-1" data-testid={`ttd-link-${i}`}>
                 <p className="font-semibold truncate">{l.nama}</p>
-                <p className="text-[10px] text-muted-foreground break-all">{l.link}</p>
+                <p className="text-xs text-muted-foreground break-all">{l.link}</p>
                 <div className="flex gap-1.5">
-                  <Button size="sm" variant="outline" className="h-7 text-[10px]"
+                  <Button size="sm" variant="outline" className="h-9 text-xs"
                     onClick={() => { navigator.clipboard?.writeText(l.link); toast.success("Tautan disalin"); }}>Salin</Button>
-                  <Button size="sm" variant="outline" className="h-7 text-[10px]"
+                  <Button size="sm" variant="outline" className="h-9 text-xs"
                     onClick={() => bagikanWa(l.nama, ttdHasil?.judul, l.link, ttdHasil?.ringkas)}>WhatsApp</Button>
-                  <Button size="sm" variant="outline" className="h-7 text-[10px]"
+                  <Button size="sm" variant="outline" className="h-9 text-xs"
                     onClick={() => bagikanEmail(l.nama, ttdHasil?.judul, l.link, ttdHasil?.ringkas)}>Email</Button>
                 </div>
               </div>
             ))}
-            <p className="text-[10px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Kelola lebih lanjut (terbitkan ulang tautan, unduh Lembar Pengesahan, pantau status) di menu <b>Tanda Tangan Elektronik</b>.
             </p>
           </div>
         </DialogContent>
       </Dialog>
 
-      {/* ── Dialog Buat BAST Serah Terima (multi-aset, per jenis) ── */}
+      {/* ── Dialog Buat BAST (multi-aset, per jenis) ── */}
       <Dialog open={!!formBast} onOpenChange={(o) => { if (!o) setFormBast(null); }}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-4xl rounded-xl sm:p-7">
           <DialogHeader>
             <DialogTitle>
               {formBast?.revisi ? "Revisi BAST" : "Buat BAST"} — {detail?.pemegang?.nama}
             </DialogTitle>
             <DialogDescription className="text-xs">
               {formBast?.revisi
-                ? "BAST sah tidak diedit — revisi menerbitkan BAST pengganti bernomor baru. Pergantian pemegang/akses mengikuti revisi yang telah sah; arsip dan riwayat lama tetap utuh."
-                : "Multi-aset dalam satu BAST; nomor bisa dipesan lewat tombol Booking Nomor lalu ditempel di sini."}
+                ? "Revisi memakai nomor baru. Pergantian berlaku setelah dokumen pengganti sah."
+                : "Pilih penerima, barang, dan lampiran."}
             </DialogDescription>
           </DialogHeader>
           {formBast?.revisi && (
             <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-2" data-testid="bast-revisi-banner">
-              <p className="text-[11px] text-amber-800 dark:text-amber-300">
+              <p className="text-xs text-amber-800 dark:text-amber-300">
                 Menggantikan <span className="font-mono break-all">{formBast.revisi.dari_nomor}</span>
               </p>
               <div className="flex flex-wrap items-center gap-2">
@@ -2429,15 +2447,15 @@ export default function PenggunaanPage({ user, onBack }) {
             </div>
           )}
           {formBast && (
-            <div className="space-y-3 text-sm">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-5 text-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs font-medium block mb-1">Jenis Serah Terima</label>
                   <select value={formBast.jenis} onChange={(e) => gantiJenisBast(e.target.value)}
                     className="w-full h-10 rounded-md border border-input bg-background px-2 text-sm" data-testid="bast-jenis">
                     {jenisBast.map((j) => <option key={j.kode} value={j.kode}>{j.uraian}</option>)}
                   </select>
-                  <p className="text-[10px] text-muted-foreground mt-0.5">
+                  <p className="text-xs text-muted-foreground mt-0.5">
                     {{
                       penggunaan_melekat: "Barang melekat ke satu pegawai (laptop/HP dinas) — pemakaian sehari-hari.",
                       mutasi_pengguna: "Alih pemegang lama → baru; berlaku setelah BAST sah dan lengkap, KPB ikut tanda tangan Mengetahui.",
@@ -2450,16 +2468,18 @@ export default function PenggunaanPage({ user, onBack }) {
                 </div>
                 <div>
                   <label className="text-xs font-medium block mb-1">Tanggal BAST</label>
-                  <Input type="date" value={formBast.tanggal} onChange={(e) => setFormBast((f) => ({ ...f, tanggal: e.target.value }))} />
+                  <Input type="date" value={formBast.tanggal} data-testid="bast-tanggal"
+                    onChange={(e) => setFormBast((f) => ({ ...f, tanggal: e.target.value,
+                      penyerah: { id: "", nama: "", nip: "", jabatan: "" } }))} />
                 </div>
               </div>
               <div>
                 <label className="text-xs font-medium block mb-1">Nomor (opsional — dari Booking Nomor)</label>
                 <Input value={formBast.nomor} onChange={(e) => setFormBast((f) => ({ ...f, nomor: e.target.value }))} className="font-mono" placeholder={formBast.booking_otomatis ? "otomatis dari Persuratan" : "kosong = titik-titik utk diisi"} disabled={formBast.booking_otomatis} data-testid="bast-nomor" />
-                <label className="flex items-center gap-2 text-[11px] mt-1 cursor-pointer">
+                <label className="flex items-center gap-2 text-xs mt-1 cursor-pointer">
                   <input type="checkbox" checked={formBast.booking_otomatis} className="w-3.5 h-3.5" data-testid="bast-booking-otomatis"
                     onChange={(e) => setFormBast((f) => ({ ...f, booking_otomatis: e.target.checked, nomor: e.target.checked ? "" : f.nomor }))} />
-                  Pesan nomor otomatis dari Registrasi Persuratan (tercatat di buku agenda)
+                  Pesan nomor otomatis dari Persuratan
                 </label>
                 {/* Parameter SAMA dengan jalur booking backend (bast.py):
                     modul penggunaan + Berita Acara + tanggal BAST. */}
@@ -2471,7 +2491,7 @@ export default function PenggunaanPage({ user, onBack }) {
               </div>
               {formBast.jenis === "mutasi_pengguna" && (
                 <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-2">
-                  <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">Pemegang lama (PIHAK KESATU) — menyerahkan</p>
+                  <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">Pemegang lama (PIHAK KESATU) — menyerahkan</p>
                   <div className="flex min-w-0 items-start gap-2"><div className="min-w-0 flex-1"><PilihPegawaiBast daftar={pegawaiList || []} value={formBast.pihak_pertama.pegawai_id}
                     pihak={formBast.pihak_pertama} label="Pegawai pemegang lama" testId="bast-lama-pegawai" onPilih={p => setFormBast(f => ({ ...f, pihak_pertama: pihakDariPegawai(p) }))} /></div><button type="button" title="Tap kartu pegawai (e-KTP/NFC)" aria-label="Pilih pemegang lama dari kartu pegawai" onClick={() => setKartuTapUntuk("pihak_pertama")} className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-input bg-card hover:bg-accent" data-testid="bast-lama-tap-kartu"><IdCard className="h-4 w-4 text-blue-600" /></button></div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -2491,12 +2511,12 @@ export default function PenggunaanPage({ user, onBack }) {
                       className="sm:col-span-2" data-testid="bast-lama-alamat"
                       onChange={(e) => setFormBast((f) => ({ ...f, pihak_pertama: { ...f.pihak_pertama, alamat: e.target.value } }))} />
                   </div>
-                  <p className="text-[10px] text-amber-700/80 dark:text-amber-300/80">Isian Penerima di bawah = pemegang BARU; KPB ikut menandatangani sebagai Mengetahui.</p>
+                  <p className="text-xs text-amber-700/80 dark:text-amber-300/80">Isian Penerima di bawah = pemegang BARU; KPB ikut menandatangani sebagai Mengetahui.</p>
                 </div>
               )}
-              <p className="rounded-lg border border-sky-500/30 bg-sky-500/5 p-3 text-xs" data-testid="bast-penerapan-final">Pemegang dan BMN Saya diperbarui otomatis hanya setelah dokumen sah dan lengkap. Menyimpan draf tidak memindahkan atau mengosongkan pengguna. Tidak perlu memasukkan barang atau menerima ulang BAST sah di portal; nilai/pembukuan tidak diubah oleh otomasi penugasan ini.</p>
+              <p className="rounded-lg border border-sky-500/30 bg-sky-500/5 p-3 text-xs" data-testid="bast-penerapan-final">Pemegang dan BMN Saya diperbarui setelah dokumen sah dan lengkap. Draf tidak mengubah penugasan atau pembukuan.</p>
               {formBast.jenis === "penggunaan_sementara" && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div><label className="text-xs font-medium block mb-1">Jangka: dari *</label>
                     <Input type="date" value={formBast.jangka_dari} onChange={(e) => setFormBast((f) => ({ ...f, jangka_dari: e.target.value }))} /></div>
                   <div><label className="text-xs font-medium block mb-1">sampai *</label>
@@ -2513,25 +2533,19 @@ export default function PenggunaanPage({ user, onBack }) {
                   <select value={formBast.penyerah.id} data-testid="bast-penyerah"
                     className="w-full h-10 rounded-md border border-input bg-background px-2 text-sm"
                     onChange={(e) => pilihPenyerah(e.target.value)}>
-                    <option value="">Otomatis: Kuasa Pengguna Barang (KPB) dari pengaturan</option>
+                    <option value="">KPB aktif (otomatis)</option>
                     {pejabatPenyerah.map((p) => (
                       <option key={p.id} value={p.id}>{p.nama}{p.jabatan ? ` — ${p.jabatan}` : ""}</option>
                     ))}
                   </select>
-                  <p className="text-[10px] text-muted-foreground mt-0.5">
-                    {pejabatPenyerah.length === 0
-                      ? "Belum ada pejabat penyerah — sementara memakai KPB."
-                      : "Kosong = otomatis memakai KPB aktif."}
-                  </p>
                   <Lipatan judul="Peran apa saja yang boleh menyerahkan?" className="mt-0.5">
-                    Hanya peran pengelolaan BMN: KPB, Petugas Penatausahaan, atau
-                    Pengelola BMN Satker a.n. KPB — berlaku pada tanggal BAST.
+                    KPB, Petugas Penatausahaan, atau Pengelola BMN Satker a.n. KPB yang menjabat pada tanggal BAST.
                     {pejabatPenyerah.length === 0
                       ? " Tambahkan di halaman Referensi Pejabat dengan salah satu peran itu."
                       : ""}
                   </Lipatan>
                   <div className="mt-2">
-                    <label className="text-xs font-medium block mb-1">Alamat/Lokasi PIHAK KESATU</label>
+                    <label className="text-xs font-medium block mb-1">Alamat pihak kesatu</label>
                     <Input value={formBast.alamat_pihak1}
                       placeholder="kosong = alamat kantor satker (pengaturan kop)"
                       data-testid="bast-alamat-pihak1"
@@ -2539,7 +2553,7 @@ export default function PenggunaanPage({ user, onBack }) {
                   </div>
                 </div>
               )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div><label className="text-xs font-medium block mb-1">Penerima (PIHAK KEDUA) *</label>
                   <div className="flex min-w-0 items-start gap-2"><div className="min-w-0 flex-1"><PilihPegawaiBast daftar={pegawaiList || []} value={formBast.pihak_kedua.pegawai_id}
                     pihak={formBast.pihak_kedua} label="Pegawai pihak kedua" testId="bast-penerima-pegawai" onPilih={p => setFormBast(f => ({ ...f, pihak_kedua: pihakDariPegawai(p) }))} /></div>
@@ -2561,7 +2575,7 @@ export default function PenggunaanPage({ user, onBack }) {
               </div>
               {formBast.jenis === "pengembalian_almarhum" && (
                 <div className="space-y-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/30 p-2.5">
-                  <p className="text-[11px] text-amber-800 dark:text-amber-200">
+                  <p className="text-xs text-amber-800 dark:text-amber-200">
                     <b>Dasar berita acara.</b> Yang menyerahkan adalah <b>ahli waris / atasan
                     langsung</b> (isi di PIHAK KEDUA di atas), bukan almarhum. BAST lama atas
                     nama almarhum <b>tetap sah</b> dan tidak dibatalkan.
@@ -2593,7 +2607,7 @@ export default function PenggunaanPage({ user, onBack }) {
                           onClick={() => setFormBast((f) => ({ ...f, saksi: f.saksi.filter((_, j) => j !== i) }))}><X className="w-3.5 h-3.5" /></button>
                       </div>
                     ))}
-                    <button type="button" className="text-[11px] font-semibold text-sky-600 dark:text-sky-400 min-w-0 min-h-0"
+                    <button type="button" className="text-xs font-semibold text-sky-600 dark:text-sky-400 min-w-0 min-h-0"
                       onClick={() => setFormBast((f) => ({ ...f, saksi: [...(f.saksi || []), { nama: "", jabatan: "", nip: "" }] }))}>
                       + Tambah saksi
                     </button>
@@ -2644,7 +2658,7 @@ export default function PenggunaanPage({ user, onBack }) {
                             dicentang di bawah, dan yang belum diambil
                             penanggung jawab lain. Satu barang satu orang. */}
                         <div className="flex flex-wrap items-center gap-1">
-                          <span className="text-[10px] text-muted-foreground">BMN yang melekat:</span>
+                          <span className="text-xs text-muted-foreground">BMN yang melekat:</span>
                           {melekat.map((a) => (
                             <span key={a.id} className="inline-flex max-w-full min-w-0 items-center gap-1 text-xs font-mono pl-2 rounded border border-border bg-muted/50"
                               data-testid={`bast-pj-${i}-aset-${a.id}`}>
@@ -2657,7 +2671,7 @@ export default function PenggunaanPage({ user, onBack }) {
                             </span>
                           ))}
                           {melekat.length === 0 && (
-                            <span className="text-[10px] text-muted-foreground">— belum ada</span>
+                            <span className="text-xs text-muted-foreground">— belum ada</span>
                           )}
                           {tersedia.length > 0 && <PilihanRingkas value="" testId={`bast-pj-pilih-aset-${i}`} label={`Barang untuk penanggung jawab ${i + 1}`} placeholder="+ Pilih BMN yang melekat" clearable={false} className="w-full"
                             options={tersedia.map(a => ({ value: a.id, label: a.asset_name || "Aset", description: [a.asset_code, `NUP ${a.NUP ?? "—"}`].filter(Boolean).join(" · ") }))}
@@ -2666,7 +2680,7 @@ export default function PenggunaanPage({ user, onBack }) {
                       </div>
                     );
                   })}
-                  <Button size="sm" variant="outline" className="h-7 text-[11px]"
+                  <Button size="sm" variant="outline" className="h-9 text-xs"
                     data-testid="bast-pj-tambah"
                     onClick={() => setFormBast((f) => ({ ...f, pj_tambahan: [...f.pj_tambahan, pjKosong()] }))}>
                     <Plus className="w-3 h-3 mr-1" />Tambah penanggung jawab
@@ -2675,9 +2689,9 @@ export default function PenggunaanPage({ user, onBack }) {
               )}
               <div>
                 <label className="text-xs font-medium block mb-1">Aset yang diserahterimakan ({formBast.aset.size} dipilih)</label>
-                <div className="max-h-36 overflow-y-auto border border-border rounded-lg divide-y divide-border/60">
+                <div className="max-h-60 overflow-y-auto border border-border rounded-lg divide-y divide-border/60">
                   {(formBast.aset_rows || []).map((a) => (
-                    <label key={a.id} className="flex items-center gap-2 px-2.5 py-1.5 text-xs cursor-pointer hover:bg-muted">
+                    <label key={a.id} className="flex items-center gap-3 px-3 py-2.5 text-sm cursor-pointer hover:bg-muted">
                       <input type="checkbox" checked={formBast.aset.has(a.id)} className="w-3.5 h-3.5"
                         onChange={(e) => setFormBast((f) => {
                           const s = new Set(f.aset);
@@ -2694,47 +2708,17 @@ export default function PenggunaanPage({ user, onBack }) {
                   ))}
                 </div>
               </div>
-              <label className="flex items-start gap-2 text-xs cursor-pointer">
-                <input type="checkbox" checked={formBast.sertakan_foto} className="w-3.5 h-3.5 mt-0.5 shrink-0" data-testid="bast-foto"
-                  onChange={(e) => setFormBast((f) => ({ ...f, sertakan_foto: e.target.checked }))} />
-                <span>Sertakan lampiran foto: <b>foto barang</b> (sampul tiap aset) + <b>foto serah terima</b> (dari scan bukti TTD BAST, bila berupa gambar)</span>
-              </label>
-              <label className="flex items-start gap-2 text-xs cursor-pointer">
-                <input type="checkbox" checked={!!formBast.surat_pernyataan}
-                  className="w-3.5 h-3.5 mt-0.5 shrink-0" data-testid="bast-surat-pernyataan"
-                  onChange={(e) => setFormBast((f) => ({ ...f, surat_pernyataan: e.target.checked }))} />
-                <span>
-                  Sertakan <b>Surat Pernyataan Tanggung Jawab</b>
-                  {" "}<span className="text-muted-foreground">
-                    — satu lembar untuk tiap penanggung jawab, ditandatangani orangnya
-                    sendiri, memuat daftar BMN yang menjadi tanggung jawabnya
-                    (berkelompok per bidang) dan menjadi bagian tidak terpisahkan dari
-                    Berita Acara ini.
-                    {formBast.jenis === "operasional_unit"
-                      ? " Pada BAST operasional: satu lembar per penanggung jawab tambahan, plus satu lembar untuk PIHAK KEDUA bila masih ada BMN yang tak melekat pada siapa pun."
-                      : ""}
-                  </span>
-                </span>
-              </label>
-              <label className="flex items-start gap-2 text-xs cursor-pointer">
-                <input type="checkbox" checked={!!formBast.tampilkan_nilai}
-                  className="w-3.5 h-3.5 mt-0.5 shrink-0" data-testid="bast-tampilkan-nilai"
-                  onChange={(e) => setFormBast((f) => ({ ...f, tampilkan_nilai: e.target.checked }))} />
-                <span>
-                  Tampilkan kolom <b>Nilai Perolehan</b> pada PDF
-                  {" "}<span className="text-muted-foreground">
-                    — bawaan mengikuti kebijakan satker (Pengaturan → Satker); banyak satker
-                    menutup nilai pada naskah yang dipegang pegawai. Pilihan ini dibekukan
-                    bersama dokumen.
-                  </span>
-                </span>
-              </label>
+              <LampiranBast isTersedia={bolehSppbmn} isOperasional={formBast.jenis === "operasional_unit"}
+                isSppbmn={formBast.sertakan_sppbmn} isFoto={formBast.sertakan_foto}
+                isSurat={formBast.surat_pernyataan} isNilai={formBast.tampilkan_nilai}
+                nomor={formBast.nomor_sppbmn} dasar={formBast.dasar_sppbmn} tujuan={formBast.tujuan_sppbmn}
+                onChange={(key, nilai) => setFormBast((f) => ({ ...f, [key]: nilai }))} />
               <div>
                 <label className="text-xs font-medium block mb-1">Pasal/ketentuan tambahan (opsional)</label>
                 <Textarea value={formBast.keterangan} rows={3} data-testid="bast-keterangan"
                   placeholder="Satu baris = satu butir ketentuan. Contoh:&#10;Pemeliharaan rutin menjadi tanggung jawab PIHAK KEDUA.&#10;Kerusakan akibat kelalaian diganti sesuai ketentuan."
                   onChange={(e) => setFormBast((f) => ({ ...f, keterangan: e.target.value }))} />
-                <p className="text-[10px] text-muted-foreground mt-0.5">Tiap baris menjadi satu butir pada pasal "Ketentuan Tambahan".</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Tiap baris menjadi satu butir pada pasal "Ketentuan Tambahan".</p>
               </div>
               <div className="flex flex-wrap justify-end gap-2 pt-1">
                 <Button variant="outline" onClick={() => setFormBast(null)}>Batal</Button>
@@ -2748,7 +2732,7 @@ export default function PenggunaanPage({ user, onBack }) {
       </Dialog>
 
       <Dialog open={!!detail} onOpenChange={(o) => { if (!o) setDetail(null); }}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-4xl rounded-xl sm:p-7">
           <DialogHeader>
             <DialogTitle>Aset — {detail?.pemegang?.nama}</DialogTitle>
             <DialogDescription className="text-xs">
@@ -2761,42 +2745,42 @@ export default function PenggunaanPage({ user, onBack }) {
           ) : (
             <>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" className="h-8 text-xs min-h-0"
+              <Button size="sm" variant="outline" className="h-9 text-xs min-h-0"
                 onClick={() => downloadFileWithProgress(
                   `${API}/penggunaan/pemegang/daftar-pdf?nama=${encodeURIComponent(detail?.pemegang?.nama || "")}&nip=${encodeURIComponent(detail?.pemegang?.nip || "")}`,
                   `Daftar_Barang_${(detail?.pemegang?.nama || "pemegang").replace(/\s/g, "_")}.pdf`,
                   { label: `Daftar Barang ${detail?.pemegang?.nama}` },
                 ).catch(() => {})}
                 data-testid="penggunaan-unduh-daftar">
-                <FileText className="w-3.5 h-3.5 mr-1.5" />Unduh Daftar (PDF Lampiran BAST)
+                <FileText className="w-3.5 h-3.5 mr-1.5" />Daftar aset (PDF)
               </Button>
-              <Button size="sm" className="h-8 text-xs min-h-0 bg-sky-600 hover:bg-sky-700 text-white"
+              <Button size="sm" className="h-9 text-xs min-h-0 bg-sky-600 hover:bg-sky-700 text-white"
                 onClick={bukaBast} data-testid="penggunaan-buat-bast">
-                <ScrollText className="w-3.5 h-3.5 mr-1.5" />Buat BAST Serah Terima
+                <ScrollText className="w-3.5 h-3.5 mr-1.5" />Buat BAST
               </Button>
-              <Button size="sm" variant="outline" className="h-8 text-xs min-h-0"
+              <Button size="sm" variant="outline" className="h-9 text-xs min-h-0"
                 onClick={bukaRiwayatBast} data-testid="penggunaan-riwayat-bast">
                 <FileText className="w-3.5 h-3.5 mr-1.5" />Riwayat BAST
               </Button>
             </div>
             <ul className="space-y-2">
               {(detail?.rows || []).map((a) => (
-                <li key={a.id} className="rounded-lg border border-border p-2.5 text-xs" data-testid={`penggunaan-aset-${a.id}`}>
+                <li key={a.id} className="rounded-xl border border-border p-4 text-sm" data-testid={`penggunaan-aset-${a.id}`}>
                   <div className="flex items-center justify-between gap-2">
                     <p className="font-semibold text-foreground">{a.asset_name || "-"}</p>
                     {a.bast_terakhir?.id && (
-                      <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-700 dark:text-cyan-400 text-[10px] font-semibold"
+                      <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-700 dark:text-cyan-400 text-xs font-semibold"
                         title={`BAST ${a.bast_terakhir.jenis} — ${a.bast_terakhir.nomor || "tanpa nomor"} → ${a.bast_terakhir.penerima}`}>
                         BAST {String(a.bast_terakhir.tanggal || "").slice(0, 10)}
                       </span>
                     )}
                     {a.ada_bast ? (
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-semibold">BAST ✓</span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">BAST ✓</span>
                     ) : a.bast_terakhir?.id ? (
-                      <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-semibold"
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-semibold"
                         title="BAST sudah dibuat — unggah bukti tanda tangan di Riwayat BAST agar tuntas">Bukti belum diunggah</span>
                     ) : (
-                      <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-semibold">Tanpa BAST</span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-semibold">Tanpa BAST</span>
                     )}
                   </div>
                   <p className="text-muted-foreground mt-1 font-mono">{a.asset_code} · NUP {a.NUP}</p>

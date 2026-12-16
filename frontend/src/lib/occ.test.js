@@ -1,4 +1,3 @@
-/* eslint-env jest */
 import { resolveBaseVersion } from "./occ";
 
 // Inti perbaikan "toast konflik berulang / terus minta sinkron" pada edit

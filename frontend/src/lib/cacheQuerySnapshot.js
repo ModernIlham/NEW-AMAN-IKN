@@ -1,6 +1,6 @@
 import { FIELD_FILTER_DETAIL, filterSnapshotRows, sortSnapshotRows } from "./querySnapshotAset";
 import { FIELD_CARI_ASET } from "./pencarianLokal";
-import { hitungStatistikBaris } from "./statistikAset";
+import { buatStatistikAset } from "./statistikAset";
 
 function canonical(value) {
   if (Array.isArray(value)) return [...new Set(value)].sort();
@@ -75,7 +75,7 @@ export async function queryHalamanSnapshot({ source, cache, scope, meta, query, 
     timing.idbMs += clock() - start;
     const candidates = [];
     let baseRows = baseline ? null : [], baseBytes = 0;
-    const stats = { totalAssets: 0, totalValue: 0, activeCount: 0, maintenanceCount: 0 };
+    const stats = buatStatistikAset();
     const field = SORT_FIELD[query.sort] || "created_at";
     const count = baseline ? baseline.length : keys.length;
     for (let i = 0; i < count; i += batchSize) {
@@ -100,8 +100,7 @@ export async function queryHalamanSnapshot({ source, cache, scope, meta, query, 
       timing.scanned += rows.length;
       assertActive(signal); start = clock();
       const filtered = filterSnapshotRows(rows, query);
-      const partial = hitungStatistikBaris(filtered);
-      for (const k of Object.keys(stats)) stats[k] += partial[k];
+      stats.tambah(filtered);
       for (const row of filtered) candidates.push({ id: row.id, [field]: row[field],
         ...(["code_nup_asc", "code_nup_desc"].includes(query.sort) ? { NUP: row.NUP } : {}) });
       timing.queryMs += clock() - start;
@@ -109,7 +108,7 @@ export async function queryHalamanSnapshot({ source, cache, scope, meta, query, 
     if (baseRows) cache.putBase(baseKey, baseRows, baseBytes);
     assertActive(signal); start = clock();
     const ordered = sortSnapshotRows(candidates, SORT_FIELD[query.sort] ? query.sort : "newest");
-    index = { ids: ordered.map(r => r.id), stats: { ...stats, totalValue: stats.totalValue.toLocaleString("id-ID") } };
+    index = { ids: ordered.map(r => r.id), stats: stats.kartu() };
     timing.queryMs += clock() - start;
     cache.put(key, index);
   }

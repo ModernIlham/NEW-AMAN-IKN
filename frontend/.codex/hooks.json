@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "yarn ultracite fix --hook",
+            "type": "command"
+          }
+        ],
+        "matcher": "apply_patch"
+      }
+    ]
+  }
+}

@@ -20,6 +20,8 @@ describe("angkaAman", () => {
     expect(angkaAman(null)).toBe(0);
     expect(angkaAman(undefined)).toBe(0);
     expect(angkaAman("bukan angka")).toBe(0);
+    expect(angkaAman("2000abc")).toBe(0);
+    expect(angkaAman("0x10")).toBe(0);
     expect(angkaAman(NaN)).toBe(0);
     expect(angkaAman(Infinity)).toBe(0);
   });
@@ -72,4 +74,12 @@ describe("statistikUntukKartu", () => {
     expect(s.totalValue).toBe((1750000).toLocaleString("id-ID"));
     expect(s.totalAssets).toBe(1);
   });
+});
+
+test("kartu luring menjaga sen dan angka di luar jangkauan Number", () => {
+  const nilai = ["9007199254740993.01", "-0.02", "3e-2", "12abc"];
+  const kartu = statistikUntukKartu(nilai.map(purchase_price => ({ purchase_price })));
+  expect(kartu.totalValue).toBe("9.007.199.254.740.993,02");
+  expect(statistikUntukKartu([{ purchase_price: "1e6144" }]).totalValue).toBe("1e+6144");
+  expect(statistikUntukKartu([{ purchase_price: "9e6144" }, { purchase_price: "9e6144" }]).totalValue).toBe("Melebihi batas nilai");
 });

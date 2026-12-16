@@ -2361,6 +2361,10 @@ async def info_tandatangan(sr_id: str, tok: dict = Depends(require_sign_token)):
             "ada_dokumen": bool(str(sr.get("dok_file_id") or "").strip()),
             "dok_nama": sr.get("dok_nama", ""),
             "jumlah_halaman": int(sr.get("dok_halaman") or 0),
+            **({"sppbmn": {"awal": sr["sppbmn"]["awal"], "akhir": sr["sppbmn"]["akhir"],
+                           "bast": sr["sppbmn"]["bast"],
+                           "untuk_kpb": sr["sppbmn"]["kpb_id"] == sg["signer_id"]}}
+               if sr.get("sppbmn") else {}),
             # Hasil akhir bisa diunduh penanda tangan setelah SEMUA meneken dan
             # penerbit menempatkan QR; `menunggu_qr` menerangkan penantiannya.
             "siap_diunduh": _siap_diunduh(sr),
@@ -2398,6 +2402,18 @@ async def kirim_tandatangan(sr_id: str, payload: SpesimenIn, request: Request,
     _maks_hal = int(sr.get("dok_halaman") or 0)
     posisi_ttd = _posisi_bersih(payload.posisi, _maks_hal)
     posisi_lain = _posisi_bersih_banyak(payload.posisi_lain, _maks_hal)
+    manifest = sr.get("bast_otomasi_manifest") or {}
+    if sr.get("sppbmn") or manifest.get("sppbmn"):
+        from sppbmn import cek_posisi
+        if (sr.get("sppbmn") != manifest.get("sppbmn")
+                or sr.get("dok_file_id") != manifest.get("dok_file_id")
+                or sr.get("dok_halaman") != sr["sppbmn"]["akhir"]):
+            raise HTTPException(409, "Tunggu sampai dokumen SPPBMN siap ditandatangani.")
+        if sg["signer_id"] == sr["sppbmn"]["kpb_id"]:
+            from portal_bast_validitas import _identitas_signer
+            if {**_identitas_signer(sg), "jumlah_ttd": 2} not in manifest["wajib"]:
+                raise HTTPException(409, "Identitas KPB tidak sesuai dengan dokumen.")
+        cek_posisi(sr["sppbmn"], sg, posisi_ttd, posisi_lain)
     # KELENGKAPAN DITEGAKKAN DI SERVER, bukan hanya di layar. Link e-sign
     # dibuka di peramban tamu yang tak terkendali, dan kiriman yang kurang
     # TIDAK BISA diperbaiki sesudahnya: link sekali-pakai langsung tertutup

@@ -123,9 +123,8 @@ def punya_alfa(data: bytes) -> bool:
     """
     try:
         from PIL import Image as PILImage
-        img = PILImage.open(io.BytesIO(data))
-        return img.mode in ("RGBA", "LA") or (
-            img.mode == "P" and "transparency" in img.info)
+        with PILImage.open(io.BytesIO(data)) as img:
+            return img.mode in ("RGBA", "LA") or "transparency" in img.info
     except Exception:
         return False
 

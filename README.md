@@ -767,12 +767,16 @@ UPLOADCARE_PUBLIC_KEY=xxx
 # Kosong = tanggal 1. Kuota Uploadcare dihitung dalam OPERASI: 1 foto = 2 operasi.
 UPLOADCARE_TANGGAL_SIKLUS=23
 # Konversi foto ke WebP di latar: jatuh ke Pillow lokal bila Tinify habis
-# (default aktif). WEBP_LOKAL_AKTIF=0 mematikan; WEBP_LOKAL_KUALITAS default 82.
+# WEBP_LOKAL_AKTIF=0 mematikan jalur ini. Biarkan WEBP_LOKAL_KUALITAS
+# kosong untuk profil otomatis (JPEG 85, PNG foto 78, grafis lossless).
 WEBP_LOKAL_AKTIF=1
+WEBP_LOKAL_KUALITAS=
 ILOVEAPI_PUBLIC_KEY=xxx
 ILOVEAPI_SECRET_KEY=xxx
 WHIPDOC_API_KEY=xxx
 ```
+
+Lihat [pengukuran WebP dan kontrak data dasbor](docs/EVALUASI-WEBP-ANALITIK.md) untuk cara menguji perubahan kualitas dan ukuran.
 
 `ADMIN_BOOTSTRAP_TOKEN` hanya diperlukan saat database pengguna masih kosong.
 Buat dengan `openssl rand -hex 32`, restart backend, lalu pasang admin awal:

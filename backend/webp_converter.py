@@ -43,7 +43,8 @@ from pymongo import ReturnDocument
 
 from db import db, fs_bucket
 from shared_utils import delete_photo_from_gridfs, get_photo_from_gridfs
-from foto_kompresi import AMBANG_HEMAT_PERSEN, sumber_foto_valid, verifikasi_foto
+from foto_kompresi import (AMBANG_HEMAT_PERSEN, enkode_webp,
+                           sumber_foto_valid, verifikasi_foto)
 from tinify_service import HasilTinify
 import activity_tracker
 
@@ -74,7 +75,7 @@ LEASE_TTL = 120
 # kecil. Kompres ULANG WebP→WebP (sampai hemat < 1%) TETAP hanya lewat Tinify:
 # meng-encode ulang lossy secara lokal berulang kali menumpuk penurunan mutu.
 LOKAL_AKTIF = os.environ.get("WEBP_LOKAL_AKTIF", "1") != "0"
-LOKAL_KUALITAS = int(os.environ.get("WEBP_LOKAL_KUALITAS", "82"))
+LOKAL_KUALITAS = os.environ.get("WEBP_LOKAL_KUALITAS") or None
 _TINIFY_TAK_MELAYANI = ("kuota", "tidak_tersedia")
 
 # ── Fase migrasi THUMBNAIL inline (lokal PIL, TANPA Tinify) ──
@@ -200,36 +201,8 @@ def verifikasi_webp(webp_bytes, lebar, tinggi) -> bool:
 
 
 def webp_lokal(data, kualitas=None):
-    """JPEG/PNG → WebP dengan Pillow; None bila tak aman/tak mungkin. MURNI.
-
-    Foto ber-tag EXIF Orientation ≠ 1 DILEWATI: piksel mentahnya miring dan
-    hanya tag itu yang meluruskannya, sedangkan blob WebP keluaran tak membawa
-    EXIF — fotonya akan tampil miring. Biarkan untuk Tinify. Resolusi tak
-    diubah; alfa disimpan lossless (`alpha_quality=100`) agar lolos gerbang
-    alfa-identik `verifikasi_foto`.
-    """
-    from PIL import Image
-    from foto_kompresi import MAKS_PIKSEL_FOTO
-    try:
-        with Image.open(io.BytesIO(data)) as img:
-            if (img.format or "").upper() not in ("JPEG", "PNG"):
-                return None
-            if img.width * img.height > MAKS_PIKSEL_FOTO:
-                return None
-            orientasi = img.getexif().get(0x0112)
-            if orientasi not in (None, 1):
-                return None
-            img.load()
-            if img.mode == "P":
-                img = img.convert("RGBA")
-            elif img.mode not in ("RGB", "RGBA", "L", "LA"):
-                img = img.convert("RGB")
-            out = io.BytesIO()
-            img.save(out, format="WEBP", quality=int(kualitas or LOKAL_KUALITAS),
-                     alpha_quality=100, method=6)
-            return out.getvalue()
-    except Exception:
-        return None
+    """Enkode tanpa mengubah ukuran, profil warna atau orientasi."""
+    return enkode_webp(data, LOKAL_KUALITAS if kualitas is None else kualitas)
 
 
 # ───────────────── re-encode thumbnail inline JPEG → WebP (lokal) ─────────────
@@ -245,13 +218,8 @@ def _reencode_thumb_uri(uri):
     if not isinstance(uri, str) or not uri.startswith("data:image/jpeg"):
         return None
     try:
-        from PIL import Image
         b = base64.b64decode(uri.split(",", 1)[1])
-        img = Image.open(io.BytesIO(b))
-        img.load()
-        buf = io.BytesIO()
-        img.save(buf, format="WEBP", quality=THUMB_WEBP_Q, method=6)
-        wb = buf.getvalue()
+        wb = enkode_webp(b, THUMB_WEBP_Q)
         if not wb or len(wb) >= len(b):
             return None  # tak lebih kecil → biarkan JPEG apa adanya
         return "data:image/webp;base64," + base64.b64encode(wb).decode("ascii")
@@ -656,8 +624,8 @@ async def _proses_satu(sumber, cadangan=0, lokal_saja=False, hanya_perlu_tinify=
     metode, lokal_ditolak = "tinify", False
     if (konversi_pertama and LOKAL_AKTIF and hasil.status in _TINIFY_TAK_MELAYANI):
         lokal = await asyncio.to_thread(webp_lokal, old_bytes)
-        if lokal and await asyncio.to_thread(verifikasi_foto, old_bytes, lokal) \
-                and layak_ganti(len(old_bytes), len(lokal), AMBANG_HEMAT_PERSEN):
+        if (lokal and layak_ganti(len(old_bytes), len(lokal), AMBANG_HEMAT_PERSEN)
+                and await asyncio.to_thread(verifikasi_foto, old_bytes, lokal)):
             hasil, metode = HasilTinify(data=lokal, status="ok"), "lokal"
         else:
             # Lokal tak layak (miring/tak lebih kecil/gerbang mutu) BUKAN
@@ -681,7 +649,7 @@ async def _proses_satu(sumber, cadangan=0, lokal_saja=False, hanya_perlu_tinify=
         return hasil.status
 
     # Gerbang keamanan 1: hasil WebP utuh & dimensi identik dgn sumber.
-    if not await asyncio.to_thread(verifikasi_foto, old_bytes, webp):
+    if metode != "lokal" and not await asyncio.to_thread(verifikasi_foto, old_bytes, webp):
         await _catat_progres(old_id, meta, "perlu_periksa", alasan="hasil_tidak_aman")
         return "verifikasi_gagal"
 

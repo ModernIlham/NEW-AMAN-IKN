@@ -1,4 +1,5 @@
 import axios from "axios";
+import { formatNilaiAset } from "./grafik-aset";
 import { toast } from "sonner";
 import { clearSnapshot, getSnapshotAssets, getSnapshotPage, snapshotMeta, isSnapshotExpired } from "@/lib/offlineSnapshot";
 import { statistikUntukKartu } from "@/lib/statistikAset";
@@ -427,7 +428,7 @@ export function buatPemuatDaftarAset(konteks) {
       buildFilterParams(params);
       const r = await axios.get(`${API}/assets/stats?${params.toString()}`, { signal: tiket.signal });
       if (!penjaga.berlaku(tiket)) return HASIL_USANG;
-      setStats({ totalAssets: r.data.total_assets||0, totalValue: (r.data.total_value||0).toLocaleString('id-ID'), activeCount: r.data.active_count||0, maintenanceCount: r.data.maintenance_count||0 });
+      setStats({ totalAssets: r.data.total_assets||0, totalValue: formatNilaiAset(r.data.total_value_exact ?? r.data.total_value), activeCount: r.data.active_count||0, maintenanceCount: r.data.maintenance_count||0 });
     } catch {
       if (!penjaga.berlaku(tiket)) return HASIL_USANG;
     } finally { penjaga.selesai(tiket); }

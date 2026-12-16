@@ -1,4 +1,3 @@
-/* eslint-env jest */
 import { resolveHapticPattern, HAPTIC_PATTERNS, haptic } from "./haptics";
 
 // Pemetaan nama kejadian → pola getar. Pola tiap kejadian harus BEDA agar

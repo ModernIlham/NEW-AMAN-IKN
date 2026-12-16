@@ -12,6 +12,8 @@ from PIL import Image, ImageChops, ImageStat
 
 AMBANG_HEMAT_PERSEN = 1.0
 MAKS_PIKSEL_FOTO = 40_000_000
+KUALITAS_FOTO = 85
+KUALITAS_FOTO_PNG = 78
 
 # Penjaga perubahan besar, BUKAN ukuran perseptual/OCR atau bukti bahwa lossy
 # identik dengan sumber. Bandingkan SEMUA piksel terlihat tanpa resize/sampling.
@@ -62,6 +64,10 @@ def _buka_foto(data: bytes, *, wajib_webp=False):
         # WebP keluaran hanya 8 bit per kanal. Konversi RGBA untuk membandingkan
         # PNG 16-bit atau floating point akan menjepit nilainya dan bisa
         # menyamarkan hilangnya detail; simpan sumber presisi tinggi apa adanya.
+        # PNG RGB/RGBA 16-bit dibuka Pillow sebagai RGB/RGBA 8-bit.
+        # IHDR menyimpan kedalaman per kanal tepat sesudah lebar dan tinggi.
+        if pemeriksaan.format == "PNG" and data[24] > 8:
+            raise ValueError("PNG presisi tinggi harus dipertahankan")
         if pemeriksaan.mode not in ("1", "L", "LA", "P", "RGB", "RGBA", "CMYK", "YCbCr"):
             raise ValueError("Presisi warna sumber tidak boleh diturunkan")
         pemeriksaan.verify()
@@ -98,8 +104,13 @@ def verifikasi_foto(sumber: bytes, hasil: bytes) -> bool:
     """
     try:
         with _buka_foto(sumber) as awal, _buka_foto(hasil, wajib_webp=True) as akhir:
+            if awal.info.get("icc_profile") != akhir.info.get("icc_profile"):
+                return False
             if awal.size != akhir.size:
                 return False
+            # Cegah kompresi lanjutan mengaburkan huruf/garis dari grafis
+            # yang sudah disimpan lossless. Periksa piksel terlihat saja.
+            grafis = awal.format in ("PNG", "WEBP") and grafis_datar(awal)
             jumlah_kuadrat = [0.0, 0.0, 0.0]
             lebar, tinggi = awal.size
             for y in range(0, tinggi, SISI_BLOK):
@@ -111,6 +122,15 @@ def verifikasi_foto(sumber: bytes, hasil: bytes) -> bool:
                             with ImageChops.difference(alfa_a, alfa_b) as beda_alfa:
                                 if beda_alfa.getbbox() is not None:
                                     return False
+                            if grafis:
+                                # Bandingkan juga tepi antialias dengan alfa sekecil 1.
+                                # Hanya piksel transparan penuh yang boleh diabaikan.
+                                with alfa_a.point(lambda v: 0 if v else 255) as kosong:
+                                    a.paste(0, mask=kosong)
+                                    b.paste(0, mask=kosong)
+                                if a.tobytes() != b.tobytes():
+                                    return False
+                                continue
                             with a.convert("RGB") as rgb_a, b.convert("RGB") as rgb_b:
                                 with ImageChops.difference(rgb_a, rgb_b) as beda:
                                     # Selisih RGB premultiplied-alpha sama pada
@@ -128,3 +148,58 @@ def verifikasi_foto(sumber: bytes, hasil: bytes) -> bool:
             return max(math.sqrt(v / (lebar * tinggi)) for v in jumlah_kuadrat) <= MAKS_RMS_GLOBAL
     except Exception:
         return False
+
+
+def grafis_datar(gambar: Image.Image) -> bool:
+    """Kenali teks, ikon dan tabel tanpa memperkecil gambar yang akan disimpan.
+
+    Sampel terdekat mempertahankan warna asli garis. Abaikan latar transparan
+    agar foto potongan dengan ruang kosong luas tetap diperlakukan sebagai foto.
+    """
+    if gambar.mode in ("1", "P"):
+        return True
+    ukuran = (min(160, gambar.width), min(160, gambar.height))
+    with gambar.resize(ukuran, Image.Resampling.NEAREST) as sampel:
+        with sampel.convert("RGBA") as rgba:
+            warna = rgba.getcolors(ukuran[0] * ukuran[1])
+    jumlah = [n for n, (_, _, _, alfa) in warna if alfa]
+    # Ambang relatif mencegah foto kecil otomatis dianggap grafis.
+    terlihat = sum(jumlah)
+    return (not terlihat or len(jumlah) <= min(512, terlihat // 8)
+            or max(jumlah) >= terlihat * 0.30)
+
+
+def enkode_webp(data: bytes, kualitas: int | None = None):
+    """Kandidat WebP satu kali dari sumber utuh. Pemanggil memeriksa mutu dan ukuran."""
+    try:
+        with _buka_foto(data) as gambar:
+            if gambar.format not in ("JPEG", "PNG") or gambar.mode == "CMYK":
+                return None
+            if gambar.getexif().get(274, 1) != 1:
+                return None  # orientasi sensor tidak boleh hilang saat EXIF dibuang
+            profil = gambar.info.get("icc_profile")
+            if profil and gambar.mode in ("L", "LA"):
+                return None  # profil abu-abu tidak dapat ditempelkan ke RGB
+            lossless = grafis_datar(gambar)
+            if kualitas is None:
+                # JPEG kamera sudah pernah lossy. Beri lebih banyak ruang
+                # daripada foto kontinu dari PNG yang belum kehilangan detail.
+                kualitas = KUALITAS_FOTO if gambar.format == "JPEG" else KUALITAS_FOTO_PNG
+            opsi = {
+                "lossless": lossless,
+                "quality": 75 if lossless else min(100, max(1, int(kualitas))),
+                "method": 4 if lossless else 6,
+                "alpha_quality": 100,
+                "icc_profile": profil or b"",
+            }
+            out = io.BytesIO()
+            # tRNS juga sah pada PNG RGB dan L. Pillow tidak otomatis
+            # menerjemahkan kunci transparansi tersebut menjadi kanal alfa.
+            if gambar.mode in ("RGB", "RGBA") and "transparency" not in gambar.info:
+                gambar.save(out, format="WEBP", **opsi)
+            else:
+                with gambar.convert("RGBA") as rgba:
+                    rgba.save(out, format="WEBP", **opsi)
+            return out.getvalue()
+    except (OSError, SyntaxError, ValueError, TypeError, Image.DecompressionBombError):
+        return None

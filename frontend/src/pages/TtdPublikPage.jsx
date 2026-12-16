@@ -341,6 +341,13 @@ function TandaTangan({ id, token }) {
             {info.judul_tampil || info.judul}
           </p>
         </div>
+        {info.sppbmn && (
+          <p className="rounded-lg bg-muted p-3 text-sm" data-testid="ttd-sppbmn">
+            {info.sppbmn.untuk_kpb
+              ? `Tanda tangani BAST di halaman ${info.sppbmn.bast} dan SPPBMN di halaman ${info.sppbmn.akhir}.`
+              : `Tempatkan tanda tangan Anda sebelum halaman ${info.sppbmn.awal}. SPPBMN hanya ditandatangani KPB.`}
+          </p>
+        )}
         <AturPosisiTtd
           jenis="ttd"
           bangunUrlHalaman={(hal, c) =>
@@ -354,7 +361,7 @@ function TandaTangan({ id, token }) {
              ini. Tanpa diteruskan ke sini, layar tak punya ukuran "lengkap"
              dan tombol Bubuhkan kembali bisa ditekan saat masih kurang. */
           wajib={sg.jumlah_ttd || 1}
-          izinkanDeklarasiKurang={(sg.jumlah_ttd || 1) > 1}
+          izinkanDeklarasiKurang={!info.sppbmn?.untuk_kpb && (sg.jumlah_ttd || 1) > 1}
           deklarasiKurang={deklarasiTanpaArea}
           onDeklarasiKurang={(v) => {
             setDeklarasiTanpaArea(v);

@@ -19,6 +19,7 @@ from PIL import Image as PILImage, ImageOps
 import httpx
 
 from db import db
+from foto_kompresi import MAKS_PIKSEL_FOTO
 from auth_utils import require_user, require_super_admin
 from shared_utils import TINIFY_API_KEY
 
@@ -184,74 +185,39 @@ def _mungkin_ditagih(exc: Exception) -> bool:
 # ============================================================================
 # Plafon piksel: 50 MP didekode Pillow ~150 MB RGB. Tanpa plafon, satu
 # unggahan bisa menahan ratusan MB per permintaan.
-MAKS_PIKSEL = 40_000_000
+MAKS_PIKSEL = MAKS_PIKSEL_FOTO
 
 # ============================================================================
 # COMPRESSION METHODS
 # ============================================================================
 def compress_with_pillow(image_bytes: bytes, max_size_kb: int = 500) -> bytes:
-    """Kompresi lokal dengan Pillow (selalu tersedia).
+    """Optimasi saat unggah. Konversi WebP resolusi penuh dilakukan worker.
 
-    Tiga cacat yang dulu merusak foto bukti inventarisasi, kini ditutup:
-
-    1.  **Orientasi EXIF dibuang.** Kamera HP menyimpan foto dalam orientasi
-        sensor lalu menandai putarannya di tag EXIF `Orientation`. Karena
-        blok EXIF tak ikut disimpan, foto tersimpan MIRING permanen — dan
-        tanpa tag itu tak ada lagi informasi untuk membetulkannya otomatis.
-        `exif_transpose` memutar pikselnya lebih dulu, sehingga hasilnya
-        benar tanpa bergantung pada tag apa pun.
-    2.  **PNG transparan dipaksa JPEG.** Pindaian dokumen, tangkapan layar
-        SIMAN, dan spesimen tanda tangan potong kehilangan transparansi dan
-        mendapat artefak JPEG pada garis tipis serta huruf kecil. Kini PNG
-        tetap PNG.
-    3.  **Tanpa plafon piksel.** Berkas 50 megapiksel didekode utuh ke RAM
-        (~150 MB RGB) sebelum apa pun diperiksa.
+    Ukuran JPEG terkompresi tidak menentukan jumlah piksel yang dibutuhkan
+    untuk membaca label. Target KB hanya menentukan mutu awal, bukan izin
+    memperkecil dimensi atau mengulang encode sampai mutu 25.
     """
-    try:
-        img = PILImage.open(io.BytesIO(image_bytes))
-        # Plafon piksel SEBELUM dekode penuh — pertahanan terhadap
-        # "decompression bomb" sekaligus penjaga memori.
-        if (img.width * img.height) > MAKS_PIKSEL:
+    with PILImage.open(io.BytesIO(image_bytes)) as img:
+        if img.width * img.height > MAKS_PIKSEL:
             raise ValueError(f"Gambar {img.width}x{img.height} melebihi plafon piksel")
-        # Putar dulu menurut EXIF, SEBELUM konversi mode apa pun.
-        try:
-            img = ImageOps.exif_transpose(img) or img
-        except Exception:
-            pass
-
-        # PNG/GIF ber-transparansi tetap PNG. Meratakannya ke putih adalah
-        # kerusakan yang tak bisa dibatalkan pada dokumen pindaian.
-        punya_alfa = img.mode in ("RGBA", "LA") or (
-            img.mode == "P" and "transparency" in img.info)
-        if punya_alfa:
-            keluar_png = io.BytesIO()
-            img.save(keluar_png, format="PNG", optimize=True)
-            hasil_png = keluar_png.getvalue()
-            # Hanya dipakai bila memang lebih kecil; kalau tidak, kembalikan
-            # yang asli daripada membengkakkannya.
-            return hasil_png if len(hasil_png) < len(image_bytes) else image_bytes
-
-        if img.mode != "RGB":
-            img = img.convert("RGB")
-
-        current_size = len(image_bytes) / 1024
-        if current_size > max_size_kb:
-            ratio = (max_size_kb / current_size) ** 0.5
-            new_width = int(img.width * ratio)
-            new_height = int(img.height * ratio)
-            img = img.resize((new_width, new_height), PILImage.LANCZOS)
-
+        if (img.format not in ("JPEG", "PNG") or getattr(img, "is_animated", False)
+                or img.mode == "CMYK" or (img.format == "PNG" and image_bytes[24] > 8)):
+            return image_bytes
+        putar = img.getexif().get(274, 1) in range(2, 9)
+        if putar:
+            ImageOps.exif_transpose(img, in_place=True)
         output = io.BytesIO()
-        quality = 85
-        img.save(output, format='JPEG', quality=quality, optimize=True)
-        while output.tell() / 1024 > max_size_kb and quality > 30:
-            output = io.BytesIO()
-            quality -= 10
-            img.save(output, format='JPEG', quality=quality, optimize=True)
-        return output.getvalue()
-    except Exception as e:
-        logger.error(f"Pillow compression error: {e}")
-        raise
+        if img.format == "PNG":
+            # Termasuk tangkapan layar tanpa alfa dan PNG berkunci tRNS.
+            img.save(output, format="PNG", optimize=True)
+        else:
+            # Pertahankan tabel kuantisasi dan subsampling berkas kecil.
+            # Jangan membuang detail warna 4:4:4 pada label kamera.
+            besar = len(image_bytes) > max_size_kb * 1024
+            img.save(output, format="JPEG", quality=90 if besar else "keep",
+                     subsampling="keep", optimize=True, icc_profile=img.info.get("icc_profile"))
+        hasil = output.getvalue()
+        return hasil if putar or len(hasil) < len(image_bytes) else image_bytes
 
 
 async def compress_with_tinify(image_bytes: bytes) -> Optional[bytes]:
@@ -475,8 +441,11 @@ async def auto_compress_image(image_data_b64: str) -> tuple:
         # kebenaran yang dipakai bersama indikator kuota di layar. Dulu daftar
         # ini ditulis ulang di sini; rantai dan indikatornya lalu bisa berbeda
         # tanpa ada yang menyadarinya. Uji anti-drift menagih keduanya sejalan.
-        sudah_optimal = False
+        from gerbang_media import punya_alfa
+        transparan = await asyncio.to_thread(punya_alfa, image_bytes)
         for method_name in URUTAN:
+            if transparan:
+                break  # jangan meratakan tanda tangan atau kunci transparansi PNG
             compress_fn = _FUNGSI_KOMPRESI.get(method_name)
             if compress_fn is None:
                 continue    # "pillow" bukan layanan jaringan — ditangani di bawah
@@ -486,7 +455,6 @@ async def auto_compress_image(image_data_b64: str) -> tuple:
                 # optimal. Mencoba layanan berikutnya hanya membakar kuota
                 # Compresto/Uploadcare tanpa hasil — salah satu jalan "1
                 # terhitung di Compresto padahal Tinify masih bersaldo".
-                sudah_optimal = True
                 break
             if compressed and len(compressed) < original_size:
                 compressed_b64 = base64.b64encode(compressed).decode('utf-8')
@@ -506,7 +474,7 @@ async def auto_compress_image(image_data_b64: str) -> tuple:
         # dilempar ke thread sejak lama. Gejalanya tampak seperti "server
         # lambat", bukan seperti kompresi yang memblokir.
         compressed = await asyncio.to_thread(compress_with_pillow, image_bytes)
-        if sudah_optimal and len(compressed) >= original_size:
+        if len(compressed) >= original_size:
             # Foto yang sudah optimal tak dibengkakkan ulang oleh Pillow.
             return image_data_b64, "none", original_size, original_size
         compressed_b64 = base64.b64encode(compressed).decode('utf-8')

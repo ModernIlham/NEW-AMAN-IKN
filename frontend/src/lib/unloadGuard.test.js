@@ -1,4 +1,3 @@
-/* eslint-env jest */
 import { hasUnsyncedWork } from "./unloadGuard";
 
 // Penentu apakah reload/keluar perlu ditahan demi keamanan data offline.

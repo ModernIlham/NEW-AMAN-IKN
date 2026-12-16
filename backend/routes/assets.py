@@ -18,6 +18,7 @@ from fastapi.responses import Response
 from pymongo.errors import DuplicateKeyError
 
 from db import db, fs_bucket
+from asset_analytics import hasil_grafik, pipeline_grafik
 from asset_fields import SCALAR_FIELD_NAMES
 from asset_filter_details import (DetailFilterAset, baca_detail_filter_aset,
                                   filter_garansi, nomor_psp_filter, pola_operasional)
@@ -39,7 +40,7 @@ from auth_utils import (
     require_user_or_query_token, require_writer,
 )
 from shared_utils import (
-    kunci_idem,
+    kunci_idem, kunci_cache_dari_kueri,
     invalidate_asset_cache, cache_get, cache_set,
     log_audit, nama_pelaku, compute_changes, create_thumbnail, create_gallery_thumbnail,
     store_photo_to_gridfs, get_photo_from_gridfs, delete_photo_from_gridfs,
@@ -688,12 +689,7 @@ def kunci_cache_kueri(_user, query: dict) -> str:
     isolasi satker ikut terbentuk — bukan dari daftar parameter yang harus
     diingat seseorang untuk diperbarui setiap kali ada filter baru.
     """
-    import hashlib
-    # Diurutkan per kunci supaya urutan penyisipan tak mengubah hasil; `repr`
-    # dipakai karena nilai query memuat regex terkompilasi yang tak bisa
-    # di-JSON-kan.
-    sidik = repr(sorted((k, repr(v)) for k, v in query.items()))
-    return f"{kode_satker_user(_user)}|{hashlib.sha1(sidik.encode()).hexdigest()}"
+    return kunci_cache_dari_kueri(_user, query)
 
 
 @assets_router.get("/assets")
@@ -1103,63 +1099,16 @@ async def get_assets_stats(
 
 @assets_router.get("/assets/analytics")
 async def get_assets_analytics(activity_id: str = "", _user: dict = Depends(require_user)):
-    """Get analytics data for charts (cached 2 min per activity)"""
+    """Seluruh aset kegiatan dalam lingkup akun, termasuk di luar peringkat grafik."""
     await pastikan_akses_kegiatan_id(_user, activity_id)
-    cache_key = f"finite2|{kode_satker_user(_user)}|{activity_id or '_all'}"
-    _cached = await cache_get("analytics", cache_key)
-    if _cached is not None:
-        return _cached
+    query = await scope_query_aset(_user, {"activity_id": activity_id} if activity_id else {})
+    cache_key = "grafik3|" + kunci_cache_kueri(_user, query)
+    cached = await cache_get("analytics", cache_key)
+    if cached is not None:
+        return cached
 
-    query = {}
-    if activity_id:
-        query["activity_id"] = activity_id
-    query = await scope_query_aset(_user, query)
-
-    price_convert = ekspresi_harga()
-
-    # SATU lintasan $facet: $match memilih set (via indeks activity_id) SEKALI,
-    # lalu 5 grouping berjalan atas set yang sama — menggantikan 5 aggregation
-    # terpisah yang masing-masing memindai ulang set yang sama. $limit tiap
-    # cabang menyamai batas to_list(...) lama (keluaran identik).
-    facet_res = await db.assets.aggregate([
-        {"$match": query},
-        {"$facet": {
-            "by_category": [
-                {"$group": {"_id": "$category", "count": {"$sum": 1}, "value": {"$sum": price_convert}}},
-                {"$sort": {"count": -1}}, {"$limit": 15},
-            ],
-            "by_condition": [
-                {"$group": {"_id": {"$ifNull": ["$condition", "Tidak Diketahui"]}, "count": {"$sum": 1}}},
-                {"$sort": {"count": -1}}, {"$limit": 20},
-            ],
-            "by_status": [
-                {"$group": {"_id": {"$ifNull": ["$status", "Tidak Diketahui"]}, "count": {"$sum": 1}}},
-                {"$sort": {"count": -1}}, {"$limit": 20},
-            ],
-            "by_location": [
-                {"$group": {"_id": {"$ifNull": ["$location", "Tidak Diketahui"]}, "count": {"$sum": 1}}},
-                {"$sort": {"count": -1}}, {"$limit": 10},
-            ],
-            "by_eselon": [
-                {"$group": {"_id": {"$ifNull": ["$eselon1", "Tidak Diketahui"]}, "count": {"$sum": 1}, "value": {"$sum": price_convert}}},
-                {"$sort": {"value": -1}}, {"$limit": 10},
-            ],
-        }},
-    ]).to_list(1)
-    facets = facet_res[0] if facet_res else {}
-    cat_res = facets.get("by_category", [])
-    cond_res = facets.get("by_condition", [])
-    stat_res = facets.get("by_status", [])
-    loc_res = facets.get("by_location", [])
-    eselon_res = facets.get("by_eselon", [])
-
-    result = {
-        "by_category": [{"name": r["_id"] or "Lainnya", "count": r["count"], "value": harga_json(r["value"]), "value_exact": harga_teks_eksak(r["value"])} for r in cat_res],
-        "by_condition": [{"name": r["_id"] or "Lainnya", "count": r["count"]} for r in cond_res],
-        "by_status": [{"name": r["_id"] or "Lainnya", "count": r["count"]} for r in stat_res],
-        "by_location": [{"name": r["_id"] or "Lainnya", "count": r["count"]} for r in loc_res],
-        "by_eselon": [{"name": r["_id"] or "Lainnya", "count": r["count"], "value": harga_json(r["value"]), "value_exact": harga_teks_eksak(r["value"])} for r in eselon_res],
-    }
+    facets = await db.assets.aggregate(pipeline_grafik(query)).to_list(1)
+    result = hasil_grafik(facets[0] if facets else {})
     await cache_set("analytics", cache_key, result)
     return result
 
