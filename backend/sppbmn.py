@@ -5,7 +5,7 @@ from xml.sax.saxutils import escape
 from fastapi import HTTPException
 
 from bast_pasal import baris_pj_tambahan, label_unit, rujukan_pasal1
-from pegawai_utils import is_aktif
+from identitas_bast import nomor_baku, pegawai_satker
 from pejabat_utils import (
     jabatan_kapasitas_kpb, pejabat_berlaku_untuk_peran, penandatangan_kpb,
     peran_penyerah_bast,
@@ -71,24 +71,22 @@ async def siapkan(database, payload, kode, tanggal, aset):
     if tambahan and payload.jenis != "operasional_unit":
         raise HTTPException(400, "Penanggung jawab tambahan hanya untuk penyerahan operasional.")
     orang = [payload.pihak_kedua, *tambahan]
-    nomor = [_teks(p.nip) for p in orang]
+    nomor = [nomor_baku(p.nip) for p in orang]
     if any(n in ("", "-") for n in nomor):
         raise HTTPException(400, "Lengkapi NIP/NIK setiap penerima SPPBMN dari Master Pegawai.")
-    if kpb["nip"] in nomor or (payload.penyerah_atas_nama_kpb and _teks(pertama.nip) in nomor):
+    if nomor_baku(kpb["nip"]) in nomor or (payload.penyerah_atas_nama_kpb and nomor_baku(pertama.nip) in nomor):
         raise HTTPException(400, "KPB dan penyerah tidak dapat menunjuk diri sendiri sebagai penerima.")
     if len(set(nomor)) != len(nomor):
         raise HTTPException(400, "Satu penerima cukup dicantumkan sekali. Gabungkan pilihan barangnya.")
-    master = await database.pegawai.find(
-        {"kode_satker": kode, "nip": {"$in": nomor}},
-        {"_id": 0, "id": 1, "nama": 1, "nip": 1, "status": 1},
-    ).to_list(None)
-    for i, p in enumerate(orang):
-        cocok = [m for m in master if m["nip"] == nomor[i]]
-        label = f"Penanggung jawab {i}" if i else "Penerima utama"
-        if (len(cocok) != 1 or not is_aktif(cocok[0])
-                or _identitas(cocok[0]) != _identitas(p.model_dump())
-                or (p.pegawai_id and p.pegawai_id != cocok[0].get("id"))):
-            raise HTTPException(400, f"{label} harus cocok dengan satu pegawai aktif di satker aset. Periksa nama dan NIP/NIK.")
+    master = await pegawai_satker(database, kode, [p.model_dump() for p in orang])
+    for i, (pegawai, alasan) in enumerate(master):
+        if alasan:
+            label = f"Penanggung jawab {i}" if i else "Penerima utama"
+            raise HTTPException(400, f"{label} — {alasan}")
+        # PDF, e-sign dan rencana penugasan harus memakai identitas yang sama.
+        orang[i].nama = pegawai["nama"].strip()
+        orang[i].nip = str(pegawai["nip"]).strip()
+        orang[i].pegawai_id = str(pegawai.get("id") or "")
     return {"kpb": kpb, "nomor": _teks(payload.nomor_sppbmn),
             "dasar": _teks(payload.dasar_sppbmn), "tujuan": _teks(payload.tujuan_sppbmn)}
 

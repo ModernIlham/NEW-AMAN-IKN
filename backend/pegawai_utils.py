@@ -300,7 +300,7 @@ def nama_lengkap(pegawai):
 def is_aktif(pegawai):
     """True bila pegawai berstatus aktif (status kosong dianggap aktif). MURNI."""
     st = str((pegawai or {}).get("status") or "aktif").strip() or "aktif"
-    return st == "aktif"
+    return st.casefold() == "aktif"
 
 
 def is_meninggal(pegawai):

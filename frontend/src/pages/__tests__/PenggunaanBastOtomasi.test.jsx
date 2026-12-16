@@ -259,3 +259,16 @@ test("revisi SPPBMN mempertahankan dasar, tanpa nomor lama atau penunjukan pada 
   fireEvent.change(screen.getByTestId("bast-revisi-mode"), { target: { value: "mencabut" } });
   expect(screen.queryByTestId("bast-sppbmn")).not.toBeInTheDocument();
 });
+
+test("nama lama pada aset dapat ditautkan ke identitas Master sesuai NIP setelah diperiksa", async () => {
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-buat-bast"));
+  expect(await screen.findByTestId("bast-saran-master")).toHaveTextContent("Budi");
+  expect(screen.getByTestId("bast-penerima")).toHaveValue("Pemegang");
+  fireEvent.click(screen.getByText("Gunakan identitas Master Pegawai"));
+  expect(screen.queryByTestId("bast-penerima")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("bast-simpan"));
+  await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/bast$/),
+    expect.objectContaining({ pihak_kedua: expect.objectContaining({ nama: "Budi", nip: "111", pegawai_id: "p1" }) }),
+    expect.anything()));
+});

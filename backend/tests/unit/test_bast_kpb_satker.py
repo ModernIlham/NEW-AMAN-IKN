@@ -1087,3 +1087,48 @@ def test_sppbmn_otoritas_dan_identitas_tidak_ambigu(dbx, kasus):
     assert e.value.status_code == 400
     assert not _jalan(dbx.surat.find_one({}))
     assert not _jalan(dbx.bast_serah_terima.find_one({}))
+
+
+def test_sppbmn_identitas_dengan_gelar_dan_nip_berpemisah(dbx):
+    from identitas_bast import pegawai_satker
+    async def skenario():
+        await dbx.pegawai.insert_one({"id": "p3", "kode_satker": SATKER, "nama": "Dewi Utama",
+            "nip": "198001011999012003", "gelar_depan": "Dr.", "gelar_belakang": "S.T.", "status": "Aktif"})
+        b = await _penunjukan(dbx, pihak_kedua=rb.PihakIn(
+            nama="Dr. Dewi Utama, S.T.", nip="19800101 199901 2 003"))
+        assert b["pihak_kedua"]["nama"] == "Dewi Utama"
+        assert b["pihak_kedua"]["nip"] == "198001011999012003"
+        assert b["pihak_kedua"]["pegawai_id"] == "p3"
+        assert b["portal_otomasi"]["items"][0]["penerima"]["pegawai_id"] == "p3"
+        await dbx.pegawai.update_one({"id": "p3"}, {"$set": {"kode_satker": "asing"}})
+        [(peg, alasan)] = await pegawai_satker(dbx, SATKER, [b["pihak_kedua"]])
+        assert peg is None and "satker" in alasan
+    _jalan(skenario())
+
+
+def test_sppbmn_pegawai_lama_harus_terbukti_satu_satker(dbx):
+    from identitas_bast import pegawai_satker
+    async def skenario():
+        kode = "123456789012345678AB"
+        await dbx.satker.insert_one({"kode_satker": SATKER, "kode_satker_lengkap": kode})
+        pihak = {"nama": "Dewi", "nip": "112233445566"}
+        await dbx.pegawai.insert_one({**pihak, "nip": "1122 3344 5566", "id": "lama", "status": "aktif"})
+        [(peg, alasan)] = await pegawai_satker(dbx, SATKER, [pihak])
+        assert not peg and "Kode satker" in alasan
+        await dbx.pegawai.update_one({"id": "lama"}, {"$set": {"kode_satker_lengkap": kode}})
+        [(peg, alasan)] = await pegawai_satker(dbx, SATKER, [pihak])
+        assert peg["id"] == "lama" and alasan == ""
+    _jalan(skenario())
+
+
+def test_sppbmn_duplikat_berbeda_format_dan_nama_tidak_ditebak(dbx):
+    from identitas_bast import pegawai_satker
+    async def skenario():
+        a = {"nama": "Dewi", "nip": "112233445566", "id": "aa", "kode_satker": SATKER, "status": "aktif"}
+        await dbx.pegawai.insert_one(a.copy())
+        [(pegawai, pesan)] = await pegawai_satker(dbx, SATKER, [{"nama": "Dewi Lain", "nip": a["nip"]}])
+        assert not pegawai and "Nama pada aset" in pesan
+        await dbx.pegawai.insert_one({**a, "id": "bb", "nip": "1122 3344 5566"})
+        [(pegawai, pesan)] = await pegawai_satker(dbx, SATKER, [a])
+        assert not pegawai and "duplikat" in pesan
+    _jalan(skenario())
