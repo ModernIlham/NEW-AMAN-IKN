@@ -1,8 +1,9 @@
 import React, { useState, useRef } from "react";
-import { Upload, FileText, FileSpreadsheet, Loader2, CheckCircle2, AlertTriangle } from "lucide-react";
+import { Upload, FileText, FileSpreadsheet, Loader2, CheckCircle2, AlertTriangle, Info } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
 } from "../ui/dialog";
@@ -68,11 +69,9 @@ function ImportDialog({ open, onClose, onSuccess, activityId, preloadFile }) {
   };
   
   const dlCSV = async () => { try { await downloadFileWithProgress(`${API}/templates/csv`, 'template_import_aset.csv', { label: "Template CSV" }); } catch { /* toast error sudah ditangani helper */ } };
-  const dlXlsx = async () => { try { await downloadFileWithProgress(`${API}/templates/xlsx`, 'template_import_aset.xlsx', { label: "Template Excel" }); } catch { /* toast error sudah ditangani helper */ } };
-  
-  const dlXlsm = async () => {
+  const dlExcel = async () => {
     try {
-      await downloadFileWithProgress(`${API}/templates/xlsm`, "template_import_aset.xlsm", { label: "Template Excel Makro" });
+      await downloadFileWithProgress(`${API}/templates/xlsm`, "template_import_aset.xlsm", { label: "Template Excel" });
     } catch { /* Pesan kegagalan ditampilkan oleh pengunduh. */ }
   };
 
@@ -84,15 +83,37 @@ function ImportDialog({ open, onClose, onSuccess, activityId, preloadFile }) {
         <DialogHeader><DialogTitle className="flex items-center gap-2"><Upload className="w-5 h-5 text-blue-600" />Import Data Aset</DialogTitle></DialogHeader>
         <div className="space-y-3" id="import-dialog-desc">
           <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3 space-y-2">
-            <p className="text-sm font-medium text-blue-800 dark:text-blue-300">Download Template</p>
-            <div className="flex flex-wrap gap-2">
+            <p className="text-sm font-medium text-blue-800 dark:text-blue-300">Unduh Template</p>
+            <div className="flex items-center gap-2">
               <Button variant="outline" size="sm" onClick={dlCSV} className="flex-1 text-xs" data-testid="import-dl-csv"><FileText className="w-3.5 h-3.5 mr-1" />CSV</Button>
-              <Button variant="outline" size="sm" onClick={dlXlsx} className="flex-1 text-xs" data-testid="import-dl-xlsx"><FileSpreadsheet className="w-3.5 h-3.5 mr-1" />Excel (.xlsx)</Button>
-              <Button variant="outline" size="sm" onClick={dlXlsm} className="flex-1 text-xs" data-testid="import-dl-xlsm"><FileSpreadsheet className="w-3.5 h-3.5 mr-1" />Excel Makro</Button>
+              <Button variant="outline" size="sm" onClick={dlExcel} className="flex-1 text-xs" data-testid="import-dl-xlsm">
+                <FileSpreadsheet className="w-3.5 h-3.5 mr-1" />Excel
+              </Button>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button type="button" variant="ghost" size="icon" className="shrink-0"
+                    aria-label="Cara membuka template Excel" title="Cara membuka template Excel">
+                    <Info className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] space-y-2 text-sm"
+                  aria-label="Panduan membuka template Excel">
+                  <p className="font-medium">Jika Excel menampilkan Security Risk</p>
+                  <p className="text-muted-foreground">Langkah ini khusus untuk template yang Anda unduh langsung dari AMAN.</p>
+                  <ol className="list-decimal space-y-1 pl-5">
+                    <li>Tutup Excel. Buka folder Unduhan di Windows.</li>
+                    <li>Klik kanan file, lalu pilih <b>Properties</b> (Properti).</li>
+                    <li>Di tab <b>General</b> (Umum), centang <b>Unblock</b> (Buka blokir). Pilih <b>Apply</b>, lalu <b>OK</b>.</li>
+                    <li>Buka kembali file di Excel desktop.</li>
+                  </ol>
+                  <p className="text-xs text-muted-foreground">
+                    Jika opsi Unblock tidak tersedia dan file masih diblokir, hubungi admin TI.
+                  </p>
+                </PopoverContent>
+              </Popover>
             </div>
             <p className="text-xs text-muted-foreground">
-              Isi .xlsm di Excel desktop untuk mengisi kode dan kategori otomatis. Timpa contoh
-              mulai baris 5, lalu simpan sebagai .xlsx untuk diunggah.
+              Isi mulai baris 5 di Excel desktop. Simpan sebagai .xlsx sebelum mengunggah.
             </p>
           </div>
           <div className="bg-amber-50 dark:bg-amber-900/20 rounded-lg p-2.5">
