@@ -12,8 +12,8 @@ hanya boleh diubah/dihapus admin satker itu atau super-admin. Lapisan buatan
 super-admin (kode kosong) tak bisa diubah admin satker — ia tampil di peta
 SEMUA satker. Urutan tampil boleh diatur admin mana pun (kosmetik, diaudit).
 
-UBIN CITRA dipotong di peramban admin (bukan di server 2 vCPU tanpa GDAL) lalu
-diunggah per batch. Ubin disimpan DI LUAR folder `uploads/` karena folder itu
+GeoTIFF asli diterima per bagian dan diproses oleh satu proses latar berbatas
+memori. Endpoint unggahan ubin lama dipertahankan untuk kompatibilitas. Ubin disimpan DI LUAR folder `uploads/` karena folder itu
 ikut dibackup utuh dan DIHAPUS saat restore — citra bisa berukuran gigabyte.
 Ubin disajikan endpoint ber-token HMAC (tanpa kueri DB per ubin) dengan cache
 peramban jangka panjang.
@@ -24,15 +24,17 @@ import secrets
 import shutil
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
 
-from auth_utils import require_admin, require_user
+import citra_transfer as transfer
+
+from auth_utils import require_admin, require_user, require_user_or_query_token
 from db import db
 from peta_lapisan_utils import (
     FORMAT_UBIN, JENIS, UBIN_MAKS_PER_LAPISAN, UKURAN_UBIN_MAKS, bentuk_publik,
@@ -117,11 +119,11 @@ def _tolak(galat: list) -> None:
 
 
 @peta_lapisan_router.get("/peta-lapisan")
-async def daftar_lapisan(user: dict = Depends(require_user)):
+async def daftar_lapisan(user: dict = Depends(require_user), hanya_citra: bool = False):
     """Pengguna biasa: lapisan aktif yang siap. Admin: semua, plus pengelola
     dan hak ubahnya. `ubin_token` dipakai peta untuk memuat ubin citra."""
     admin = user.get("role") == "admin"
-    q = {"jenis": {"$in": list(JENIS)}}
+    q = {"jenis": "citra" if hanya_citra else {"$in": list(JENIS)}}
     if not admin:
         q.update({"aktif": True, "status": {"$ne": "memproses"}})
     items = await (db.peta_lapisan.find(q, {"_id": 0})
@@ -133,6 +135,12 @@ async def daftar_lapisan(user: dict = Depends(require_user)):
         if admin:
             item["kode_satker"] = str(dok.get("kode_satker") or "")
             item["bisa_ubah"] = _boleh_ubah(user, dok)
+            if dok.get("transfer") and item["bisa_ubah"]:
+                info = _progres(dok)
+                info.pop("sidik")
+                info["bisa_lanjut"] = (dok["transfer"]["pemilik"] == user["id"]
+                                       and kode_satker_user(user) == dok["kode_satker"])
+                item["transfer"] = info
         hasil.append(item)
     return {"items": hasil, "jumlah": len(hasil),
             "ubin_token": token_ubin(_RAHASIA_UBIN, _hari_ini())}
@@ -225,14 +233,161 @@ async def atur_urutan(payload: UrutanIn, user: dict = Depends(require_admin)):
 async def hapus_lapisan(lapisan_id: str, user: dict = Depends(require_admin)):
     lama = await _ambil(lapisan_id)
     _pastikan_boleh_ubah(user, lama)
-    await db.peta_lapisan.delete_one({"id": lapisan_id})
-    if lama["jenis"] == "citra":
-        await asyncio.to_thread(shutil.rmtree, _folder_lapisan(lapisan_id), True)
+    if lama.get("transfer"):
+        folder = _folder_lapisan(lapisan_id)
+        with transfer.kunci(folder / ".transfer"):
+            await db.peta_lapisan.delete_one({"id": lapisan_id})
+            await asyncio.to_thread(shutil.rmtree, folder, True)
+    else:
+        await db.peta_lapisan.delete_one({"id": lapisan_id})
+        if lama["jenis"] == "citra":
+            await asyncio.to_thread(shutil.rmtree, _folder_lapisan(lapisan_id), True)
     await log_audit("hapus_peta_lapisan", "", lapisan_id,
                     username=user.get("username", "system"),
                     kode_satker=kode_satker_user(user),
                     detail=f"Hapus lapisan {lama['jenis']} {lama.get('nama', '')}")
     return {"ok": True, "id": lapisan_id}
+
+
+
+class MulaiCitraIn(BaseModel):
+    kunci: uuid.UUID
+    sidik: str = Field(pattern="^[0-9a-f]{64}$")
+    ukuran: int = Field(ge=8, le=transfer.MAKS_BERKAS)
+    nama: str = Field(min_length=1, max_length=120)
+    sumber: str = Field(default="", max_length=120)
+    tanggal_rekam: date
+
+
+def _progres(dok):
+    info = dok["transfer"]
+    return {"id": dok["id"], "status": dok["status"], "bagian": transfer.BAGIAN,
+            **{k: info.get(k) for k in ("ukuran", "sidik", "offset", "fase", "pesan", "lewat", "total")}}
+
+
+def _akses_transfer(user, dok):
+    _pastikan_boleh_ubah(user, dok)
+    if not dok.get("transfer"):
+        raise HTTPException(409, "Unggahan ini memakai format lama.")
+    if dok["transfer"]["pemilik"] != user["id"] or kode_satker_user(user) != dok["kode_satker"]:
+        raise HTTPException(403, "Lanjutkan dengan akun dan satker yang memulai unggahan.")
+
+
+@peta_lapisan_router.post("/peta-lapisan/unggahan")
+async def mulai_citra(data: MulaiCitraIn, user: dict = Depends(require_admin)):
+    """Kunci sama setelah balasan hilang mengembalikan unggahan yang sama."""
+    from pymongo.errors import DuplicateKeyError
+    nama = data.nama.strip()
+    if not nama:
+        raise HTTPException(400, "Nama citra wajib diisi.")
+    kode = kode_satker_user(user)
+    identitas = f"citra:{kode}:{user['id']}:{data.kunci}"
+    q = {"_id": identitas}
+    lama = await db.peta_lapisan.find_one(q)
+    if not lama:
+        await asyncio.to_thread(transfer.cukup_ruang, akar_ubin(), data.ukuran)
+        now = datetime.now(timezone.utc).isoformat()
+        dok = {**q, "jenis": "citra", "nama": nama, "sumber": data.sumber.strip(),
+               "tanggal_rekam": data.tanggal_rekam.isoformat(), "format": "webp",
+               "id": str(uuid.uuid4()), "version": 1, "urutan": await _urutan_berikut("citra"),
+               "created_at": now, "updated_at": now, "dibuat_oleh": user.get("username", ""),
+               "kode_satker": kode, "aktif": False, "status": "memproses", "opasitas": 1,
+               "transfer": {"pemilik": user["id"], "sidik": data.sidik, "ukuran": data.ukuran,
+                            "offset": 0, "fase": "unggah", "rantai": transfer.AWAL}}
+        try:
+            await db.peta_lapisan.insert_one(dok)
+        except DuplicateKeyError:
+            lama = await db.peta_lapisan.find_one(q)
+        else:
+            await log_audit("buat_peta_lapisan", "", dok["id"], username=user.get("username", ""),
+                            kode_satker=kode, detail=f"Unggah GeoTIFF {nama}")
+            return _progres(dok)
+    if not lama or lama["transfer"]["sidik"] != data.sidik or lama["transfer"]["ukuran"] != data.ukuran:
+        raise HTTPException(409, "Kunci unggahan sudah digunakan untuk berkas lain.")
+    _akses_transfer(user, lama)
+    return _progres(lama)
+
+
+@peta_lapisan_router.get("/peta-lapisan/{lapisan_id}/unggahan")
+async def status_citra(lapisan_id: str, user: dict = Depends(require_admin)):
+    dok = await _ambil(lapisan_id)
+    _akses_transfer(user, dok)
+    return _progres(dok)
+
+
+@peta_lapisan_router.put("/peta-lapisan/{lapisan_id}/bagian/{posisi}")
+async def kirim_bagian(lapisan_id: str, posisi: int, request: Request,
+                       sha256: str = Query(pattern="^[0-9a-f]{64}$"), user: dict = Depends(require_admin)):
+    dok = await _ambil(lapisan_id)
+    _akses_transfer(user, dok)
+    t = dok["transfer"]
+    if posisi < 0 or posisi % transfer.BAGIAN or posisi >= t["ukuran"]:
+        raise HTTPException(400, "Posisi bagian tidak sah.")
+    if posisi < t["offset"]:
+        return _progres(dok)
+    if posisi > t["offset"] or t["fase"] != "unggah":
+        raise HTTPException(409, "Muat ulang progres untuk melanjutkan di bagian yang tepat.")
+    body = bytearray()
+    async for block in request.stream():
+        if len(body) + len(block) > transfer.BAGIAN:
+            raise HTTPException(413, "Bagian melampaui batas.")
+        body.extend(block)
+    folder = _folder_lapisan(lapisan_id)
+    with transfer.kunci(folder / ".transfer"):
+        dok = await _ambil(lapisan_id)
+        _akses_transfer(user, dok)
+        t = dok["transfer"]
+        if t["offset"] != posisi or t["fase"] != "unggah":
+            return _progres(dok)
+        baru, rantai = await asyncio.to_thread(transfer.tulis_bagian, folder, posisi, body, sha256, t)
+        fase = "antre" if baru == t["ukuran"] else "unggah"
+        hasil = await db.peta_lapisan.update_one(
+            {"id": lapisan_id, "transfer.offset": posisi, "transfer.fase": "unggah"},
+            {"$set": {"transfer.offset": baru, "transfer.rantai": rantai, "transfer.fase": fase,
+                      "updated_at": datetime.now(timezone.utc).isoformat()}})
+        if hasil.matched_count != 1:
+            raise HTTPException(409, "Progres berubah. Muat ulang unggahan.")
+        t.update(offset=baru, fase=fase)
+        return _progres(dok)
+
+
+@peta_lapisan_router.post("/peta-lapisan/{lapisan_id}/proses")
+async def ulang_proses(lapisan_id: str, user: dict = Depends(require_admin)):
+    dok = await _ambil(lapisan_id)
+    _pastikan_boleh_ubah(user, dok)
+    t = dok.get("transfer") or {}
+    if t.get("fase") != "gagal" or t.get("offset") != t.get("ukuran"):
+        raise HTTPException(409, "Tidak ada pemrosesan yang perlu diulang.")
+    await db.peta_lapisan.update_one(
+        {"id": lapisan_id, "transfer.fase": "gagal"},
+        {"$set": {"transfer.fase": "antre", "transfer.pesan": ""}})
+    return _progres(await _ambil(lapisan_id))
+
+
+@peta_lapisan_router.get("/peta-lapisan/{lapisan_id}/unduh")
+async def unduh_lapisan(lapisan_id: str, user: dict = Depends(require_user_or_query_token)):
+    from urllib.parse import quote
+    if user.get("role") != "admin":
+        raise HTTPException(403, "Unduhan lapisan hanya untuk admin.")
+    dok = await _ambil(lapisan_id)
+    _pastikan_boleh_ubah(user, dok)
+    if dok.get("status") == "memproses":
+        raise HTTPException(409, "Lapisan belum selesai.")
+    ext = "geojson" if dok["jenis"] == "gambar" else ("tif" if dok.get("transfer") else "zip")
+    nama = quote(dok["nama"] + "." + ext, safe="")
+    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{nama}",
+               "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+    if ext == "geojson":
+        return JSONResponse(transfer.geojson(dok), media_type="application/geo+json", headers=headers)
+    folder = _folder_lapisan(lapisan_id)
+    if ext == "tif":
+        berkas = folder / transfer.SUMBER
+        if not berkas.is_file() or berkas.stat().st_size != dok["transfer"]["ukuran"]:
+            raise HTTPException(404, "GeoTIFF asli tidak tersedia.")
+        return FileResponse(berkas, media_type="image/tiff", headers=headers)
+    if not folder.is_dir():
+        raise HTTPException(404, "Arsip ubin tidak tersedia.")
+    return StreamingResponse(transfer.arsip_xyz(folder, dok), media_type="application/zip", headers=headers)
 
 
 # ── Ubin citra ──────────────────────────────────────────────────────────────
@@ -255,7 +410,7 @@ async def unggah_ubin(lapisan_id: str, files: List[UploadFile] = File(...),
     """Simpan satu batch ubin hasil potong peramban. Nama berkas `z-x-y.fmt`."""
     lama = await _ambil(lapisan_id)
     _pastikan_boleh_ubah(user, lama)
-    if lama["jenis"] != "citra" or lama.get("status") != "memproses":
+    if lama.get("transfer") or lama["jenis"] != "citra" or lama.get("status") != "memproses":
         raise HTTPException(status_code=409, detail="Citra ini tidak sedang menerima unggahan")
     if len(files) > UBIN_PER_BATCH_MAKS:
         raise HTTPException(status_code=400, detail=f"Maksimal {UBIN_PER_BATCH_MAKS} ubin per kiriman")
@@ -297,6 +452,8 @@ async def selesai_unggah(lapisan_id: str, user: dict = Depends(require_admin)):
     _pastikan_boleh_ubah(user, lama)
     if lama["jenis"] != "citra":
         raise HTTPException(status_code=400, detail="Bukan lapisan citra")
+    if lama.get("transfer"):
+        raise HTTPException(409, "Penyelesaian GeoTIFF dikelola oleh proses latar.")
     n, ukuran = await asyncio.to_thread(_hitung_ubin, _folder_lapisan(lapisan_id))
     if n == 0:
         raise HTTPException(status_code=400, detail="Belum ada ubin yang terunggah")

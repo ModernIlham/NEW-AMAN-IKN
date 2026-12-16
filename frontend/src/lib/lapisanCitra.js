@@ -2,7 +2,7 @@
 // yang ditumpuk di atas OSM.
 //
 // Peta dasar OSM di kawasan yang sedang dibangun tertinggal dari kondisi
-// lapangan. Admin mengunggah citra (dipotong jadi ubin di peramban) dan
+// lapangan. Admin mengunggah citra (dipotong jadi ubin di server) dan
 // menggambar jalan/bangunan baru; modul ini memasangnya di peta mana pun.
 //
 // Aturan performa yang dijaga di sini:
@@ -69,6 +69,7 @@ export function simpanCitraSembunyi(set) {
 
 let janjiDaftar = null;
 let waktuAmbil = 0;
+let menungguCitra = false;
 // Token ubin berganti harian (server menerima hingga sehari sesudahnya), jadi
 // daftar diambil ulang bila sudah berumur > 6 jam — tab yang dibiarkan terbuka
 // berhari-hari tak berakhir dengan ubin 403.
@@ -82,13 +83,14 @@ export function urlUbin(l, token) {
 
 /** Ambil lapisan aktif (citra + gambar), urut bawah → atas. */
 export function ambilDaftarCitra({ paksa = false } = {}) {
-  if (paksa || (janjiDaftar && Date.now() - waktuAmbil > UMUR_DAFTAR_MS)) janjiDaftar = null;
+  if (paksa || (janjiDaftar && Date.now() - waktuAmbil > (menungguCitra ? 15000 : UMUR_DAFTAR_MS))) janjiDaftar = null;
   if (!janjiDaftar) {
     waktuAmbil = Date.now();
     janjiDaftar = axios.get(`${API}/peta-lapisan`, { timeout: 15000 })
       .then((r) => {
         const token = r?.data?.ubin_token || "";
         const items = Array.isArray(r?.data?.items) ? r.data.items : [];
+        menungguCitra = items.some((l) => ["antre", "proses"].includes(l.transfer?.fase));
         return items.filter(lapisanSah)
           .map((l) => (l.jenis === "citra" ? { ...l, url_template: urlUbin(l, token) } : l));
       })
@@ -99,6 +101,7 @@ export function ambilDaftarCitra({ paksa = false } = {}) {
 
 /** Dipanggil setelah admin mengubah registri, agar peta mengambil versi baru. */
 export function lupakanDaftarCitra() { janjiDaftar = null; }
+window.addEventListener("aman:citra-terkirim", lupakanDaftarCitra);
 
 /** Lapisan yang layak dipasang. */
 export function lapisanSah(l) {

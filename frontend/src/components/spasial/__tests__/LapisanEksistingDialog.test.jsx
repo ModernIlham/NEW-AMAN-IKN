@@ -75,3 +75,19 @@ test("berkas bukan GeoTIFF memberi pesan jelas", async () => {
   fireEvent.change(screen.getByTestId("lapisan-berkas"), { target: { files: [berkas] } });
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/bukan GeoTIFF/)));
 });
+
+test("tautan unduh sesuai format, lapisan terputus hanya menampilkan lanjutkan", async () => {
+  axios.get.mockResolvedValue({ data: { items: [
+    { ...G1, bisa_ubah: true }, C1, { ...C2, transfer: { fase: "siap" } },
+    { ...C1, id: "c3", status: "memproses", nama: "Drone", transfer: {
+      fase: "unggah", offset: 4194304, ukuran: 8388608, bisa_lanjut: true,
+    } },
+  ] } });
+  render(<LapisanEksistingDialog onClose={() => {}} />);
+  expect(await screen.findByRole("link", { name: /Unduh Jalan .*GeoJSON/ })).toHaveAttribute("href", expect.stringContaining("/g1/unduh"));
+  expect(screen.getByRole("link", { name: /Unduh Citra Okt .*ZIP/ })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /Unduh Citra Mei .*GeoTIFF/ })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /Unduh Drone/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Lanjutkan" })).toBeEnabled();
+  expect(screen.getByTestId("lapisan-c3")).toHaveTextContent("4 / 8 MB tersimpan");
+});

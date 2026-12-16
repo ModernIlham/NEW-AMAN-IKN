@@ -300,3 +300,252 @@ def test_unggah_multipart_lewat_http_sungguhan(database):
         u = c.get(f"/api/peta-lapisan/{dok['id']}/ubin/{z}/{x}/{y}.png", params={"t": token})
         assert u.status_code == 200 and u.headers["content-type"] == "image/png"
         assert c.get(f"/api/peta-lapisan/{dok['id']}/ubin/{z}/{x}/{y}.png").status_code == 403
+
+
+@pytest.fixture
+def http_citra(database, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from auth_utils import require_admin, require_user
+    import citra_worker
+
+    app = FastAPI()
+    app.include_router(rp.peta_lapisan_router, prefix="/api")
+    akun = ADMIN_A.copy()
+    for auth in (require_admin, require_user, rp.require_user_or_query_token):
+        app.dependency_overrides[auth] = lambda: akun
+    monkeypatch.setattr(rp.transfer, "SISA_MIN", 0)
+    monkeypatch.setattr(rp, "SISA_DISK_MIN", 0)
+    monkeypatch.setattr(citra_worker, "SISA_MIN", 0)
+    with TestClient(app, base_url="http://testserver/api/peta-lapisan/") as c:
+        yield c, akun
+
+
+def _bigtiff():
+    import numpy as np
+    from rasterio.io import MemoryFile
+    from rasterio.transform import from_bounds
+
+    n = 1280
+    with MemoryFile() as mem:
+        with mem.open(driver="GTiff", BIGTIFF="YES", width=n, height=n, count=3,
+                      dtype="uint8", crs="EPSG:4326", tiled=True, blockxsize=256, blockysize=256,
+                      transform=from_bounds(116.7, -0.96, 116.7006, -0.9594, n, n)) as tif:
+            for i, nilai in enumerate((210, 92, 20), 1):
+                tif.write(np.full((n, n), nilai, dtype=np.uint8), i)
+        return mem.read()
+
+
+def _mulai(isi):
+    import hashlib
+    import uuid
+    sidik = rp.transfer.AWAL
+    bagian = rp.transfer.BAGIAN
+    for start in range(0, len(isi), bagian):
+        sidik = rp.transfer.sambung(sidik, hashlib.sha256(isi[start:start + bagian]).hexdigest())
+    return {"ukuran": len(isi), "sidik": sidik, "kunci": str(uuid.uuid4()),
+            "nama": "Uji drone", "tanggal_rekam": "2026-10-15"}
+
+
+def _put(c, lid, pos, potongan, sha=None):
+    import hashlib
+    return c.put(f"{lid}/bagian/{pos}", params={"sha256": sha or hashlib.sha256(potongan).hexdigest()},
+                 content=potongan)
+
+
+def test_bigtiff_lanjut_setelah_putus_dan_worker_restart(database, http_citra):
+    import citra_worker
+    c, akun = http_citra
+    isi = _bigtiff()
+    assert isi.startswith(b"II+")
+    data = _mulai(isi)
+    r = c.post("unggahan", json=data)
+    assert r.status_code == 200, r.text
+    lid = r.json()["id"]
+    n = r.json()["bagian"]
+    assert n < len(isi) < 2 * n
+    assert c.post("unggahan", json=data).json()["id"] == lid
+    assert c.post("unggahan", json={**data, "sidik": "0"*64}).status_code == 409
+    assert c.post(f"{lid}/selesai").status_code == 409
+    assert _put(c, lid, n, isi[n:]).status_code == 409
+    assert _put(c, lid, 0, isi[:n], "0"*64).status_code == 422
+    assert _put(c, lid, 0, isi[:n]).json()["offset"] == n
+    akun.update(id="lain")
+    assert c.get(f"{lid}/unggahan").status_code == 403
+    assert _put(c, lid, n, isi[n:]).status_code == 403
+    akun.update(ADMIN_A)
+    assert c.get(f"{lid}/unggahan").json()["offset"] == n
+    assert _put(c, lid, 0, isi[:n]).json()["offset"] == n
+    assert _put(c, lid, n, b"x" * (len(isi)-n)).status_code == 422
+    assert _put(c, lid, n, isi[n:]).json()["fase"] == "antre"
+    assert _put(c, lid, n, isi[n:]).json()["fase"] == "antre"
+    assert c.get(f"{lid}/unduh").status_code == 409
+    asyncio.run(database.peta_lapisan.update_one({"id": lid}, {"$set": {"transfer.fase": "proses"}}))
+    assert asyncio.run(citra_worker.kerjakan_satu(database, rp.akar_ubin()))
+    progres = c.get(f"{lid}/unggahan").json()
+    assert progres["fase"] == "siap", progres
+    assert progres["lewat"] == progres["total"] > 0
+    assert not asyncio.run(citra_worker.kerjakan_satu(database, rp.akar_ubin()))
+    folder = rp.akar_ubin() / lid
+    warna = []
+    for ubin in folder.glob("*/*/*.webp"):
+        with Image.open(ubin) as im:
+            warna.append(im.convert("RGBA").getpixel((128, 128)))
+    assert any(r > 180 and b < 45 and a == 255 for r, g, b, a in warna)
+    hasil = c.get(f"{lid}/unduh", headers={"Range": "bytes=123-789"})
+    assert hasil.status_code == 206 and hasil.content == isi[123:790]
+    assert c.get(f"{lid}/unduh").content == isi
+    akun.update(ADMIN_B)
+    assert c.get(f"{lid}/unduh").status_code == 403
+
+
+def test_gagal_raster_simpan_sumber_dan_bisa_ulangi(database, http_citra):
+    import citra_worker
+    c, _ = http_citra
+    isi = b"II*\x00tidak valid"
+    lid = c.post("unggahan", json=_mulai(isi)).json()["id"]
+    assert _put(c, lid, 0, isi).json()["fase"] == "antre"
+    assert asyncio.run(citra_worker.kerjakan_satu(database, rp.akar_ubin()))
+    assert c.get(f"{lid}/unggahan").json()["fase"] == "gagal"
+    assert c.post(f"{lid}/proses").status_code == 200
+    assert c.get(f"{lid}/unggahan").json()["offset"] == len(isi)
+    assert (rp.akar_ubin() / lid / rp.transfer.SUMBER).read_bytes() == isi
+
+
+def test_unduh_gambar_dan_citra_lama(http_citra):
+    import json
+    import zipfile
+    c, akun = http_citra
+    gid = c.post("", json={"jenis": "gambar", "nama": "Jalan", "fitur": [GARIS]}).json()["id"]
+    geo = c.get(f"{gid}/unduh").json()
+    assert geo["type"] == "FeatureCollection"
+    assert geo["features"][0]["geometry"] == GARIS["geometri"]
+    assert geo["features"][0]["properties"]["label"]["teks"] == "Jl. Baru"
+    lid = c.post("", json=CITRA).json()["id"]
+    z, x, y = _ubin_sah()
+    c.post(f"{lid}/ubin", files=[("files", (f"{z}-{x}-{y}.png", _png(), "image/png"))])
+    c.post(f"{lid}/selesai")
+    with zipfile.ZipFile(io.BytesIO(c.get(f"{lid}/unduh").content)) as arsip:
+        assert arsip.read(f"{z}/{x}/{y}.png") == _png()
+        assert json.loads(arsip.read("metadata.json"))["batas"] == BATAS
+    akun.update(role="user")
+    assert c.get(f"{gid}/unduh").status_code == 403
+
+
+def test_bigtiff_offset_di_atas_empat_gib_dan_checkpoint(database, http_citra):
+    """Pindahkan blok aktif ke >4 GiB dengan sparse file, tanpa alokasi 4 GiB RAM/disk."""
+    import os
+    import struct
+    import uuid
+    import citra_worker
+
+    lid = str(uuid.uuid4())
+    folder = rp.akar_ubin() / lid
+    folder.mkdir(parents=True)
+    path = folder / rp.transfer.SUMBER
+    isi = bytearray(_bigtiff())
+    ifd = struct.unpack_from("<Q", isi, 8)[0]
+    n = struct.unpack_from("<Q", isi, ifd)[0]
+    entri = [struct.unpack_from("<HHQQ", isi, ifd + 8 + 20*i) for i in range(n)]
+    _, tipe, jumlah, awal = next(e for e in entri if e[0] == 324)  # TileOffsets
+    assert tipe == 16 and jumlah > 1
+    jarak = 2**32
+    pertama = struct.unpack_from("<Q", isi, awal)[0]
+    for i in range(jumlah):
+        offset = awal + 8 * i
+        lama = struct.unpack_from("<Q", isi, offset)[0]
+        struct.pack_into("<Q", isi, offset, lama + jarak)
+    with path.open("wb") as f:
+        f.write(isi[:pertama])
+        f.seek(jarak + pertama)
+        f.write(isi[pertama:])
+    assert path.stat().st_size > jarak
+    dok = {"id": lid, "jenis": "citra", "status": "memproses", "version": 1,
+           "transfer": {"ukuran": path.stat().st_size, "fase": "antre"}}
+    asyncio.run(database.peta_lapisan.insert_one(dok))
+    assert asyncio.run(citra_worker.kerjakan_satu(database, rp.akar_ubin()))
+    hasil = asyncio.run(database.peta_lapisan.find_one({"id": lid}))
+    assert hasil["status"] == "siap", hasil["transfer"]
+    atas = folder / str(hasil["zoom_maks"])
+    contoh = next(atas.glob("*/*.webp"))
+    os.utime(contoh, (100, 100))
+    lama = contoh.stat().st_mtime
+    bawah = next((folder / str(hasil["zoom_min"])).glob("*/*.webp"))
+    bawah.unlink()
+    asyncio.run(database.peta_lapisan.update_one({"id": lid}, {"$set": {
+        "status": "memproses", "transfer.fase": "proses", "transfer.lewat": 1}}))
+    assert asyncio.run(citra_worker.kerjakan_satu(database, rp.akar_ubin()))
+    assert contoh.stat().st_mtime == lama and bawah.exists()
+    assert asyncio.run(database.peta_lapisan.find_one({"id": lid}))["status"] == "siap"
+
+
+def test_unggah_pusat_tetap_milik_pusat_dan_terikat_pengunggah(http_citra):
+    c, akun = http_citra
+    akun.update(SUPER)
+    isi = b"II*\x00uji pusat"
+    lid = c.post("unggahan", json=_mulai(isi)).json()["id"]
+    assert c.get(f"{lid}/unggahan").status_code == 200
+    akun["kode_satker"] = "A"
+    assert _put(c, lid, 0, isi).status_code == 403
+    assert c.delete(lid).status_code == 403
+    akun.update(SUPER)
+    akun["id"] = "admin-lain"
+    assert _put(c, lid, 0, isi).status_code == 403
+    akun.update(SUPER)
+    assert _put(c, lid, 0, isi).json()["fase"] == "antre"
+    assert c.delete(lid).status_code == 200
+    assert not (rp.akar_ubin() / lid).exists()
+
+
+def test_lanjut_setelah_disk_penuh_dan_kunci_worker(http_citra, monkeypatch):
+    c, _ = http_citra
+    isi = b"II*\x00simulasi"
+    lid = c.post("unggahan", json=_mulai(isi)).json()["id"]
+    folder = rp.akar_ubin() / lid
+    with rp.transfer.kunci(folder / ".transfer"):
+        assert _put(c, lid, 0, isi).status_code == 423
+        assert c.delete(lid).status_code == 423
+    monkeypatch.setattr(rp.transfer, "SISA_MIN", 2**62)
+    assert _put(c, lid, 0, isi).status_code == 507
+    assert not (folder / rp.transfer.SUMBER).exists()
+    monkeypatch.setattr(rp.transfer, "SISA_MIN", 0)
+    assert _put(c, lid, 0, isi).json()["offset"] == len(isi)
+    assert c.post("", json={"jenis": "gambar", "nama": "Jalan", "fitur": [GARIS]}).status_code == 200
+    items = c.get("?hanya_citra=true").json()["items"]
+    assert len(items) == 1 and items[0]["id"] == lid
+    assert "sidik" not in items[0]["transfer"]
+
+
+@pytest.mark.parametrize("mode", ["abu16", "palet", "alfa"])
+def test_raster_kanal_dan_transparansi(tmp_path, mode):
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_bounds
+    from citra_raster import proses
+
+    n = 512
+    dtype = "uint16" if mode == "abu16" else "uint8"
+    with rasterio.open(tmp_path / rp.transfer.SUMBER, "w", driver="GTiff", width=n, height=n,
+                       count=4 if mode == "alfa" else 1, dtype=dtype, crs="EPSG:4326",
+                       transform=from_bounds(116.7, -0.96, 116.7006, -0.9594, n, n)) as src:
+        if mode == "palet":
+            src.write(np.ones((n, n), dtype=dtype), 1)
+            src.write_colormap(1, {1: (230, 20, 10, 255)})
+        elif mode == "abu16":
+            src.write(np.full((n, n), 48000, dtype=dtype), 1)
+        else:
+            for kanal, nilai in enumerate([230, 20, 10, 120], 1):
+                src.write(np.full((n, n), nilai, dtype=dtype), kanal)
+    progres = []
+    proses(tmp_path, 0, 0, progres.append)
+    folder = tmp_path / str(progres[-1]["hasil"]["zoom_maks"])
+    piksel = []
+    for path in folder.glob("*/*.webp"):
+        with Image.open(path) as im:
+            piksel.append(im.convert("RGBA").getpixel((128, 128)))
+    assert any(a == 0 for r, g, b, a in piksel)
+    if mode == "abu16":
+        assert any(180 < r < 195 and a == 255 for r, g, b, a in piksel)
+    else:
+        assert any(r > 200 and b < 30 and a == (120 if mode == "alfa" else 255)
+                   for r, g, b, a in piksel)

@@ -32,7 +32,7 @@ Repo: `/home/user/NEW-AMAN-IKN` · FastAPI + Motor/MongoDB 7.0.30 + React/Leafle
 | 19 | Privasi | **Degradasi presisi di INGEST** + dasar hukum PMK 207/2021, bukan persetujuan | Simpan presisi penuh lalu sembunyikan di UI |
 | 20 | Kustodian | **Koleksi temporal `asset_custody` append-only** + cache di dokumen aset | Field kustodian di dokumen aset (kondisi sekarang) |
 
-**Dependensi baru total:** backend **1 paket** (`shapely`) + 1 kenaikan versi (`pyshp`) + 1 paket mikro (`utm`, 27 KB). Frontend **1 paket** (`leaflet-geoman-free`, lazy). **Nol GDAL, nol PostGIS, nol Kafka, nol broker.**
+**Dependensi baru total:** backend **1 paket** (`shapely`) + 1 kenaikan versi (`pyshp`) + 1 paket mikro (`utm`, 27 KB). Frontend **1 paket** (`leaflet-geoman-free`, lazy). Modul vektor tidak memuat GDAL, PostGIS, Kafka, atau broker. Pengolahan [GeoTIFF Lapisan Eksisting](LAPISAN-CITRA-EKSISTING.md) memakai Rasterio dan GDAL dalam proses anak terpisah.
 
 ---
 
