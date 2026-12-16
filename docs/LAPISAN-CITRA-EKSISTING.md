@@ -23,8 +23,7 @@ atau disembunyikan kapan saja:
    di atas citra.
 4. **Sakelar** menampilkan/menyembunyikan lapisan untuk semua pengguna.
 
-5. Tombol **Unduh** tersedia untuk admin pengelola lapisan. Citra baru
-   menyertakan GeoTIFF asli. Citra lama tersedia dalam ZIP berisi ubin XYZ
+5. Tombol **Unduh** tersedia untuk admin pengelola lapisan. GeoTIFF asli tersedia selama 24 jam setelah citra siap. Setelah itu, unduhan tersedia dalam ZIP berisi ubin XYZ
    dan `metadata.json` dengan batas dan rentang zoom. Gambar menjadi GeoJSON
    WGS84 berisi geometri, gaya dan label.
 
@@ -90,8 +89,11 @@ seluas 5×5 km menjadi zoom 20 (±15 cm per piksel di layar).
   piksel. Zoom lebih rendah disusun dari empat ubin anak.
 - **Penyimpanan.** Direktori privat `AMAN_UBIN_DIR` (bawaan
   `backend/data_ubin`) menampung `<id>/sumber.tif` beserta ubin
-  `<id>/z/x/y.webp`. Sisakan minimal 3 GiB dan ruang untuk ubin. Sumber,
-  unggahan terputus dan ubin bertahan hingga lapisan dihapus. Direktori
+  `<id>/z/x/y.webp`. Sisakan minimal 3 GiB dan ruang untuk ubin. Pembersihan otomatis memeriksa berkas setiap lima menit. GeoTIFF asli
+  dilepas setelah 24 jam bila jumlah dan ukuran total ubin cocok dengan
+  registri. Ubin lapisan siap tetap tersimpan. Unggahan terputus atau gagal
+  kedaluwarsa setelah 30 hari tanpa progres. Antrean dan pekerjaan raster
+  yang sedang berlangsung dipertahankan. Direktori
   ini di luar backup aplikasi. Cadangkan terpisah bersama registri MongoDB
   dan pertahankan salinan GeoTIFF asli.
 

@@ -31,6 +31,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 import citra_transfer as transfer
 
@@ -262,7 +263,8 @@ class MulaiCitraIn(BaseModel):
 def _progres(dok):
     info = dok["transfer"]
     return {"id": dok["id"], "status": dok["status"], "bagian": transfer.BAGIAN,
-            **{k: info.get(k) for k in ("ukuran", "sidik", "offset", "fase", "pesan", "lewat", "total")}}
+            **{k: info.get(k) for k in ("ukuran", "sidik", "offset", "fase", "pesan", "lewat", "total",
+                                                "sumber_hapus_setelah", "sumber_dihapus")}}
 
 
 def _akses_transfer(user, dok):
@@ -373,21 +375,32 @@ async def unduh_lapisan(lapisan_id: str, user: dict = Depends(require_user_or_qu
     _pastikan_boleh_ubah(user, dok)
     if dok.get("status") == "memproses":
         raise HTTPException(409, "Lapisan belum selesai.")
-    ext = "geojson" if dok["jenis"] == "gambar" else ("tif" if dok.get("transfer") else "zip")
-    nama = quote(dok["nama"] + "." + ext, safe="")
-    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{nama}",
-               "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
-    if ext == "geojson":
-        return JSONResponse(transfer.geojson(dok), media_type="application/geo+json", headers=headers)
+    def header(ext):
+        nama = quote(dok["nama"] + "." + ext, safe="")
+        return {"Content-Disposition": f"attachment; filename*=UTF-8''{nama}",
+                "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+
+    if dok["jenis"] == "gambar":
+        return JSONResponse(transfer.geojson(dok), media_type="application/geo+json", headers=header("geojson"))
     folder = _folder_lapisan(lapisan_id)
-    if ext == "tif":
-        berkas = folder / transfer.SUMBER
-        if not berkas.is_file() or berkas.stat().st_size != dok["transfer"]["ukuran"]:
-            raise HTTPException(404, "GeoTIFF asli tidak tersedia.")
-        return FileResponse(berkas, media_type="image/tiff", headers=headers)
-    if not folder.is_dir():
+    info = dok.get("transfer") or {}
+    if info and not info.get("sumber_dihapus"):
+        try:
+            # Pegang deskriptor agar unduhan yang sudah berjalan tetap selesai
+            # ketika retensi melepas nama berkas. FileResponse menangani Range.
+            sumber = (folder / transfer.SUMBER).open("rb")
+        except FileNotFoundError:
+            pass
+        else:
+            stat = os.fstat(sumber.fileno())
+            if stat.st_size == info["ukuran"]:
+                return FileResponse(f"/proc/self/fd/{sumber.fileno()}", media_type="image/tiff",
+                                    stat_result=stat, headers=header("tif"),
+                                    background=BackgroundTask(sumber.close))
+            sumber.close()
+    if not folder.is_dir() or not dok.get("jumlah_ubin"):
         raise HTTPException(404, "Arsip ubin tidak tersedia.")
-    return StreamingResponse(transfer.arsip_xyz(folder, dok), media_type="application/zip", headers=headers)
+    return StreamingResponse(transfer.arsip_xyz(folder, dok), media_type="application/zip", headers=header("zip"))
 
 
 # ── Ubin citra ──────────────────────────────────────────────────────────────

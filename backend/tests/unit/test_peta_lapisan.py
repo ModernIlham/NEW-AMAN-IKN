@@ -549,3 +549,47 @@ def test_raster_kanal_dan_transparansi(tmp_path, mode):
     else:
         assert any(r > 200 and b < 30 and a == (120 if mode == "alfa" else 255)
                    for r, g, b, a in piksel)
+
+
+def test_retensi_menjaga_ubin_dan_unggahan_aktif(database, http_citra):
+    from datetime import UTC, datetime, timedelta
+    import os
+    import uuid
+    from citra_retensi import bersihkan_citra
+    from citra_worker import kerjakan_satu
+
+    c, _ = http_citra
+    data = _bigtiff()
+    lid = c.post("unggahan", json=_mulai(data)).json()["id"]
+    bagian = rp.transfer.BAGIAN
+    _put(c, lid, 0, data[:bagian])
+    _put(c, lid, bagian, data[bagian:])
+    akar = rp.akar_ubin()
+    assert asyncio.run(kerjakan_satu(database, akar))
+    sumber = akar / lid / rp.transfer.SUMBER
+    sekarang = datetime.now(UTC)
+    asyncio.run(bersihkan_citra(database, akar, sekarang=sekarang))
+    assert sumber.exists()
+    umurnya = sekarang - timedelta(days=31)
+    lama = []
+    for i in range(3):
+        lid_draf = c.post("unggahan", json=_mulai(b"II*\x00contoh uji")).json()["id"]
+        if i != 1:
+            with rp.transfer.kunci(akar / lid_draf / ".transfer"):
+                (akar / lid_draf / "sumber.tif").write_bytes(b"II*\x00contoh uji")
+        asyncio.run(database.peta_lapisan.update_one({"id": lid_draf},
+                    {"$set": {"updated_at": umurnya.isoformat(), "transfer.fase": "antre" if i == 2 else "unggah"}}))
+        lama.append(lid_draf)
+    yatim = akar / str(uuid.uuid4())
+    yatim.mkdir()
+    os.utime(yatim, (umurnya.timestamp(), umurnya.timestamp()))
+    masa_depan = sekarang + timedelta(days=2)
+    asyncio.run(bersihkan_citra(database, akar, sekarang=masa_depan))
+    assert not sumber.exists()
+    assert c.get(f"{lid}/unggahan").json()["sumber_dihapus"] is True
+    assert c.get(f"{lid}/unduh").headers["content-type"] == "application/zip"
+    assert c.get(f"{lama[0]}/unggahan").status_code == 404
+    assert not (akar / lama[0]).exists()
+    assert c.get(f"{lama[1]}/unggahan").status_code == 404
+    assert c.get(f"{lama[2]}/unggahan").json()["fase"] == "antre"
+    assert not yatim.exists()

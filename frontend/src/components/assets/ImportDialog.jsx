@@ -23,7 +23,11 @@ function ImportDialog({ open, onClose, onSuccess, activityId, preloadFile }) {
     if (!file) return;
     if (!activityId) { toast.error("Tidak ada kegiatan inventarisasi yang dipilih"); return; }
     const ext = file.name.split('.').pop().toLowerCase();
-    if (!['csv', 'xlsx', 'xls'].includes(ext)) { toast.error("Format: CSV / Excel (.xlsx)"); return; }
+    if (ext === "xlsm") {
+      toast.error("Simpan Sebagai Excel Workbook (.xlsx) sebelum mengunggah.");
+      return;
+    }
+    if (!["csv", "xlsx", "xls"].includes(ext)) { toast.error("Gunakan Excel (.xlsx) atau CSV."); return; }
     setImporting(true); setResult(null);
     const fd = new FormData(); fd.append("file", file);
     try {
@@ -66,6 +70,12 @@ function ImportDialog({ open, onClose, onSuccess, activityId, preloadFile }) {
   const dlCSV = async () => { try { await downloadFileWithProgress(`${API}/templates/csv`, 'template_import_aset.csv', { label: "Template CSV" }); } catch { /* toast error sudah ditangani helper */ } };
   const dlXlsx = async () => { try { await downloadFileWithProgress(`${API}/templates/xlsx`, 'template_import_aset.xlsx', { label: "Template Excel" }); } catch { /* toast error sudah ditangani helper */ } };
   
+  const dlXlsm = async () => {
+    try {
+      await downloadFileWithProgress(`${API}/templates/xlsm`, "template_import_aset.xlsm", { label: "Template Excel Makro" });
+    } catch { /* Pesan kegagalan ditampilkan oleh pengunduh. */ }
+  };
+
   const reset = () => { setResult(null); setImporting(false); if (fileRef.current) fileRef.current.value = ""; onClose(); };
   
   return (
@@ -75,10 +85,15 @@ function ImportDialog({ open, onClose, onSuccess, activityId, preloadFile }) {
         <div className="space-y-3" id="import-dialog-desc">
           <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3 space-y-2">
             <p className="text-sm font-medium text-blue-800 dark:text-blue-300">Download Template</p>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" onClick={dlCSV} className="flex-1 text-xs" data-testid="import-dl-csv"><FileText className="w-3.5 h-3.5 mr-1" />CSV</Button>
-              <Button variant="outline" size="sm" onClick={dlXlsx} className="flex-1 text-xs" data-testid="import-dl-xlsx"><FileSpreadsheet className="w-3.5 h-3.5 mr-1" />Excel (Dropdown)</Button>
+              <Button variant="outline" size="sm" onClick={dlXlsx} className="flex-1 text-xs" data-testid="import-dl-xlsx"><FileSpreadsheet className="w-3.5 h-3.5 mr-1" />Excel (.xlsx)</Button>
+              <Button variant="outline" size="sm" onClick={dlXlsm} className="flex-1 text-xs" data-testid="import-dl-xlsm"><FileSpreadsheet className="w-3.5 h-3.5 mr-1" />Excel Makro</Button>
             </div>
+            <p className="text-xs text-muted-foreground">
+              Isi .xlsm di Excel desktop untuk mengisi kode dan kategori otomatis. Timpa contoh
+              mulai baris 5, lalu simpan sebagai .xlsx untuk diunggah.
+            </p>
           </div>
           <div className="bg-amber-50 dark:bg-amber-900/20 rounded-lg p-2.5">
             <p className="text-xs font-medium text-amber-800 dark:text-amber-300 mb-1">Aturan Validasi</p>

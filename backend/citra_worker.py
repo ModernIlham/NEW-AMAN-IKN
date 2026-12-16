@@ -4,11 +4,13 @@ import json
 import logging
 import os
 import sys
+import time
 from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import HTTPException
+from citra_retensi import SUMBER_TTL, bersihkan_citra
 from citra_transfer import SUMBER, SISA_MIN, kunci
 from peta_lapisan_utils import id_lapisan_sah
 
@@ -54,9 +56,10 @@ async def _raster(koleksi, dok, folder, locks):
     if status or not hasil:
         await koleksi.update_one(q, {"$set": {"transfer.fase": "gagal", "transfer.pesan": galat}})
         return
+    selesai = datetime.now(timezone.utc)
     await koleksi.update_one(q, {"$set": {
-        **hasil, "transfer.fase": "siap", "transfer.pesan": "", "aktif": True, "status": "siap",
-        "updated_at": datetime.now(timezone.utc).isoformat()}, "$inc": {"version": 1}})
+        **hasil, "transfer.sumber_hapus_setelah": (selesai + SUMBER_TTL).isoformat(), "transfer.fase": "siap", "transfer.pesan": "", "aktif": True, "status": "siap",
+        "updated_at": selesai.isoformat()}, "$inc": {"version": 1}})
 
 
 async def kerjakan_satu(database, akar):
@@ -91,8 +94,12 @@ async def kerjakan_satu(database, akar):
 
 async def _loop():
     from routes.peta_lapisan import akar_ubin, db
+    bersih_berikut = 0
     while True:
         try:
+            if time.monotonic() >= bersih_berikut:
+                bersih_berikut = time.monotonic() + 300
+                await bersihkan_citra(db, akar_ubin())
             if await kerjakan_satu(db, akar_ubin()):
                 continue
         except Exception:

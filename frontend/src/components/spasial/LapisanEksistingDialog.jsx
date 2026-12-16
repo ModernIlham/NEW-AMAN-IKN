@@ -57,7 +57,12 @@ function infoLapisan(l, progres) {
 
 function BarisLapisan({ l, pertama, terakhir, onNaik, onTurun, onAktif, onUbah, onHapus, onLanjut, progres }) {
   const memproses = l.jenis === "citra" && l.status === "memproses";
-  const format = l.jenis === "gambar" ? "GeoJSON" : l.transfer ? "GeoTIFF" : "ZIP ubin XYZ";
+  const sumberAda = l.transfer && !l.transfer.sumber_dihapus;
+  const format = l.jenis === "gambar" ? "GeoJSON" : sumberAda ? "GeoTIFF" : "ZIP ubin XYZ";
+  const batasUnduh = sumberAda && l.transfer.sumber_hapus_setelah;
+  const judulUnduh = batasUnduh
+    ? `Unduh GeoTIFF asli hingga ${new Date(batasUnduh).toLocaleString("id-ID")}`
+    : `Unduh ${format}`;
   const sedang = progres?.id === l.id;
   const proses = l.transfer?.fase === "proses";
   const cobaLagi = l.transfer?.fase === "gagal";
@@ -79,7 +84,7 @@ function BarisLapisan({ l, pertama, terakhir, onNaik, onTurun, onAktif, onUbah, 
       {l.bisa_ubah && !memproses && (
         <Button variant="ghost" size="icon" asChild>
           <a href={authMediaUrl(`${API}/peta-lapisan/${l.id}/unduh`)} download
-            referrerPolicy="no-referrer" aria-label={`Unduh ${l.nama} (${format})`} title={`Unduh ${format}`}>
+            referrerPolicy="no-referrer" aria-label={`Unduh ${l.nama} (${format})`} title={judulUnduh}>
             <Download className="w-4 h-4" />
           </a>
         </Button>
@@ -368,7 +373,7 @@ export default function LapisanEksistingDialog({ onClose }) {
                       <div>{ukuranMb(form.ukuran)} MB {form.pratinjau &&
                         `· ${form.pratinjau.lebar} × ${form.pratinjau.tinggi} px · ±${(form.pratinjau.meterPerPiksel * 100).toFixed(1)} cm/px`}</div>
                       <div>Biarkan tab terbuka sampai berkas terkirim. Server lalu mengolah lokasi dan ubin secara otomatis.</div>
-                      <div>Jika terputus, pilih berkas yang sama untuk melanjutkan.</div>
+                      <div>Berkas asli bisa diunduh selama 24 jam setelah citra siap. Setelah itu tersedia ZIP ubin.</div>
                     </div>
                     <Input maxLength={120} value={form.nama} onChange={isi("nama")} placeholder="Nama citra" disabled={sibuk} data-testid="citra-nama" />
                     <div className="grid grid-cols-2 gap-2">
