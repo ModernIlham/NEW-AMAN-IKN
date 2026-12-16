@@ -100,3 +100,7 @@ Percobaan `npx ultracite fix` menyeluruh pada salinan kerja mengubah 688 berkas 
 - Dari 6.839 tes unit backend, 6.837 lulus pada putaran penuh dengan dependensi proyek. Tes denyut pekerjaan lulus pada pengulangan terpisah. Tes HTTP yang dilewati pada profil standar lulus dengan Locust 2.37.14 sesuai profil pengujian beban.
 - Dari 158 tes kontrak API, 156 lulus pada putaran pertama. Tes pembatalan cache dan antrean ekspor lulus saat diulang dengan Redis 7.4.2 dan MongoDB 7.0.30 lokal. Kedua layanan sementara telah dihentikan.
 - Hasil di atas menggabungkan beberapa putaran. Pengujian memakai data sintetis, aset publik pembanding dan tekstur aplikasi. Belum ada pengukuran beban produksi atau migrasi foto aset yang sudah tersimpan.
+
+## Tindak lanjut pada antrean kamera
+
+Saat koneksi putus atau layanan kompresi tidak merespons, formulir aset memeriksa dimensi dan ukuran hasil kamera sebelum memakai canvas lagi. JPEG, PNG dan WebP yang sudah memenuhi batas 1.920 piksel dan 900 KiB dipertahankan byte demi byte pada tahap ini. Unggahan awal tetap melalui pemrosesan orientasi dan batas ukuran. Pengujian mencakup tiga format, foto yang melampaui salah satu batas dan permintaan enkode ulang eksplisit.

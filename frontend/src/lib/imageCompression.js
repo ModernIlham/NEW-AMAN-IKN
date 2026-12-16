@@ -119,9 +119,22 @@ const gambarTegak = async (input) => {
   return (typeof input === "string" ? bacaGambar : muatBerkas)(input);
 };
 
-const kompresGambar = (source, tipe, opts) => {
+// Foto pada antrean kamera sudah melalui canvas. Pada percobaan ulang
+// luring, pertahankan byte asli jika ukuran dan resolusi sudah memenuhi batas.
+const pilihHasil = (source, tipe, opts, hasilKamera) => {
+  const batas = { ...BATAS_UNGGAH, ...opts };
+  if (hasilKamera && [JPEG, PNG, WEBP].includes(tipe)) {
+    const sisi = Math.max(source.width, source.height);
+    if (sisi <= batas.maxDim && dataUrlBytes(hasilKamera) <= batas.maxBytes) {
+      return hasilKamera;
+    }
+  }
+  return encodeScaled(source, tipe, batas);
+};
+
+const kompresGambar = (source, tipe, opts, hasilKamera) => {
   try {
-    return encodeScaled(source, tipe, { ...BATAS_UNGGAH, ...opts });
+    return pilihHasil(source, tipe, opts, hasilKamera);
   } finally {
     // ImageBitmap mewajibkan close(), HTMLImageElement tidak punya metode ini.
     if (typeof source.close === "function") {
@@ -136,7 +149,12 @@ export const compressDataUrl = async (srcDataUrl, opts = {}) => {
   }
   const [header] = srcDataUrl.split(/[;,]/u, AWAL_PAYLOAD);
   const source = await gambarTegak(srcDataUrl);
-  return kompresGambar(source, header.slice("data:".length), opts);
+  return kompresGambar(
+    source,
+    header.slice("data:".length),
+    opts,
+    opts.reuseCameraOutput ? srcDataUrl : undefined
+  );
 };
 
 export const compressImageFile = async (file, opts = {}) => {
