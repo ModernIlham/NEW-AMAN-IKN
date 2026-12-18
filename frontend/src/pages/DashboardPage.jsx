@@ -524,7 +524,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   });
   refreshLocksRef.current = refreshLocks;
   const {
-    syncStatuses, enqueue: enqueueOptimistic, enqueueBatch, retry: retrySync, dismiss: dismissSync,
+    syncStatuses, enqueue: antreSatu, enqueueBatch, retry: retrySync, dismiss: dismissSync,
     queueLength, consumeRefreshFlag, pendingCount, isSyncing, actionCount, flushPending, getPendingItems,
   } = useOptimisticQueue({
     pastikanKunci: (assetId, signal) => lockAsset(assetId, { otomatis: true, signal }),
@@ -580,6 +580,34 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     },
   });
   pendingItemsRef.current = getPendingItems;
+
+  // Kedua PATCH masuk satu transaksi IndexedDB. Setiap aset tetap memakai
+  // versi, kunci baris, idempotensi dan penanganan konflik miliknya sendiri.
+  const enqueueOptimistic = useCallback(({ pasanganRambu, ...utama }) => {
+    if (!pasanganRambu) return antreSatu(utama);
+    const { id, marker_pin, version } = pasanganRambu;
+    const kedua = {
+      tempId: id, editId: id, isEdit: true, usePatch: true, baseVersion: version,
+      payload: { marker_pin }, activityId: utama.activityId, nama_kegiatan: utama.nama_kegiatan,
+    };
+    const simpanUtama = Object.keys(utama.payload).length > 0;
+    const antrean = enqueueBatch(simpanUtama ? [utama, kedua] : [kedua]);
+    const selesai = Promise.all(antrean);
+    selesai.discardUncommitted = () => {
+      for (const item of antrean) item.discardUncommitted();
+    };
+    selesai.persisted = antrean[0].persisted.then(() => {
+      const perbarui = rows => rows.map(row => row.id === id ? { ...row, marker_pin } : row);
+      setAssets(perbarui);
+      setMobileAssets(perbarui);
+      if (!simpanUtama) unlockAsset(utama.editId);
+      if (!isOnlineRef.current) {
+        upsertSnapshotAsset(utama.activityId, { id, marker_pin }, user?.id);
+        setRevisiRambuPeta(n => n + 1);
+      }
+    });
+    return selesai;
+  }, [antreSatu, enqueueBatch, unlockAsset, user?.id]);
 
   // Muat-ulang ramah tapi aman: bila masih ada antrian & ONLINE → otomatis
   // sinkron (best-effort) lalu reload lancar tanpa dialog; bila OFFLINE → tahan
@@ -1003,7 +1031,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   const petaAddRef = useRef(new Map());
 
   const handleOptimisticSubmit = useCallback(async (payload, isEdit, editId, usePatch = false, asalEdit) => {
-    if (isEdit && usePatch && !Object.keys(payload || {}).length) return editId;
+    if (isEdit && usePatch && !Object.keys(payload || {}).length && !asalEdit?.pasanganRambu) return editId;
     const assetId = isEdit ? editId : buatTempId();
     if (isEdit && editId) {
       setAssets(prev => prev.map(a => a.id === editId ? { ...a, ...payload, thumbnail: payload.photo || a.thumbnail } : a));
@@ -1162,7 +1190,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
     const isScan = typeof direction === "string" && direction.startsWith("camera:scan:");
     const isStay = direction === "camera:stay"; // simpan tanpa pindah aset (alur Simpan & Scan)
     // PATCH kosong (tidak ada perubahan) → tak perlu simpan, langsung navigasi.
-    const hasChanges = !isEdit || !usePatch || (payload && Object.keys(payload).length > 0);
+    const hasChanges = !isEdit || !usePatch || asalEdit?.pasanganRambu || (payload && Object.keys(payload).length > 0);
     // 1) Optimistic local update (row stays locked until save completes via onItemSaved)
     if (!hasChanges) { /* lewati update optimistik & antrean */ } else if (isEdit && editId) {
       setAssets(prev => prev.map(a => a.id === editId ? { ...a, ...payload, thumbnail: payload.photo || a.thumbnail } : a));
@@ -1323,7 +1351,7 @@ function AssetManagementPage({ user, onLogout, activity, onBack, onActivityRefre
   const handleCameraReviewSaved = useCallback(async (payload, isEdit, editId, usePatch = false, navigateOnly = false, asalEdit) => {
     // navigateOnly = pindah ke aset sebelumnya TANPA menyimpan aset saat ini
     // (dipakai saat aset baru masih kosong — hindari validasi/simpan).
-    if (!navigateOnly && (!isEdit || !usePatch || Object.keys(payload || {}).length)) {
+    if (!navigateOnly && (!isEdit || !usePatch || asalEdit?.pasanganRambu || Object.keys(payload || {}).length)) {
       const assetId = isEdit ? editId : buatTempId();
       if (isEdit && editId) {
         setAssets(prev => prev.map(a => a.id === editId ? { ...a, ...payload, thumbnail: payload.photo || a.thumbnail } : a));

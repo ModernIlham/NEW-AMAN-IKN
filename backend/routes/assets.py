@@ -1113,6 +1113,49 @@ async def get_assets_analytics(activity_id: str = "", _user: dict = Depends(requ
     return result
 
 
+@assets_router.get("/assets/{asset_id}/pasangan-rambu")
+async def pasangan_rambu(asset_id: str, lat: str, lng: str, tiang: str,
+                         _user: dict = Depends(require_writer)):
+    """Cari satu daun pasangan tanpa bergantung pada filter/paginasi daftar."""
+    from marker_export import RAMBU, desain_rambu
+    from marker_pin import TIANG_RAMBU, marker_pin_publik
+    from spasial_utils import bangun_geo_point, geo_dari_aset
+
+    titik = bangun_geo_point(lat, lng)
+    if not titik or tiang not in TIANG_RAMBU:
+        raise HTTPException(422, "Koordinat atau jenis tiang tidak valid.")
+    aset = await db.assets.find_one({"id": asset_id}, {"id": 1, "activity_id": 1, "kode_satker": 1, "version": 1})
+    if not aset:
+        raise HTTPException(404, "Aset tidak ditemukan")
+    await pastikan_akses_aset(_user, aset)
+    if not aset.get("activity_id"):
+        return None
+    query = {
+        "activity_id": aset["activity_id"], "id": {"$ne": asset_id},
+        "asset_code": {"$regex": RAMBU.pola_kode},
+        # Data lama sebelum backfill geo tetap diperiksa secara numerik.
+        "$or": [{"geo.coordinates": titik["coordinates"]}, {"geo": None}],
+    }
+    proyeksi = {k: 1 for k in ("id", "activity_id", "kode_satker", "asset_code", "NUP",
+                               "koordinat_latitude", "koordinat_longitude", "marker_pin", "version")}
+    pasangan = None
+    async for row in db.assets.find(query, {**proyeksi, "_id": 0}):
+        if (row.get("kode_satker") or "") != (aset.get("kode_satker") or "") or geo_dari_aset(row) != titik:
+            continue
+        desain = desain_rambu(row)
+        if not desain or desain["tiang"] != tiang or desain.get("gayaFoto") == "standar":
+            continue
+        if pasangan or len(desain["daun"]) != 1:
+            return None
+        marker = marker_pin_publik(row.get("marker_pin"))
+        if row.get("marker_pin") and not marker:
+            return None
+        row["marker_pin"] = marker
+        row["versi_utama"] = aset.get("version", 1)
+        pasangan = row
+    return pasangan
+
+
 # Must be declared BEFORE /assets/{asset_id} or "next-nup" would be captured
 # as an asset id by that route.
 @assets_router.get("/assets/next-nup")

@@ -61,6 +61,9 @@ import { normalisasiKoordinat, keteranganLokasiDenah } from "../../lib/koordinat
 import MarkerPinEditor from "./MarkerPinEditor";
 import { bacaMarkerPin } from "../../lib/markerPin";
 import MarkerRambuEditor from "./MarkerRambuEditor";
+import { pasanganMasihSama } from "../../lib/layanan-pasangan-rambu";
+import { usePasanganRambu } from "../../hooks/use-pasangan-rambu";
+import { isDrafPasanganValid, perubahanPasangan, susunanBersama } from "../../lib/pasangan-rambu";
 import { bacaMarkerRambu, enkodeRambu, kodeRambuTidakBersuar, konfigurasiRambu, MAKS_JSON_RAMBU, nilaiDesainPinAset } from "../../lib/markerRambu";
 import MarkerDesignIcon from "./MarkerDesignIcon";
 import { STATUS_COLORS } from "../../lib/warnaAset";
@@ -1130,7 +1133,7 @@ const AssetForm = memo(({
     acquireAccuratePosition({
       onUpdate: ({ lat, lng }) => {
         if (!masihAsetIni()) return;
-        setFormData(p => ({ ...p, koordinat_latitude: lat, koordinat_longitude: lng }));
+        setFormData(p => ({ ...p, susunanPasangan: null, koordinat_latitude: lat, koordinat_longitude: lng }));
       },
     }).then(({ lat, lng, accuracy }) => {
       simpanGpsTerakhir(lat, lng, accuracy);
@@ -1139,7 +1142,7 @@ const AssetForm = memo(({
         toast.error("Koordinat tidak diterapkan — form sudah berpindah aset saat GPS didapat");
         return;
       }
-      setFormData(p => ({ ...p, koordinat_latitude: lat, koordinat_longitude: lng }));
+      setFormData(p => ({ ...p, susunanPasangan: null, koordinat_latitude: lat, koordinat_longitude: lng }));
       toast.success(`Koordinat GPS diperbarui${Number.isFinite(accuracy) ? ` (±${Math.round(accuracy)} m)` : ""}`);
     }).catch(err => {
       setGpsLoading(false);
@@ -1227,14 +1230,14 @@ const AssetForm = memo(({
       const pinjaman = ambilGpsTerakhir();
       if (pinjaman) {
         const { lat, lng } = pinjaman;
-        setFormData(p => (!p.koordinat_latitude && !p.koordinat_longitude) ? { ...p, koordinat_latitude: lat, koordinat_longitude: lng } : p);
+        setFormData(p => (!p.koordinat_latitude && !p.koordinat_longitude) ? { ...p, susunanPasangan: null, koordinat_latitude: lat, koordinat_longitude: lng } : p);
         if (navigator.geolocation) {
           navigator.geolocation.getCurrentPosition(
             pos => {
               const freshLat = pos.coords.latitude.toFixed(6);
               const freshLng = pos.coords.longitude.toFixed(6);
               simpanGpsTerakhir(freshLat, freshLng, pos.coords.accuracy);
-              setFormData(p => (p.koordinat_latitude === lat && p.koordinat_longitude === lng) ? { ...p, koordinat_latitude: freshLat, koordinat_longitude: freshLng } : p);
+              setFormData(p => (p.koordinat_latitude === lat && p.koordinat_longitude === lng) ? { ...p, susunanPasangan: null, koordinat_latitude: freshLat, koordinat_longitude: freshLng } : p);
             },
             () => {
               // Fix segar GAGAL. Dulu nilai pinjaman dibiarkan menetap di
@@ -1243,7 +1246,7 @@ const AssetForm = memo(({
               // nilai pinjaman itu, bukan yang sudah diketik pengguna) dan
               // surveyor diberi tahu supaya menekan "Ambil GPS" sendiri.
               setFormData(p => (p.koordinat_latitude === lat && p.koordinat_longitude === lng)
-                ? { ...p, koordinat_latitude: "", koordinat_longitude: "" } : p);
+                ? { ...p, susunanPasangan: null, koordinat_latitude: "", koordinat_longitude: "" } : p);
               toast.warning("Belum dapat sinyal GPS — tekan \"Ambil GPS\" saat sudah di lokasi aset");
             },
             { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
@@ -1346,7 +1349,7 @@ const AssetForm = memo(({
     const best = bestGpsAccuracyRef.current;
     if (best && !lebihAkurat(fix, best)) return; // sudah punya yang lebih akurat
     bestGpsAccuracyRef.current = fix;
-    setFormData(p => (p.koordinat_latitude === lat && p.koordinat_longitude === lng ? p : { ...p, koordinat_latitude: lat, koordinat_longitude: lng }));
+    setFormData(p => (p.koordinat_latitude === lat && p.koordinat_longitude === lng ? p : { ...p, susunanPasangan: null, koordinat_latitude: lat, koordinat_longitude: lng }));
   }, [editAsset?.koordinat_latitude, editAsset?.koordinat_longitude]);
 
   // Clear a single field's inline error (used on change so the red state
@@ -1369,6 +1372,9 @@ const AssetForm = memo(({
       ? normalisasiKoordinat(value) : value;
     setFormData(p => {
       const next = { ...p, [name]: isi };
+      if (name === "koordinat_latitude" || name === "koordinat_longitude") {
+        delete next.susunanPasangan;
+      }
       if (name === "jenis_dokumen_pengadaan" && (isNonKontrak(isi) || isNonKontrak(p[name]))) {
         next.nomor_kontrak = "";
       }
@@ -1657,7 +1663,7 @@ const AssetForm = memo(({
       ...(!p.eselon4 && ctx.eselon4 ? { eselon4: ctx.eselon4 } : {}),
       ...(!p.eselon5 && ctx.eselon5 ? { eselon5: ctx.eselon5 } : {}),
       ...(!p.user && ctx.user ? { user: ctx.user } : {}),
-      ...(salinKoord ? { koordinat_latitude: ctx.koordinat_latitude, koordinat_longitude: ctx.koordinat_longitude } : {}),
+      ...(salinKoord ? { susunanPasangan: null, koordinat_latitude: ctx.koordinat_latitude, koordinat_longitude: ctx.koordinat_longitude } : {}),
     }));
     toast.success(salinKoord ? "Disalin dari aset sebelumnya (termasuk koordinat GPS)" : "Disalin dari aset sebelumnya");
   }, [formData.koordinat_latitude, formData.koordinat_longitude]);
@@ -1692,6 +1698,20 @@ const AssetForm = memo(({
 
   // In edit mode, photo count comes from photoItems. In create mode, from formData.photos
   const rambuAset = kodeRambuTidakBersuar(formData.asset_code);
+  const pasangan = usePasanganRambu(rambuAset && isEditing && !isFormLoading && editId === editAsset.id ? {
+    id: editId, activity_id: activity?.id, kode_satker: editAsset.kode_satker,
+    asset_code: formData.asset_code, NUP: formData.NUP, marker_pin: formData.marker_pin,
+    koordinat_latitude: formData.koordinat_latitude, koordinat_longitude: formData.koordinat_longitude,
+  } : null, userIdDraf);
+  const bersama = susunanBersama(pasangan, formData.susunanPasangan);
+  const ubahMarkerRambu = marker_pin => setFormData(prev => {
+    const baru = konfigurasiRambu(marker_pin);
+    const next = { ...prev, marker_pin };
+    if (baru.tiang !== konfigurasiRambu(prev.marker_pin).tiang || baru.gayaFoto !== "rambu" || baru.daun.length !== 1) {
+      delete next.susunanPasangan;
+    }
+    return next;
+  });
   const currentPhotoCount = isEditing ? photoItems.length : formData.photos.length;
   const photoSources = useMemo(() => isEditing
     ? photoItems.map(item => ({ key: item, src: sumberFotoItem(item, editAsset?.id, assetVersion), thumbnail: item.thumbnail }))
@@ -2034,7 +2054,9 @@ const AssetForm = memo(({
     if (navigator.onLine && !(navIntent || "").startsWith("camera:")) {
       try {
         const url = isEditing && editId ? `${API}/assets/validate?exclude_id=${editId}` : `${API}/assets/validate`;
-        const r = await axios.post(url, formData);
+        const dataValidasi = { ...formData };
+        delete dataValidasi.susunanPasangan;
+        const r = await axios.post(url, dataValidasi);
         if (!r.data.valid) {
           const serverErrors = Array.isArray(r.data.errors) ? r.data.errors : [];
           // Map errors that identify a field → inline; keep the rest as a summary.
@@ -2068,6 +2090,18 @@ const AssetForm = memo(({
     try {
       let payload;
       let usePatch = false;
+      const susunan = !sudahDiantrekan && perubahanPasangan(pasangan, formData.susunanPasangan);
+      const kedua = susunan?.kedua && {
+        id: susunan.kedua.id, version: susunan.kedua.version, marker_pin: susunan.kedua.markerPin,
+      };
+      if (!sudahDiantrekan && formData.susunanPasangan && !susunan) {
+        toast.error("Pasangan rambu berubah atau belum dimuat. Periksa kembali susunan daun.");
+        return;
+      }
+      if ([susunan?.utama, kedua?.marker_pin].some(marker => marker?.length > MAKS_JSON_RAMBU)) {
+        toast.error("Desain pasangan rambu terlalu besar. Kurangi gambar pada rambu.");
+        return;
+      }
       const desainRambuBawaan = kodeRambuTidakBersuar(formData.asset_code) && !bacaMarkerRambu(formData.marker_pin)
         ? enkodeRambu(konfigurasiRambu(formData.marker_pin)) : null;
 
@@ -2164,15 +2198,20 @@ const AssetForm = memo(({
         });
 
         if (desainRambuBawaan) patch.marker_pin = desainRambuBawaan;
+        if (susunan?.utama) patch.marker_pin = susunan.utama;
 
         // Tanpa perubahan: berhenti — KECUALI ini aksi navigasi Kamera Penuh,
         // supaya surveyor tetap bisa berpindah antar aset tersimpan meski tak
         // ada yang diedit (PATCH kosong = no-op di backend).
-        if (Object.keys(patch).length === 0 && !navIntent) {
+        if (Object.keys(patch).length === 0 && !kedua && !navIntent) {
           setIsSubmitting(false);
           return;
         }
 
+        if (susunan && !(await pasanganMasihSama(pasangan, assetVersion))) {
+          toast.error("Data rambu berubah. Buka kembali kedua aset untuk meninjau susunannya.");
+          return;
+        }
         payload = patch;
         usePatch = true;
 
@@ -2192,6 +2231,7 @@ const AssetForm = memo(({
         payload = {
           ...formData, inventory_status: autoStatus, photo: coverPhoto, photos: compressedPhotos, document_checklist: cleanedChecklist,
         };
+        delete payload.susunanPasangan;
         if (isNonKontrak(payload.jenis_dokumen_pengadaan)) payload.nomor_kontrak = "";
         if (desainRambuBawaan) payload.marker_pin = desainRambuBawaan;
       }
@@ -2227,13 +2267,13 @@ const AssetForm = memo(({
       // Optimistic mode: pass payload to parent, close immediately
       if (onOptimisticSubmit || onSaveAndNavigate) {
         const navDirection = navIntent;
-        const asalEdit = isEditing ? { baseVersion: assetVersion,
+        const asalEdit = isEditing ? { baseVersion: assetVersion, ...(kedua ? { pasanganRambu: kedua } : {}),
           baseValues: usePatch ? dasarGabungPatch(payload, originalDataRef.current) : null } : undefined;
         // Muatan kini dipegang antrean simpan persisten — draf tak diperlukan.
         const sidikSubmit = sidikForm(formData, isEditing ? photoItemsRef.current : [], checklistModifiedRef.current);
         const mulaiSimpan = Date.now();
         const selesai = () => {
-          if (usePatch && Object.keys(payload).length === 0) return;
+          if (usePatch && Object.keys(payload).length === 0 && !kedua) return;
           terakhirDiantrekan.current = isian;
           return selesaikanDrafRef.current(kunciSubmit, sidikSubmit, mulaiSimpan);
         };
@@ -2286,7 +2326,13 @@ const AssetForm = memo(({
       if (isEditing && editId) {
         const auditHeaders = { ...getAuditHeaders(), "If-Match": String(assetVersion) };
         if (usePatch) {
-          await axiosLargeUpload.patch(`${API}/assets/${editId}`, payload, { headers: auditHeaders });
+          if (Object.keys(payload).length) {
+            await axiosLargeUpload.patch(`${API}/assets/${editId}`, payload, { headers: auditHeaders });
+          }
+          if (kedua) {
+            await axiosLargeUpload.patch(`${API}/assets/${kedua.id}`, { marker_pin: kedua.marker_pin },
+              { headers: { ...auditHeaders, "If-Match": String(kedua.version) } });
+          }
         } else {
           await axiosLargeUpload.put(`${API}/assets/${editId}`, payload, { headers: auditHeaders });
         }
@@ -2307,7 +2353,7 @@ const AssetForm = memo(({
       else if (err.code === 'ECONNABORTED') errorMsg = "Koneksi timeout. Coba kurangi ukuran file.";
       toast.error(errorMsg);
     } finally { setIsSubmitting(false); }
-  }, [formData, isEditing, editId, assetVersion, isFormLoading, markerBusy, resetForm, onSubmitSuccess, onOptimisticSubmit, onSaveAndNavigate, onCameraReviewSaved, onExitToNewAsset, onClose, focusFieldError]);
+  }, [formData, pasangan, isEditing, editId, assetVersion, isFormLoading, markerBusy, resetForm, onSubmitSuccess, onOptimisticSubmit, onSaveAndNavigate, onCameraReviewSaved, onExitToNewAsset, onClose, focusFieldError]);
 
   const handleSubmit = useCallback(async e => {
     e.preventDefault();
@@ -2574,7 +2620,7 @@ const AssetForm = memo(({
                       const lokasi = { koordinat_latitude: aset.koordinat_latitude,
                         koordinat_longitude: aset.koordinat_longitude };
                       setInfoDenahAset(aset);
-                      setFormData(p => ({ ...p, ...lokasi }));
+                      setFormData(p => ({ ...p, ...lokasi, susunanPasangan: null }));
                       originalDataRef.current = { ...originalDataRef.current, ...lokasi };
                       setAssetVersion(aset.version);
                     },
@@ -3416,9 +3462,14 @@ const AssetForm = memo(({
               
               {rambuAset && <MarkerRambuEditor key={sesiAset} fotoAset={photoSources} value={formData.marker_pin}
                 latitude={formData.koordinat_latitude} longitude={formData.koordinat_longitude}
-                onChange={marker_pin => setFormData(p => ({ ...p, marker_pin }))}
+                bersama={bersama} onChange={ubahMarkerRambu}
+                onSusunan={susunanPasangan => setFormData(p => ({ ...p, susunanPasangan }))}
                 onBusyChange={setRambuBusy} scopeKey={editAsset?.id || formData.asset_code}
                 disabled={isSubmitting || isFormLoading || pinBusy} color={STATUS_COLORS[formData.inventory_status]} />}
+              {formData.susunanPasangan && !isDrafPasanganValid(pasangan, formData.susunanPasangan) &&
+                <button type="button" className="text-xs text-destructive" onClick={() => setFormData(p => ({ ...p, susunanPasangan: null }))}>
+                  Batalkan perubahan susunan pasangan sebelumnya
+                </button>}
               <details className="rounded-lg border border-border p-2">
                 <summary className="cursor-pointer text-xs font-semibold min-h-[44px] flex items-center gap-1.5"><MarkerDesignIcon className="w-4 h-4 shrink-0" />Desain marker pin</summary>
                 <MarkerPinEditor value={nilaiDesainPinAset(formData.marker_pin)} onChange={nilai => {

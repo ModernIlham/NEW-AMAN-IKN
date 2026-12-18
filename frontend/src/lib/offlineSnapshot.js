@@ -82,7 +82,7 @@ const SNAPSHOT_FIELDS = [
   ...ASSET_SCALAR_FIELDS,
   "id", "bast_file_id", "bast_filename", "bast_terakhir", "amanah_bast",
   "thumbnail", "thumbnail_index", "gallery_thumbnail", "created_at", "updated_at",
-  "activity_id", "version", "stiker_photo_index", "di_denah", "denah_nama",
+  "activity_id", "kode_satker", "version", "stiker_photo_index", "di_denah", "denah_nama",
   "denah_jalur", "denah_titik", "photo_count", "doc_total", "doc_checked",
   "doc_summary", "siman", "psp",
 ];
