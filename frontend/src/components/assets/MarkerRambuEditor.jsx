@@ -1,5 +1,6 @@
+import PropTypes from "prop-types";
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight, Check, ChevronDown, ImagePlus, Images, Crosshair, Trash2, Upload, X } from "lucide-react";
+import { ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight, Check, ChevronDown, Image as ImageIcon, ImagePlus, Images, Signpost, Crosshair, Trash2, Upload, X } from "lucide-react";
 import {
   BATAS_DAUN_RAMBU, BENTUK_RAMBU, DAUN_BAWAAN, HURUF_PAPAN, konfigurasiRambu, enkodeRambu,
   MAKS_GAMBAR_RAMBU, MAKS_JSON_RAMBU, opsiMarkerRambu, PAPAN_RAMBU, TIANG_RAMBU, formatArahMuka, tataHurufPapan, sumberGambarRambu,
@@ -125,6 +126,77 @@ async function ambilFotoAset(foto) {
   throw new Error("Foto aset belum tersedia. Hubungkan internet untuk memuat foto.");
 }
 
+const PilihanGayaRambu = ({ gaya, onChange }) => {
+  const isKhusus = gaya === "rambu";
+  return (
+    <div
+      role="group"
+      aria-label="Tampilan marker foto"
+      className="bg-muted relative grid grid-cols-2 rounded-xl p-1"
+    >
+      <span
+        aria-hidden="true"
+        className={`bg-primary absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-lg shadow-sm motion-safe:transition-transform motion-safe:duration-200 ${isKhusus ? "" : "translate-x-full"}`}
+      />
+      {[
+        ["rambu", "Rambu", Signpost],
+        ["standar", "Sampul", ImageIcon],
+      ].map(([nilai, teks, Ikon]) => (
+        <button
+          type="button"
+          key={nilai}
+          aria-pressed={gaya === nilai}
+          aria-label={
+            nilai === "rambu" ? "Khusus rambu" : "Foto sampul standar"
+          }
+          className="text-muted-foreground aria-pressed:text-primary-foreground relative flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-xs font-medium motion-safe:transition-colors"
+          onClick={() => {
+            if (gaya !== nilai) {
+              onChange(nilai);
+            }
+          }}
+        >
+          <Ikon size={17} aria-hidden="true" />
+          {teks}
+        </button>
+      ))}
+    </div>
+  );
+};
+PilihanGayaRambu.propTypes = {
+  gaya: PropTypes.oneOf(["rambu", "standar"]).isRequired,
+  onChange: PropTypes.func.isRequired,
+};
+
+const TombolSusunan = ({ label, ikon: Ikon, onClick }) => {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      className="border-border bg-muted text-primary hover:bg-accent focus-visible:ring-ring grid size-11 shrink-0 place-items-center rounded-md border focus-visible:ring-2 motion-safe:transition-transform motion-safe:active:scale-90"
+      onClick={onClick}
+    >
+      <Ikon size={18} aria-hidden="true" />
+    </button>
+  );
+};
+TombolSusunan.propTypes = {
+  ikon: PropTypes.elementType.isRequired,
+  label: PropTypes.string.isRequired,
+  onClick: PropTypes.func.isRequired,
+};
+
+const posisiDaun = (desain, indeks) => {
+  if (desain.tiang === "gawang") {
+    return ["Kiri", "Kanan"][indeks];
+  }
+  if (desain.susunan !== "kupu") {
+    return ["Atas", "Bawah"][indeks];
+  }
+  const sisi = desain.lengan === "kanan" ? ["Kanan", "Kiri"] : ["Kiri", "Kanan"];
+  return sisi[indeks];
+};
+
 export default function MarkerRambuEditor({ value, onChange, onBusyChange, disabled, color, scopeKey, latitude, longitude, fotoAset = [] }) {
   const d = konfigurasiRambu(value);
   const [bidik, setBidik] = useState(null);
@@ -212,51 +284,51 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
       for (const { nama, gambar } of lama) await tambahFotoBersama({ nama: nama.slice(0, 200), gambar });
     }),
   };
-  const IkonTukar = d.susunan === "kupu" || d.tiang === "gawang" ? ArrowLeftRight : ArrowDownUp;
+  const gawang = d.tiang === "gawang";
+  const kupu = d.susunan === "kupu";
+  const balikLengan = () => ubah({ lengan: d.lengan === "kiri" ? "kanan" : "kiri" });
+  const IkonLengan = d.lengan === "kiri" ? ArrowRight : ArrowLeft;
   const preview = opsiMarkerRambu({ konfigurasi: d, daun: d.daun, jumlahDaun: d.daun.length }, { color });
 
   return (
-    <fieldset disabled={disabled || busy} className="min-w-0 space-y-2.5 rounded-lg border border-border bg-card p-3" data-testid="marker-rambu-editor">
+    <fieldset disabled={disabled || busy} className="min-w-0 space-y-3 rounded-lg border border-border bg-card p-3" data-testid="marker-rambu-editor">
       <legend className="px-1 text-xs font-semibold">Rambu Tidak Bersuar</legend>
-      <label className={field}>Tampilan marker foto
-        <select className={pilihan} value={d.gayaFoto} onChange={e => ubah({ gayaFoto: e.target.value })}>
-          <option value="rambu">Khusus rambu</option><option value="standar">Foto sampul standar</option>
-        </select>
-      </label>
-      {d.gayaFoto === "rambu" && <><div className="flex items-center gap-3">
-        <div className="flex max-h-52 min-h-[80px] w-[92px] shrink-0 items-start justify-center overflow-y-auto rounded-md bg-muted py-2"
-          aria-label="Pratinjau rambu" data-testid="marker-rambu-preview" dangerouslySetInnerHTML={{ __html: preview.html }} />
-        <p className="min-w-0 flex-1 text-xs text-muted-foreground">Rambu pada koordinat yang sama dan berjenis tiang sama tampil pada satu marker.</p>
-        {d.daun.length === 2 && (
-          <button type="button" aria-label="Tukar posisi daun 1 dan 2" title="Tukar posisi daun 1 dan 2"
-            className="grid size-11 shrink-0 place-items-center rounded-md border border-border text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            onClick={() => tukarDaun(0, 1)}>
-            <IkonTukar size={18} aria-hidden="true" />
-          </button>
-        )}
-      </div>
+      <PilihanGayaRambu gaya={d.gayaFoto} onChange={gayaFoto => ubah({ gayaFoto })} />
       {busy && <p role="status" className="text-xs text-muted-foreground">Menyiapkan gambar rambu…</p>}
       {galat && <p role="alert" className="text-xs text-destructive">{galat}</p>}
-      <label className={field}>Jenis tiang
-        <select className={pilihan} value={d.tiang} onChange={e => ubah({ tiang: e.target.value, ...(e.target.value === "gawang" ? { susunan: "standar" } : {}) })}>
-          {Object.entries(TIANG_RAMBU).map(([key, label]) => <option key={key} value={key} disabled={key !== "gawang" && d.daun.length > BATAS_DAUN_RAMBU}>{label}</option>)}
-        </select>
-      </label>
-      {d.tiang !== "gawang" && <label className={field}>Susunan daun
-        <select className={pilihan} value={d.susunan} onChange={e => ubah({ susunan: e.target.value })}>
-          <option value="standar">Bertumpuk</option><option value="kupu">Kupu-kupu</option>
-        </select>
-      </label>}
-      {((d.tiang === "f" && d.susunan !== "kupu") || (d.susunan === "kupu" && d.daun.length === 1)) && <button type="button"
-        className="min-h-9 text-xs font-medium text-primary" onClick={() => ubah({ lengan: d.lengan === "kiri" ? "kanan" : "kiri" })}>
-        {d.susunan === "kupu" ? "Balik susunan daun" : "Balik arah lengan"}
-      </button>}
-      {d.tiang === "gawang" && <label className={field}>Jumlah tiang penyangga
-        <select className={pilihan} value={d.penyangga} onChange={e => ubah({ penyangga: Number(e.target.value) })}>
-          {[2, 3, 4].map(n => <option key={n} value={n}>{n} tiang</option>)}
-        </select>
-      </label>}
-      {d.daun.map((daun, i) => <div className="space-y-2 rounded-md border border-border p-2" key={i}>
+      {d.gayaFoto === "rambu" && <>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="peta-rambu-muncul flex min-h-24 min-w-[92px] flex-1 items-center justify-center rounded-lg bg-muted py-3"
+            aria-label="Pratinjau rambu" data-testid="marker-rambu-preview" dangerouslySetInnerHTML={{ __html: preview.html }} />
+          <div className="min-w-0 flex-[3_1_10rem] space-y-2">
+            <div className="flex items-end gap-1.5">
+              <label className={`${field} flex-1`}>Jenis tiang
+                <select className={`${pilihan} h-11`} value={d.tiang} onChange={e => ubah({ tiang: e.target.value, ...(e.target.value === "gawang" ? { susunan: "standar" } : {}) })}>
+                  {Object.entries(TIANG_RAMBU).map(([key, label]) => <option key={key} value={key} disabled={key !== "gawang" && d.daun.length > BATAS_DAUN_RAMBU}>{label}</option>)}
+                </select>
+              </label>
+              {d.tiang === "f" && !kupu && <TombolSusunan label="Balik arah lengan" ikon={IkonLengan} onClick={balikLengan} />}
+            </div>
+            <div className="flex items-end gap-1.5">
+              {gawang ? <label className={`${field} flex-1`}>Jumlah tiang penyangga
+                <select className={`${pilihan} h-11`} value={d.penyangga} onChange={e => ubah({ penyangga: Number(e.target.value) })}>
+                  {[2, 3, 4].map(n => <option key={n} value={n}>{n} tiang</option>)}
+                </select>
+              </label> : <label className={`${field} flex-1`}>Susunan daun
+                <select className={`${pilihan} h-11`} value={d.susunan} onChange={e => ubah({ susunan: e.target.value })}>
+                  <option value="standar">Bertumpuk</option><option value="kupu">Kupu-kupu</option>
+                </select>
+              </label>}
+              {d.daun.length === 2 && <TombolSusunan label="Tukar posisi daun 1 dan 2"
+                ikon={kupu || gawang ? ArrowLeftRight : ArrowDownUp} onClick={() => tukarDaun(0, 1)} />}
+              {kupu && d.daun.length === 1 && <TombolSusunan label="Balik sisi daun" ikon={IkonLengan} onClick={balikLengan} />}
+            </div>
+          </div>
+        </div>
+      {d.daun.map((daun, i) => <div className="space-y-2 rounded-lg border border-border p-2.5" key={i}>
+        {d.daun.length === 2 && <div className="flex items-center justify-between text-xs font-semibold">
+          Daun {i + 1}<span className="rounded-md bg-muted px-2 py-1 font-medium text-primary">{posisiDaun(d, i)}</span>
+        </div>}
         <label className={field}>Bentuk daun {i + 1}
           <select className={pilihan} value={daun.bentuk} onChange={e => ubahDaun(i, { bentuk: e.target.value, jenis: "" })}>
             {Object.entries(BENTUK_RAMBU).map(([key, label]) => <option key={key} value={key}>{label}</option>)}

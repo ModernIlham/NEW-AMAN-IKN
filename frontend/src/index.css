@@ -333,9 +333,45 @@ aside .overflow-x-auto::-webkit-scrollbar-thumb:hover, .category-dropdown-scroll
 .peta-rambu-info:not([open]) .peta-rambu-info-teks { display: none; }
 
 .peta-rambu-ganti-gaya {
-  flex: 0 0 36px; min-height: 34px;
-  display: grid; place-items: center; border-radius: 7px; border: 1px solid #99d7ca;
-  background: #ecfdf5; color: #11615a;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  place-items: center;
+  flex: 0 0 84px;
+  min-height: 44px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #f1f5f9;
+  color: #475569;
+  cursor: pointer;
+}
+.peta-rambu-ganti-gaya span {
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc(50% - 3px);
+  border-radius: 7px;
+  background: #0f766e;
+  box-shadow: 0 1px 3px #0f172a33;
+}
+.peta-rambu-ganti-gaya[aria-checked="false"] span { transform: translateX(100%); }
+.peta-rambu-ganti-gaya svg, .peta-rambu-tukar svg { position: relative; width: 20px; height: 20px; }
+.peta-rambu-ganti-gaya[aria-checked="true"] svg:first-of-type,
+.peta-rambu-ganti-gaya[aria-checked="false"] svg:last-of-type { color: white; }
+.peta-rambu-ganti-gaya:hover { border-color: #0f766e; }
+@media (prefers-reduced-motion: no-preference) {
+  .peta-rambu-beralih[aria-checked="true"] span { animation: rambu-geser 220ms ease-out; }
+  .peta-rambu-beralih[aria-checked="false"] span { animation: rambu-geser 220ms ease-in reverse; }
+  .peta-rambu-muncul { animation: rambu-muncul 240ms ease-out; }
+  .peta-rambu-tukar:active svg { scale: .85; }
+}
+@keyframes rambu-geser {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+@keyframes rambu-muncul {
+  from { opacity: .25; }
+  to { opacity: 1; }
 }
 .peta-rambu-bidik {
   min-height: 32px;
@@ -352,20 +388,25 @@ aside .overflow-x-auto::-webkit-scrollbar-thumb:hover, .category-dropdown-scroll
   visibility: hidden;
 }
 
-.peta-rambu-ringkasan {
+.peta-rambu-kontrol {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 6px;
-  color: #334155;
-  font-size: 11px;
-  font-weight: 700;
-  margin-bottom: 5px;
+  margin-bottom: 8px;
 }
+.peta-rambu-kontrol .peta-rambu-pilih {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  text-overflow: ellipsis;
+}
+.peta-rambu-tukar[data-sumbu="vertikal"] svg { transform: rotate(90deg); }
 
 .peta-rambu-tukar {
   display: grid;
   place-items: center;
+  order: 1;
   flex: 0 0 44px;
   height: 44px;
   border: 1px solid #cbd5e1;

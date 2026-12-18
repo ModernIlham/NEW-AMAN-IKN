@@ -869,7 +869,8 @@ def run(args):
         report["stage"] = "tukar_daun_di_popup_peta"
         tukar = testid("map-rambu-tukar-daun")
         for papan, arah in ((1, 0), (0, 1)):
-            assert browser.js("document.querySelector(" + json.dumps(tukar) + ").textContent") == "↔"
+            assert browser.js("document.querySelector(" + json.dumps(tukar) + ").dataset.sumbu") == "horizontal"
+            assert not browser.js("document.querySelector('.peta-popup-rambu').textContent.includes('Tiang huruf F')")
             browser.click(tukar)
             deadline = time.monotonic() + 25
             while True:
@@ -883,9 +884,34 @@ def run(args):
         report["checks"].append("map_popup_swaps_two_road_sign_faces_and_persists")
         browser.js("window.markerRambuUji = document.querySelector(" + json.dumps(marker_dua) + ").closest('.leaflet-marker-icon')")
         aset_kedua = buat_rambu(1, "f", [{"jenis": "stop"}])
-        browser.click(testid("asset-map-refresh"))
-        marker_tiga = '[data-rambu-tiang="f"][data-rambu-jumlah="3"]'
+        # Dua aset berdaun tunggal pada satu tiang seperti saat input di lapangan.
+        report["stage"] = "kontrol_rambu_bersama"
         pilih_rambu = testid("map-rambu-anggota")
+        desain_asli = json.loads(asset(rambu_pertama)["marker_pin"])
+        def atur_daun(desain):
+            response = HTTP.patch(backend + "/api/assets/" + rambu_pertama,
+                json={"marker_pin": json.dumps(desain)},
+                headers={**headers, "If-Match": str(asset(rambu_pertama)["version"])}, timeout=15)
+            assert response.status_code == 200, "Gagal mengubah fixture susunan rambu"
+            browser.click(testid("asset-map-refresh"))
+        atur_daun({**desain_asli, "daun": desain_asli["daun"][:1], "susunan": "standar"})
+        browser.wait("document.querySelector('.peta-rambu-kontrol .peta-rambu-tukar')?.dataset.sumbu==='vertikal'", 45)
+        assert browser.js("""(() => {
+            const pilih = document.querySelector('[data-testid=map-rambu-anggota]');
+            const tukar = document.querySelector('[data-testid=map-rambu-tukar-daun]');
+            const a = pilih.getBoundingClientRect(), b = tukar.getBoundingClientRect();
+            return pilih.selectedOptions[0].text.startsWith('NUP 1') && a.right <= b.left &&
+                Math.abs(a.y - b.y) < 1 && a.height === b.height && b.width >= 44 &&
+                b.right <= pilih.parentElement.getBoundingClientRect().right + 1;
+        })()""")
+        # Tunggu Leaflet selesai menggeser peta untuk memuat bagian atas popup.
+        browser.wait("""document.querySelector('.peta-rambu-kontrol').getBoundingClientRect().top >=
+            document.querySelector('.peta-rambu-kontrol').closest('.leaflet-container').getBoundingClientRect().top""")
+        browser.screenshot(output / "rambu-kontrol-sebaris.png")
+        report["checks"].append("shared_road_sign_picker_and_swap_fit_one_row")
+        atur_daun(desain_asli)
+        marker_tiga = '[data-rambu-tiang="f"][data-rambu-jumlah="3"]'
+        browser.wait("!!document.querySelector(" + json.dumps(marker_tiga) + ")", 45)
         browser.wait("document.querySelector(" + json.dumps(pilih_rambu) + ")?.options.length===2", 45)
         assert browser.js("document.querySelector(" + json.dumps(marker_tiga)
                           + ").closest('.leaflet-marker-icon') === window.markerRambuUji")
@@ -969,10 +995,13 @@ def run(args):
         aset_tunggal_id = next(aid for aid in created_ids if asset(aid)["asset_name"] == nama_rambu + " 2")
         browser.js("""window.popupRambuSebelum=document.querySelector('.leaflet-popup');
             const aksi=document.querySelector('[data-testid=map-rambu-toggle-style]');
+            if (aksi.getAttribute('aria-checked') !== 'true' || aksi.querySelectorAll('svg').length !== 2)
+                throw new Error('Sakelar tidak menunjukkan kedua pilihan marker');
             if (aksi.nextElementSibling.textContent !== 'Edit Aset') throw new Error('Tombol gaya bukan di kiri Edit');""")
         browser.click(testid("map-rambu-toggle-style"))
         browser.wait("""document.querySelector('.leaflet-popup')===window.popupRambuSebelum &&
             document.querySelector('[data-testid=map-rambu-toggle-style]')?.title.includes('khusus rambu')""")
+        assert browser.js("document.querySelector('[data-testid=map-rambu-toggle-style]').getAttribute('aria-checked')") == "false"
         report["checks"].append("rambu_popup_keeps_dialog_open_when_switching_style")
 
         deadline = time.monotonic() + 25

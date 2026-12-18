@@ -34,6 +34,11 @@ test.each([
   if (jumlah === 2) {
     const tukar = screen.getByRole("button", { name: "Tukar posisi daun 1 dan 2" });
     expect(tukar.textContent).toBe("");
+    const bidang = screen.getByLabelText(tiang === "gawang" ? "Jumlah tiang penyangga" : "Susunan daun");
+    expect(bidang.parentElement.parentElement).toContainElement(tukar);
+    const mendatar = tiang === "gawang" || susunan === "kupu";
+    expect(screen.getByText(mendatar ? "Kiri" : "Atas")).toBeVisible();
+    expect(screen.getByText(mendatar ? "Kanan" : "Bawah")).toBeVisible();
     fireEvent.click(tukar);
   } else {
     fireEvent.change(screen.getByLabelText("Tukar posisi daun 1"), { target: { value: "2" } });
@@ -164,4 +169,32 @@ test("galeri bersama menyimpan ID foto dan hak pengelolaan hanya tampil di galer
   fireEvent.click(await screen.findByRole("button", { name: "Pilih Simpang untuk galeri daun 1" }));
   expect(bacaMarkerRambu(ubah.mock.lastCall[0]).daun[0]).toMatchObject({ galeri: id, gambar: "" });
   expect(screen.getAllByRole("button", { name: "Tambah ke galeri rambu" })).toHaveLength(1);
+});
+
+test("sakelar sampul dan rambu menjaga daun serta sisi lengan", () => {
+  const ubah = jest.fn();
+  function Form() {
+    const [desain, setDesain] = useState(JSON.stringify({
+      v: 1, mode: "rambu", tiang: "f", susunan: "kupu", daun: [{ jenis: "stop", arahMuka: 90 }],
+    }));
+    return <MarkerRambuEditor value={desain} onChange={nilai => { setDesain(nilai); ubah(nilai); }} />;
+  }
+  render(<Form />);
+  const khusus = screen.getByRole("button", { name: "Khusus rambu" });
+  const sampul = screen.getByRole("button", { name: "Foto sampul standar" });
+  fireEvent.click(khusus);
+  expect(ubah).not.toHaveBeenCalled();
+  expect(screen.queryByText("Balik susunan daun")).toBeNull();
+  const balik = screen.getByRole("button", { name: "Balik sisi daun" });
+  expect(screen.getByLabelText("Susunan daun").parentElement.parentElement).toContainElement(balik);
+  fireEvent.click(balik);
+  fireEvent.click(sampul);
+  expect(sampul).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByTestId("marker-rambu-preview")).toBeNull();
+  fireEvent.click(khusus);
+  expect(khusus).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByTestId("marker-rambu-preview")).toBeVisible();
+  expect(bacaMarkerRambu(ubah.mock.lastCall[0])).toMatchObject({
+    gayaFoto: "rambu", susunan: "kupu", lengan: "kiri", daun: [{ jenis: "stop", arahMuka: 90 }],
+  });
 });
