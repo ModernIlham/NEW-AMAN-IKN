@@ -33,7 +33,7 @@ function PilihGaleriRambu({ label, gambar, disabled, onFile, onRemove, fotoAset,
     <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-md border border-border bg-background text-muted-foreground">
       {gambar ? <img className="h-full w-full object-contain" alt="" src={gambar} /> : <Images className="h-4 w-4" />}
     </span>
-    <span className="min-w-0 flex-1 truncate px-0.5 text-xs font-medium">{label}</span>
+    <span className="min-w-0 flex-1 break-words text-xs font-medium">{label}</span>
     <button type="button" disabled={disabled} className="grid h-9 w-9 shrink-0 place-items-center rounded-md text-primary hover:bg-background"
       aria-label={`Unggah khusus ${label.toLowerCase()}`} title="Unggah untuk marker ini saja" onClick={() => input.current?.click()}><Upload className="h-4 w-4" /></button>
     <input ref={input} className="hidden" type="file" aria-label={`Unggah ${label.toLowerCase()}`} accept="image/*"
@@ -356,7 +356,7 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
         {bidik === i && !disabled && !busy && <BidikArahRambu latitude={latitude} longitude={longitude}
           nomor={i + 1} awal={daun.arahMuka} onBatal={() => setBidik(null)}
           onPilih={arahMuka => ubahDaun(i, { arahMuka })} />}
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7.5rem),1fr))] gap-1.5">
           <OpsiOutline label="Outline" nama="outline" index={i} aktif={daun.outline !== false}
             warna={daun.warnaOutline || "#1e293b"} onChange={patch => ubahDaun(i, patch)} />
           <OpsiOutline label="Outline luar" nama="outlineLuar" index={i} aktif={daun.outlineLuar}
