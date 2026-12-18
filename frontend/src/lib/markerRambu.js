@@ -207,11 +207,6 @@ export function susunMarkerRambu(rows, { hanyaKhusus = false } = {}) {
   return hasil;
 }
 
-export function ringkasanMarkerRambu(rambu) {
-  const d = rambu.konfigurasi;
-  return TIANG_RAMBU[d.tiang] + (d.susunan === "kupu" ? " · kupu-kupu" : "");
-}
-
 export function papanRambuAset(row, ambilGaleri) {
   if (!kodeRambuTidakBersuar(row?.asset_code ?? row?.kode)) return [];
   return konfigurasiRambu(row.marker_pin).daun

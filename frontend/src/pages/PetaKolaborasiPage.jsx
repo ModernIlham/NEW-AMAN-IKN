@@ -31,7 +31,7 @@ import { JARAK_DARI_MARKER, kotakLabel, pasangLebarLabel, pilihLabelTampil } fro
 import { opsiPinDesain } from "../lib/markerPin";
 import { pasangKlikClusterMaks } from "../lib/klikClusterPeta";
 import { pasangSpiralMarker } from "../lib/spiralMarkerPeta";
-import { aturZoomArahRambu, labelArahMukaRambu, nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, PETUNJUK_ARAH_MUKA_RAMBU, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../lib/markerRambu";
+import { aturZoomArahRambu, labelArahMukaRambu, nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, PETUNJUK_ARAH_MUKA_RAMBU, susunMarkerRambu, tataHurufPapan } from "../lib/markerRambu";
 import { pasangLokasiSaya } from "../lib/lokasiSayaPeta";
 import {
   Popover, PopoverContent, PopoverTrigger,
@@ -1620,7 +1620,6 @@ export default function PetaKolaborasiPage() {
                   <p className="text-sm font-bold text-foreground line-clamp-2">{dipilih.nama || "-"}</p>
                   <p className="text-[11px] text-muted-foreground truncate">{dipilih.kode || "-"}{dipilih.nup ? ` · NUP ${dipilih.nup}` : ""}</p>
                   {rambuDipilih && <div className="mt-2 space-y-1">
-                    <p className="text-xs font-semibold">{ringkasanMarkerRambu(rambuDipilih)} · {rambuDipilih.jumlahDaun} daun</p>
                     {rambuDipilih.anggota.length > 1 && <select className="w-full min-w-0 rounded-md border border-border bg-background px-2 py-1.5 text-xs"
                       value={dipilih.id} aria-label="Aset rambu pada koordinat ini" data-testid="peta-kolab-rambu-anggota"
                       onChange={e => {

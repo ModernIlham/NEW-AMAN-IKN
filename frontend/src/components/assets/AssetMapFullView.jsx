@@ -31,7 +31,7 @@ import { opsiPinDesain } from "../../lib/markerPin";
 import { pasangKlikClusterMaks } from "../../lib/klikClusterPeta";
 import { pasangSpiralMarker } from "../../lib/spiralMarkerPeta";
 import BidikArahRambu from "./BidikArahRambu";
-import { aturZoomArahRambu, enkodeRambu, MAKS_JSON_RAMBU, formatArahMuka, kodeRambuTidakBersuar, konfigurasiRambu, labelArahMukaRambu, nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, perubahanTukarDaunRambu, PETUNJUK_ARAH_MUKA_RAMBU, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../../lib/markerRambu";
+import { aturZoomArahRambu, enkodeRambu, MAKS_JSON_RAMBU, formatArahMuka, kodeRambuTidakBersuar, konfigurasiRambu, labelArahMukaRambu, nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, perubahanTukarDaunRambu, PETUNJUK_ARAH_MUKA_RAMBU, susunMarkerRambu, tataHurufPapan } from "../../lib/markerRambu";
 import { pasangLokasiSaya } from "../../lib/lokasiSayaPeta";
 import { siapkanTitikAset, arahDerajat, mataAngin, cukupPresisi, AKURASI_TITIK_M, urlGoogleMaps } from "../../lib/asetTerdekat";
 import { jarakMeter as jarakMeterTitik, formatJarak } from "../../lib/ukurPeta";
@@ -72,6 +72,9 @@ const parseCoord = parseKoordinat;
 // Ikon SVG (garis, gaya lucide) untuk aksi lapangan di popup pin.
 const svgIkon = (isi) => `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${isi}</svg>`;
 const IKON_POPUP = {
+  rambu: svgIkon('<path d="m12 2 9 9-9 9-9-9zM12 20v3m0-16v4m0 3v.1"/>'),
+  sampul: svgIkon('<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-4 3 3 4-5 6 6"/>'),
+  tukar: svgIkon('<path d="M3 7h18m-4-4 4 4-4 4M21 17H3m4-4-4 4 4 4"/>'),
   kompas: svgIkon('<circle cx="12" cy="12" r="10"/><path d="m16.24 7.76-1.8 5.41a2 2 0 0 1-1.27 1.27L7.76 16.24l1.8-5.41a2 2 0 0 1 1.27-1.27z"/>'),
   titik: svgIkon('<path d="M18 8c0 3.6-3.87 7.43-5.39 8.8a1 1 0 0 1-1.22 0C9.87 15.43 6 11.6 6 8a6 6 0 0 1 12 0"/><circle cx="12" cy="8" r="2"/><path d="M8.7 14H5a1 1 0 0 0-.95.68l-2 6A1 1 0 0 0 3 22h18a1 1 0 0 0 .95-1.32l-2-6A1 1 0 0 0 19 14h-3.7"/>'),
   bidik: svgIkon('<line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/>'),
@@ -1230,10 +1233,10 @@ const AssetMapFullView = memo(function AssetMapFullView({
       tombol.className = "peta-rambu-ganti-gaya";
       tombol.dataset.testid = "map-rambu-toggle-style";
       tombol.title = gaya === "standar" ? "Ganti ke foto sampul standar" : "Ganti ke marker khusus rambu";
-      tombol.setAttribute("aria-label", tombol.title);
-      tombol.innerHTML = gaya === "standar"
-        ? '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-4 3 3 4-5 6 6"/></svg>'
-        : '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m12 2 8 8-8 8-8-8 8-8Zm0 16v4m0-15v4m0 2v1"/></svg>';
+      tombol.setAttribute("role", "switch");
+      tombol.setAttribute("aria-checked", String(d.gayaFoto === "rambu"));
+      tombol.setAttribute("aria-label", "Marker khusus rambu");
+      tombol.innerHTML = `<span aria-hidden="true"></span>${IKON_POPUP.rambu}${IKON_POPUP.sampul}`;
       tombol.addEventListener("click", event => {
         const popupAwal = entry.marker.getPopup();
         const marker_pin = enkodeRambu({ ...d, gayaFoto: gaya });
@@ -1249,36 +1252,19 @@ const AssetMapFullView = memo(function AssetMapFullView({
         });
       });
     }
+    // Jika dua daun milik satu aset, gunakan baris identitas tanpa dropdown kosong.
+    const head = document.createElement("div");
+    head.style.cssText = "display:flex;gap:8px;align-items:flex-start";
     if (rambu) {
-      const ringkasan = document.createElement("div");
-      ringkasan.className = "peta-rambu-ringkasan";
-      const label = document.createElement("span");
-      label.textContent = `${ringkasanMarkerRambu(rambu)} · ${rambu.jumlahDaun} daun`;
-      ringkasan.appendChild(label);
-      const perubahan = canEditRef.current && simpanGayaRef.current && perubahanTukarDaunRambu(rambu);
-      if (perubahan) {
-        const tukar = document.createElement("button");
-        tukar.type = "button";
-        tukar.className = "peta-rambu-tukar";
-        tukar.dataset.testid = "map-rambu-tukar-daun";
-        tukar.dataset.aset = perubahan.row.id;
-        tukar.title = "Tukar posisi daun 1 dan 2";
-        tukar.setAttribute("aria-label", tukar.title);
-        tukar.disabled = gayaDisimpanRef.current.has(perubahan.row.id);
-        tukar.textContent = rambu.konfigurasi.susunan === "kupu" || rambu.konfigurasi.tiang === "gawang" ? "↔" : "↕";
-        tukar.addEventListener("click", () => {
-          simpanDesainRambu(perubahan.row, perubahan.markerPin, () => toast.success("Pertukaran posisi daun masuk antrean sinkronisasi."));
-        });
-        ringkasan.appendChild(tukar);
-      }
-      el.appendChild(ringkasan);
+      const kontrol = document.createElement("div");
+      kontrol.className = "peta-rambu-kontrol";
       if (bersama) {
         const pilih = document.createElement("select");
         pilih.className = "peta-rambu-pilih";
         pilih.setAttribute("aria-label", "Aset rambu pada koordinat ini");
         pilih.setAttribute("data-testid", "map-rambu-anggota");
         for (const aset of rambu.anggota) {
-          pilih.add(new Option(`${aset.asset_name || aset.asset_code}${aset.NUP ? ` · NUP ${aset.NUP}` : ""}`, aset.id));
+          pilih.add(new Option(`${aset.NUP ? `NUP ${aset.NUP} · ` : ""}${aset.asset_name || aset.asset_code}`, aset.id));
         }
         pilih.value = row.id;
         pilih.addEventListener("change", () => {
@@ -1286,13 +1272,30 @@ const AssetMapFullView = memo(function AssetMapFullView({
           entry.marker.getPopup()?.update();
           entry.marker.getPopup()?.getElement()?.querySelector(".peta-rambu-pilih")?.focus();
         });
-        el.appendChild(pilih);
+        kontrol.appendChild(pilih);
+        el.appendChild(kontrol);
+      }
+      const perubahan = canEditRef.current && simpanGayaRef.current && perubahanTukarDaunRambu(rambu);
+      if (perubahan) {
+        const tukar = document.createElement("button");
+        const mendatar = rambu.konfigurasi.susunan === "kupu" || rambu.konfigurasi.tiang === "gawang";
+        tukar.type = "button";
+        tukar.className = "peta-rambu-tukar";
+        tukar.dataset.testid = "map-rambu-tukar-daun";
+        tukar.dataset.aset = perubahan.row.id;
+        tukar.dataset.sumbu = mendatar ? "horizontal" : "vertikal";
+        tukar.title = mendatar ? "Tukar daun kiri dan kanan" : "Tukar daun atas dan bawah";
+        tukar.setAttribute("aria-label", tukar.title);
+        tukar.disabled = gayaDisimpanRef.current.has(perubahan.row.id);
+        tukar.innerHTML = IKON_POPUP.tukar;
+        tukar.addEventListener("click", () => {
+          simpanDesainRambu(perubahan.row, perubahan.markerPin, () => toast.success("Posisi daun ditukar dan masuk antrean sinkronisasi."));
+        });
+        (bersama ? kontrol : head).appendChild(tukar);
       }
     }
 
     // ── Kepala: bingkai foto (hanya bila aset punya foto) + nama/kode ──
-    const head = document.createElement("div");
-    head.style.cssText = "display:flex;gap:8px;align-items:flex-start";
     // Sumber gambar: online = streaming 256px (ter-cache browser); offline =
     // thumbnail sampul yang ikut snapshot. Tanpa keduanya → tanpa bingkai,
     // blok judul otomatis melebar (flex).
@@ -1636,6 +1639,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
     const seen = new Set();
     const bounds = [];
 
+    let popupRambuTerbuka;
     const alamat = new Map();
     const opsiPopup = { autoPanPaddingTopLeft: L.point(56, 64), autoPanPaddingBottomRight: L.point(22, 10) };
     const pasangPopup = (entry, popup = () => buildPopupEl(entry)) => {
@@ -1686,7 +1690,10 @@ const AssetMapFullView = memo(function AssetMapFullView({
           existing.marker.options.title = title;
           existing.marker.getElement()?.setAttribute("title", title);
         }
-        if (popupBerubah && existing.marker.isPopupOpen()) existing.marker.getPopup()?.update();
+        if (rambu && existing.marker.isPopupOpen()) {
+          popupRambuTerbuka = existing.marker.getPopup();
+          if (popupBerubah) popupRambuTerbuka?.update();
+        }
         if (existing.draggable !== draggable) {
           existing.marker.options.draggable = draggable;
           const d = existing.marker.dragging;
@@ -1790,12 +1797,13 @@ const AssetMapFullView = memo(function AssetMapFullView({
         tujuan.popupAssetId = id;
         tujuan.marker.unbindPopup();
         pasangPopup(tujuan, popup);
-        const autoPan = popup.options.autoPan;
-        popup.options.autoPan = false;
+        popupRambuTerbuka = popup;
         if (map.hasLayer(tujuan.marker)) popup.setLatLng(tujuan.marker.getLatLng());
         popup.setContent(() => buildPopupEl(tujuan));
-        popup.options.autoPan = autoPan;
-        if (fokus) popup.getElement()?.querySelector(".peta-rambu-ganti-gaya")?.focus({ preventScroll: true });
+        const sakelar = popup.getElement()?.querySelector(".peta-rambu-ganti-gaya");
+        sakelar?.classList.add("peta-rambu-beralih");
+        tujuan.marker.getElement()?.firstElementChild?.classList.add("peta-rambu-muncul");
+        if (fokus) sakelar?.focus({ preventScroll: true });
       } else {
         if (layer.hasLayer(entry.marker)) pasangPopup(entry);
         popup.remove();
@@ -1804,6 +1812,9 @@ const AssetMapFullView = memo(function AssetMapFullView({
     jarakPinRef.current?.perbarui();
     if (bounds.length > 0 && !didFitRef.current) {
       didFitRef.current = true;
+      // Saat memuat ulang, pertahankan fokus popup. fitBounds setelah
+      // autoPan Leaflet akan memotong pilihan rambu di tepi atas peta.
+      if (popupRambuTerbuka?.isOpen()) return;
       // Batasi auto-fit di z19 (native OSM) agar tidak langsung buram;
       // pengguna dapat memperbesar manual hingga z22 untuk memisahkan pin.
       map.fitBounds(bounds, { padding: [30, 30], maxZoom: 19 });
