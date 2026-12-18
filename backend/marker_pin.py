@@ -113,7 +113,7 @@ def _baca_png(data, batas):
 
 
 def _normalisasi_rambu(raw):
-    if set(raw) - {"v", "mode", "tiang", "susunan", "lengan", "penyangga", "daun", "gayaFoto", "pin"}:
+    if set(raw) - {"v", "mode", "tiang", "susunan", "lengan", "penyangga", "daun", "gayaFoto", "pin", "pasanganTerbalik"}:
         raise ValueError("Properti marker rambu tidak dikenal")
     lama = raw.get("tiang") == "kupu"
     tiang = "tunggal" if lama else raw.get("tiang")
@@ -188,6 +188,11 @@ def _normalisasi_rambu(raw):
     }
     if tiang != "gawang" and susunan == "kupu":
         hasil["susunan"] = "kupu"
+    pasangan = raw.get("pasanganTerbalik", "")
+    if not isinstance(pasangan, str) or (pasangan and not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", pasangan)):
+        raise ValueError("Referensi pasangan rambu tidak valid")
+    if pasangan:
+        hasil["pasanganTerbalik"] = pasangan
     if gaya_foto != "rambu":
         hasil["gayaFoto"] = gaya_foto
     pin = raw.get("pin")

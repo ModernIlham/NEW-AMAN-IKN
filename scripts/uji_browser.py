@@ -866,6 +866,21 @@ def run(args):
         browser.click(marker_dua)
         browser.wait("document.querySelector('.peta-popup-rambu')?.textContent.includes('90° Timur')")
         report["checks"].append("road_sign_pointer_updates_only_selected_face")
+        report["stage"] = "tukar_daun_di_popup_peta"
+        tukar = testid("map-rambu-tukar-daun")
+        for papan, arah in ((1, 0), (0, 1)):
+            assert browser.js("document.querySelector(" + json.dumps(tukar) + ").textContent") == "↔"
+            browser.click(tukar)
+            deadline = time.monotonic() + 25
+            while True:
+                daun = json.loads(asset(rambu_pertama)["marker_pin"])["daun"]
+                if daun[papan].get("teksPapan") == "Khusus bus" and daun[arah].get("arahMuka") == 90:
+                    break
+                assert time.monotonic() < deadline, "Tukar daun melalui popup belum tersimpan"
+                time.sleep(.2)
+            browser.wait("document.querySelector('.leaflet-popup .peta-rambu-catatan')?.textContent.includes("
+                         + json.dumps(f"Daun {arah + 1} · 90° Timur") + ")")
+        report["checks"].append("map_popup_swaps_two_road_sign_faces_and_persists")
         browser.js("window.markerRambuUji = document.querySelector(" + json.dumps(marker_dua) + ").closest('.leaflet-marker-icon')")
         aset_kedua = buat_rambu(1, "f", [{"jenis": "stop"}])
         browser.click(testid("asset-map-refresh"))

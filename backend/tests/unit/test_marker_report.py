@@ -47,6 +47,20 @@ def test_skema_group_ketat_dan_pdf_rincian():
     assert ringkasan._nrows == 8 and rincian._nrows == 17
 
 
+def test_pertukaran_posisi_pasangan_rambu_ikut_di_laporan():
+    a = _rambu("a", "1")
+    b = _rambu("b", "2")
+    a["marker_pin"] = json.dumps({**json.loads(a["marker_pin"]), "pasanganTerbalik": b["id"]})
+    desain = desain_rambu(a)
+    assert desain["pasanganTerbalik"] == "b"
+    daftar = DaftarTiang()
+    daftar.tambah(b, desain_rambu(b))
+    daftar.tambah(a, desain)
+    tiang = next(iter(daftar))
+    assert [asset["id"] for asset, _, _ in tiang.daun] == ["b", "a"]
+    assert tiang.gambar({}) is not None
+
+
 def test_xlsx_foto_dalam_dan_luar_sheet_marker_dan_referensi_arsip(monkeypatch):
     database = AsyncMongoMockClient().marker_export_test
     monkeypatch.setattr(exports, "db", database)

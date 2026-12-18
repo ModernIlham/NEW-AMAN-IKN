@@ -353,11 +353,29 @@ aside .overflow-x-auto::-webkit-scrollbar-thumb:hover, .category-dropdown-scroll
 }
 
 .peta-rambu-ringkasan {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   color: #334155;
   font-size: 11px;
   font-weight: 700;
   margin-bottom: 5px;
 }
+
+.peta-rambu-tukar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  height: 44px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #f8fafc;
+  color: #075985;
+  font-size: 19px;
+}
+.peta-rambu-tukar:hover, .peta-rambu-tukar:focus-visible { background: #e0f2fe; }
+.peta-rambu-tukar:disabled { opacity: .5; }
 
 .peta-rambu-pilih {
   display: block;

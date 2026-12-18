@@ -93,13 +93,23 @@ class TiangEkspor:
     rancangan: dict
     anggota: list[dict] = field(default_factory=list)
 
-    @property
-    def daun(self):
+    def anggota_urut(self):
         def kunci(aset):
             nup = str(aset["NUP"])
             return (0, int(nup), aset["id"]) if nup.isdecimal() and len(nup) < 18 else (1, nup, aset["id"])
-        return [(aset, nomor, daun) for aset in sorted(self.anggota, key=kunci)
+        return sorted(self.anggota, key=kunci)
+
+    @property
+    def daun(self):
+        anggota = self.anggota_urut()
+        daun = [(aset, nomor, daun) for aset in anggota
                 for nomor, daun in enumerate(aset["desain"]["daun"], 1)]
+        if len(daun) == len(anggota) == 2 and any(
+            aset["desain"].get("pasanganTerbalik") == anggota[1 - i]["id"]
+            for i, aset in enumerate(anggota)
+        ):
+            daun.reverse()
+        return daun
 
     @property
     def lokasi(self):
@@ -112,7 +122,7 @@ class TiangEkspor:
 
     def gambar(self, galeri, *, skala=1):
         daun = self.daun
-        utama = daun[0][0]
+        utama = self.anggota_urut()[0]
         desain = {**self.rancangan, "lengan": utama["desain"].get("lengan", "kanan")}
         return gambar_tiang(desain, [d for _, _, d in daun], galeri, laporan=True,
                             warna=warna_aset(utama), skala=skala)

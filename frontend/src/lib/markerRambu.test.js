@@ -1,5 +1,5 @@
 import {
-  aturZoomArahRambu, bacaMarkerRambu, BENTUK_RAMBU, kodeRambuTidakBersuar, labelArahMukaRambu, opsiMarkerRambu, papanRambuAset, RAMBU_BAWAAN,
+  aturZoomArahRambu, bacaMarkerRambu, BENTUK_RAMBU, kodeRambuTidakBersuar, labelArahMukaRambu, opsiMarkerRambu, papanRambuAset, perubahanTukarDaunRambu, RAMBU_BAWAAN,
   susunMarkerRambu, TIANG_RAMBU,
 } from "./markerRambu";
 
@@ -47,6 +47,25 @@ test("identitas marker tetap saat satu aset dua daun bertambah menjadi tiga", ()
   expect(gabungan.daun).toHaveLength(2);
   expect(opsiMarkerRambu(awal).html).not.toContain('data-marker-badge="daun"');
   expect(opsiMarkerRambu(gabungan).html).toContain('data-marker-badge="daun"');
+});
+
+test.each(["standar", "kupu"])("tukar daun dua aset pada satu tiang %s tanpa memindahkan data antar-aset", susunan => {
+  const a = aset("a", "1", desain("f", "jurusan", { susunan, daun: [{ jenis: "jurusan", arahMuka: 90 }] }));
+  const b = aset("b", "2", desain("f", "stop"));
+  const awal = susunMarkerRambu([a, b])[0].rambu;
+  const perubahan = perubahanTukarDaunRambu(awal);
+  expect(perubahan.row).toBe(a);
+  const tersimpan = { ...a, marker_pin: perubahan.markerPin };
+  expect(bacaMarkerRambu(tersimpan.marker_pin).daun).toEqual(bacaMarkerRambu(a.marker_pin).daun);
+  expect(JSON.parse(tersimpan.marker_pin)).toHaveProperty("pasanganTerbalik", b.id);
+  const akhir = susunMarkerRambu([b, tersimpan])[0].rambu;
+  expect(akhir.key).toBe(awal.key);
+  expect(akhir.anggota).toEqual([tersimpan, b]);
+  expect(akhir.daun.map(d => d.jenis)).toEqual(["stop", "jurusan"]);
+  expect(akhir.arahMuka).toEqual([null, 90]);
+  expect(JSON.parse(perubahanTukarDaunRambu(akhir).markerPin)).not.toHaveProperty("pasanganTerbalik");
+  const asetLain = { ...b, id: "berbeda" };
+  expect(susunMarkerRambu([tersimpan, asetLain])[0].rambu.daun.map(d => d.jenis)).toEqual(["jurusan", "stop"]);
 });
 
 test("gantry menggambar seluruh daun dan foto standar tidak digabung ke marker khusus", () => {

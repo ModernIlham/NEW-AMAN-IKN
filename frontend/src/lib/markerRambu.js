@@ -51,6 +51,7 @@ export function kodeRambuTidakBersuar(kode) {
 const pngAman = value => typeof value === "string" && value.length <= 22 + 4 * Math.ceil(MAKS_GAMBAR_RAMBU / 3)
   && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : "";
 
+const idAsetPasangan = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(value) ? value : "";
 const idGaleriAman = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value) ? value : "";
 export function sumberGambarRambu(gambar, id, ambilGaleri = gambarGaleriRambu) {
   return idGaleriAman(id) ? ambilGaleri(id) || "" : pngAman(gambar);
@@ -72,6 +73,7 @@ export function bacaMarkerRambu(value) {
       ...RAMBU_BAWAAN, tiang, susunan,
       gayaFoto: r.gayaFoto === "standar" ? "standar" : "rambu",
       pin: r.pin ? bacaMarkerPin(JSON.stringify(r.pin)) : null,
+      pasanganTerbalik: idAsetPasangan(r.pasanganTerbalik) || undefined,
       lengan: (tiang === "f" || susunan === "kupu") && r.lengan === "kiri" ? "kiri" : "kanan",
       penyangga: tiang === "gawang" && [2, 3, 4].includes(r.penyangga) ? r.penyangga : 2,
       daun: r.daun.map(d => ({
@@ -128,6 +130,32 @@ export function enkodeRambu(d) {
   )) });
 }
 
+// Urutan visual dua aset pada satu tiang. Referensi ke pasangan membuat
+// susunan ini tidak ikut diterapkan saat salah satu aset dipindah.
+function indeksPasanganTerbalik(desain, anggota) {
+  if (anggota.length !== 2 || desain.some(d => d.daun.length !== 1)) return -1;
+  return desain.findIndex((d, i) => d.pasanganTerbalik === anggota[1 - i].id);
+}
+
+export function perubahanTukarDaunRambu(rambu) {
+  if (rambu?.jumlahDaun !== 2) return null;
+  const { anggota } = rambu;
+  const desain = anggota.map(row => konfigurasiRambu(row.marker_pin));
+  if (anggota.length === 1) {
+    const [d] = desain;
+    return { row: anggota[0], markerPin: enkodeRambu({ ...d, daun: [d.daun[1], d.daun[0]] }) };
+  }
+  // Simpan pilihan urutan pada satu aset saja. Identitas, foto dan arah
+  // tiap daun tetap dimiliki asetnya masing-masing.
+  const terbalik = indeksPasanganTerbalik(desain, anggota);
+  const i = Math.max(terbalik, 0);
+  const pasangan = idAsetPasangan(anggota[1 - i]?.id);
+  if (!pasangan) return null;
+  return { row: anggota[i], markerPin: enkodeRambu({
+    ...desain[i], pasanganTerbalik: terbalik < 0 ? pasangan : undefined,
+  }) };
+}
+
 export function susunMarkerRambu(rows, { hanyaKhusus = false } = {}) {
   const hasil = [];
   const perKoordinat = new Map();
@@ -158,7 +186,9 @@ export function susunMarkerRambu(rows, { hanyaKhusus = false } = {}) {
       const desain = anggota.map(a => a.desain);
       const utama = desain[0];
       const duaSisi = desain.some(d => d.susunan === "kupu" || (tiang === "f" && d.lengan !== utama.lengan));
+      const rowsTiang = anggota.map(a => a.row);
       const daun = desain.flatMap(d => d.daun);
+      if (indeksPasanganTerbalik(desain, rowsTiang) >= 0) daun.reverse();
       const gambarTampil = tiang === "gawang" ? daun : daun.slice(0, BATAS_DAUN_RAMBU);
       // Arah dari seluruh daun tetap terlihat walau siluet memakai dua daun pertama.
       const arahMuka = daun.map(d => d.arahMuka);
@@ -166,7 +196,7 @@ export function susunMarkerRambu(rows, { hanyaKhusus = false } = {}) {
         penyangga: desain.reduce((n, d) => Math.max(n, d.penyangga), utama.penyangga) };
       hasil.push({
         row: anggota[0].row, rambu: {
-          key: `rambu:${titik}:${tiang}`, anggota: anggota.map(a => a.row), konfigurasi,
+          key: `rambu:${titik}:${tiang}`, anggota: rowsTiang, konfigurasi,
           posisiSejajar: (index - (jenis.length - 1) / 2) * 88,
           jumlahDaun: daun.length, daun: gambarTampil, arahMuka,
           iconKey: JSON.stringify([konfigurasi, anggota.length, daun.length, gambarTampil, arahMuka]),
