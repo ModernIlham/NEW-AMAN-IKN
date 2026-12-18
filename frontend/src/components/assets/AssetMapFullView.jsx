@@ -1639,6 +1639,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
     const seen = new Set();
     const bounds = [];
 
+    let popupRambuTerbuka;
     const alamat = new Map();
     const opsiPopup = { autoPanPaddingTopLeft: L.point(56, 64), autoPanPaddingBottomRight: L.point(22, 10) };
     const pasangPopup = (entry, popup = () => buildPopupEl(entry)) => {
@@ -1689,7 +1690,10 @@ const AssetMapFullView = memo(function AssetMapFullView({
           existing.marker.options.title = title;
           existing.marker.getElement()?.setAttribute("title", title);
         }
-        if (popupBerubah && existing.marker.isPopupOpen()) existing.marker.getPopup()?.update();
+        if (rambu && existing.marker.isPopupOpen()) {
+          popupRambuTerbuka = existing.marker.getPopup();
+          if (popupBerubah) popupRambuTerbuka?.update();
+        }
         if (existing.draggable !== draggable) {
           existing.marker.options.draggable = draggable;
           const d = existing.marker.dragging;
@@ -1793,11 +1797,9 @@ const AssetMapFullView = memo(function AssetMapFullView({
         tujuan.popupAssetId = id;
         tujuan.marker.unbindPopup();
         pasangPopup(tujuan, popup);
-        const autoPan = popup.options.autoPan;
-        popup.options.autoPan = false;
+        popupRambuTerbuka = popup;
         if (map.hasLayer(tujuan.marker)) popup.setLatLng(tujuan.marker.getLatLng());
         popup.setContent(() => buildPopupEl(tujuan));
-        popup.options.autoPan = autoPan;
         const sakelar = popup.getElement()?.querySelector(".peta-rambu-ganti-gaya");
         sakelar?.classList.add("peta-rambu-beralih");
         tujuan.marker.getElement()?.firstElementChild?.classList.add("peta-rambu-muncul");
@@ -1810,6 +1812,9 @@ const AssetMapFullView = memo(function AssetMapFullView({
     jarakPinRef.current?.perbarui();
     if (bounds.length > 0 && !didFitRef.current) {
       didFitRef.current = true;
+      // Saat memuat ulang, pertahankan fokus popup. fitBounds setelah
+      // autoPan Leaflet akan memotong pilihan rambu di tepi atas peta.
+      if (popupRambuTerbuka?.isOpen()) return;
       // Batasi auto-fit di z19 (native OSM) agar tidak langsung buram;
       // pengguna dapat memperbesar manual hingga z22 untuk memisahkan pin.
       map.fitBounds(bounds, { padding: [30, 30], maxZoom: 19 });
