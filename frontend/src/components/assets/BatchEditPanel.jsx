@@ -32,6 +32,7 @@ import jenisDokumen from "@/lib/jenisDokumenPengadaan.json";
 import { isNonKontrak } from "@/lib/jenisDokumenPengadaan";
 import PemilihUnitOrganisasi from "./PemilihUnitOrganisasi";
 import MarkerPinEditor from "./MarkerPinEditor";
+import { PIN_BAWAAN } from "../../lib/markerPin";
 import MarkerRambuEditor from "./MarkerRambuEditor";
 import { enkodeRambu, RAMBU_BAWAAN } from "../../lib/markerRambu";
 import MarkerDesignIcon from "./MarkerDesignIcon";
@@ -690,33 +691,35 @@ const BatchEditPanel = memo(function BatchEditPanel({
       </Section>
 
       <Section icon={MarkerDesignIcon} title="Desain marker pin">
-        <label className="flex items-center gap-2 text-xs min-h-9">
-          <input type="checkbox" data-testid="batch-marker-enable" disabled={updating}
-            checked={Object.prototype.hasOwnProperty.call(updates, "marker_pin")}
-            onChange={(e) => setField("marker_pin", e.target.checked ? "__clear__" : "__none__")} />
-          Ubah desain pin untuk {selectedCount} aset terpilih
+        <label className="block space-y-1 text-xs">Pengaturan pin
+          <select className="w-full rounded-md border border-input bg-background p-2 text-sm" data-testid="batch-marker-enable"
+            disabled={updating} value={updates.marker_pin && updates.marker_pin !== "__clear__" ? "template" : updates.marker_pin || "__none__"}
+            onChange={e => setField("marker_pin", e.target.value === "template" ? JSON.stringify(PIN_BAWAAN) : e.target.value)}>
+            <option value="__none__">Tidak diubah</option>
+            <option value="__clear__">Kosongkan</option>
+            <option value="template">Atur desain pin</option>
+          </select>
         </label>
-        {Object.prototype.hasOwnProperty.call(updates, "marker_pin") && <>
-          <p className="text-[11px] text-muted-foreground mb-2">Desain berikut menggantikan desain lama hanya pada aset terseleksi. Polos mengembalikan pin bawaan; field lain tidak ikut berubah.</p>
-          <MarkerPinEditor value={updates.marker_pin === "__clear__" ? "" : updates.marker_pin}
-            onChange={(v) => setField("marker_pin", v || "__clear__")} onBusyChange={setMarkerBusy} disabled={updating} />
-        </>}
+        {updates.marker_pin && updates.marker_pin !== "__clear__" && <MarkerPinEditor value={updates.marker_pin}
+          onChange={v => setField("marker_pin", v || "__clear__")} onBusyChange={setMarkerBusy} disabled={updating} />}
       </Section>
 
       <Section icon={MapPin} title="Rambu Tidak Bersuar">
         <label className="block space-y-1 text-xs">Pengaturan marker foto
-          <select className="w-full rounded-md border border-input bg-background p-2 text-sm" data-testid="batch-rambu-style"
-            value={!updates.rambu_style || ["rambu", "standar"].includes(updates.rambu_style) ? updates.rambu_style || "__none__" : "template"}
+          <select className="w-full rounded-md border border-input bg-background p-2 text-sm" data-testid="batch-rambu-style" disabled={updating}
+            value={!updates.rambu_style || ["rambu", "standar", "__clear__"].includes(updates.rambu_style) ? updates.rambu_style || "__none__" : "template"}
             onChange={e => setField("rambu_style", e.target.value === "template" ? enkodeRambu(RAMBU_BAWAAN) : e.target.value)}>
             <option value="__none__">Tidak diubah</option>
+            <option value="__clear__">Kosongkan</option>
             <option value="standar">Pakai foto sampul standar</option>
             <option value="rambu">Pakai tampilan khusus rambu</option>
             <option value="template">Terapkan desain rambu lengkap</option>
           </select>
         </label>
-        {updates.rambu_style && !["rambu", "standar"].includes(updates.rambu_style) && <>
+        {updates.rambu_style === "__clear__" && <p className="pt-1 text-xs text-destructive">Desain rambu akan dihapus. Pin biasa dan foto aset tetap tersimpan.</p>}
+        {updates.rambu_style && !["rambu", "standar", "__clear__"].includes(updates.rambu_style) && <>
           <p className="py-1 text-xs text-muted-foreground">Desain ini menggantikan susunan tiang, daun, dan papan pada rambu terpilih.</p>
-          <MarkerRambuEditor value={updates.rambu_style} onChange={v => setField("rambu_style", v)}
+          <MarkerRambuEditor template value={updates.rambu_style} onChange={v => setField("rambu_style", v)}
             onBusyChange={setRambuBusy} disabled={updating} scopeKey="massal" />
         </>}
       </Section>

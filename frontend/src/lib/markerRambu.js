@@ -188,7 +188,8 @@ export function susunMarkerRambu(rows, { hanyaKhusus = false } = {}) {
       const duaSisi = desain.some(d => d.susunan === "kupu" || (tiang === "f" && d.lengan !== utama.lengan));
       const rowsTiang = anggota.map(a => a.row);
       const daun = desain.flatMap(d => d.daun);
-      if (indeksPasanganTerbalik(desain, rowsTiang) >= 0) daun.reverse();
+      const terbalik = indeksPasanganTerbalik(desain, rowsTiang) >= 0;
+      if (terbalik) daun.reverse();
       const gambarTampil = tiang === "gawang" ? daun : daun.slice(0, BATAS_DAUN_RAMBU);
       // Arah dari seluruh daun tetap terlihat walau siluet memakai dua daun pertama.
       const arahMuka = daun.map(d => d.arahMuka);
@@ -196,7 +197,7 @@ export function susunMarkerRambu(rows, { hanyaKhusus = false } = {}) {
         penyangga: desain.reduce((n, d) => Math.max(n, d.penyangga), utama.penyangga) };
       hasil.push({
         row: anggota[0].row, rambu: {
-          key: `rambu:${titik}:${tiang}`, anggota: rowsTiang, konfigurasi,
+          key: `rambu:${titik}:${tiang}`, anggota: rowsTiang, konfigurasi, terbalik,
           posisiSejajar: (index - (jenis.length - 1) / 2) * 88,
           jumlahDaun: daun.length, daun: gambarTampil, arahMuka,
           iconKey: JSON.stringify([konfigurasi, anggota.length, daun.length, gambarTampil, arahMuka]),

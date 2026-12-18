@@ -457,3 +457,24 @@ def test_gaya_rambu_massal_mempertahankan_desain_dan_melewati_aset_lain(database
         assert saved["tiang"] == "gawang" and saved["penyangga"] == 3
         assert saved["pin"]["text"] == "R1" and saved["daun"][1]["outlineLuar"] is True
     run(scenario())
+
+
+def test_kosongkan_rambu_massal_mempertahankan_pin_dan_foto(database):
+    import json
+
+    async def scenario():
+        desain = {"v": 1, "mode": "rambu", "tiang": "f", "daun": [{"bentuk": "wajik"}]}
+        pin = {"v": 1, "mode": "text", "text": "A"}
+        await asset(database, "r1", asset_code="3180102001", marker_pin=json.dumps({**desain, "pin": pin}), photo_gridfs_ids=["foto"])
+        await asset(database, "r2", asset_code="3180102002", marker_pin=json.dumps(desain))
+        await asset(database, "lain", marker_pin=json.dumps(pin))
+        await asset(database, "r3", asset_code="3180102003", marker_pin=json.dumps(pin))
+        req = await payload(database, ["r1", "r2", "r3", "lain"], updates={"rambu_style": "__clear__"})
+        result = await batch.execute(req, USER)
+        assert result["applied"] == 2 and result["unchanged"] == 2
+        a = await database.assets.find_one({"id": "r1"})
+        assert a["photo_gridfs_ids"] == ["foto"] and json.loads(a["marker_pin"])["text"] == "A"
+        assert (await database.assets.find_one({"id": "r2"}))["marker_pin"] == ""
+        assert (await database.assets.find_one({"id": "lain"}))["version"] == 1
+
+    run(scenario())

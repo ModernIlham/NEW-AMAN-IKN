@@ -126,3 +126,46 @@ test("resize and panel hide keep input identity/focus; tabs and reopening keep t
     { baseVersion: 4, baseValues: { asset_name: "Benda sejarah" } },
   ));
 });
+
+test("edit rambu berpasangan dari snapshot menyimpan susunan dan mempertahankan tiap daun", async () => {
+  const initial = props();
+  const pin = (jenis, arahMuka) => JSON.stringify({
+    mode: "rambu", v: 1, tiang: "tunggal", daun: [{ jenis, arahMuka }],
+  });
+  Object.assign(initial.editAsset, {
+    asset_code: "3180102009", marker_pin: pin("stop", 0), koordinat_latitude: "-0.97",
+    koordinat_longitude: "116.699", photo_count: 0,
+  });
+  const pasangan = { ...initial.editAsset, id: "a2", version: 9, NUP: "2", marker_pin: pin("jurusan", 90) };
+  const snapshot = jest.spyOn(require("../../../lib/offlineSnapshot"), "getSnapshotAssets")
+    .mockResolvedValue([initial.editAsset, pasangan]);
+  try {
+    render(<AssetForm {...initial} />);
+    await screen.findByLabelText("Susunan daun", {}, { timeout: 4000 });
+    const lintang = document.querySelector('input[name="koordinat_latitude"]');
+    fireEvent.change(lintang, { target: { value: "-0.970001" } });
+    expect(screen.queryByLabelText("Susunan daun")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tukar posisi daun 1 dan 2" })).toBeNull();
+    fireEvent.change(lintang, { target: { value: "-0.97" } });
+    const susunan = await screen.findByLabelText("Susunan daun");
+    const tukar = screen.getByRole("button", { name: "Tukar posisi daun 1 dan 2" });
+    expect(susunan.parentElement.parentElement).toContainElement(tukar);
+    expect(screen.getByText("Posisi aset ini · Atas")).toBeVisible();
+    fireEvent.click(tukar);
+    expect(screen.getByText("Posisi aset ini · Bawah")).toBeVisible();
+    fireEvent.change(susunan, { target: { value: "kupu" } });
+    expect(screen.getByText("Posisi aset ini · Kiri")).toBeVisible();
+    fireEvent.click(screen.getByTestId("asset-form-submit"));
+    await waitFor(() => expect(initial.onOptimisticSubmit).toHaveBeenCalledTimes(1));
+    const [utama, , , , konteks] = initial.onOptimisticSubmit.mock.calls[0];
+    expect(JSON.parse(utama.marker_pin)).toMatchObject({
+      susunan: "kupu", pasanganTerbalik: "a2", daun: [{ jenis: "stop", arahMuka: 0 }],
+    });
+    expect(konteks.pasanganRambu).toMatchObject({ id: "a2", version: 9 });
+    expect(JSON.parse(konteks.pasanganRambu.marker_pin)).toMatchObject({
+      susunan: "kupu", daun: [{ jenis: "jurusan", arahMuka: 90 }],
+    });
+  } finally {
+    snapshot.mockRestore();
+  }
+});

@@ -39,6 +39,7 @@ const OTOMATIS_SELALU = ["koordinat_latitude", "koordinat_longitude", "activity_
 const OTOMATIS_BARU = ["category", "asset_code", "NUP"];
 
 const LABEL_EKSTRA = {
+  susunanPasangan: "Susunan daun rambu",
   thumbnail_index: "Foto sampul",
   stiker_photo_index: "Foto stiker",
 };
@@ -73,6 +74,7 @@ export function ringkasPerubahan({
   let fotoBaru = 0;
   let fotoDihapus = 0;
   if (isEditing) {
+    if (formData.susunanPasangan) fields.push("susunanPasangan");
     fotoBaru = photoItems.filter((it) => it?.type === "new").length;
     if (photosModified && mediaLoaded) {
       const ada = photoItems.filter((it) => it?.type === "existing").length;
@@ -114,7 +116,8 @@ export function sidikForm(formData, photoItems = [], checklistModified = false) 
   const foto = (photoItems.length ? photoItems : (formData?.photos || []).map((p) => ({ type: "new", newData: p })))
     .map((it) => (it.type === "existing" ? `e${it.originalIndex}` : `n${String(it.newData || "").length}`))
     .join(",");
-  return `${skalar}|${formData?.thumbnail_index}|${formData?.stiker_photo_index}|${foto}|${checklistModified ? 1 : 0}`;
+  const pasangan = formData?.susunanPasangan ? JSON.stringify(formData.susunanPasangan) : "";
+  return `${skalar}${pasangan}|${formData?.thumbnail_index}|${formData?.stiker_photo_index}|${foto}|${checklistModified ? 1 : 0}`;
 }
 
 /** Susun rekaman draf siap tulis ke IndexedDB. */
@@ -140,6 +143,7 @@ export function bangunRekamanDraf({
   if (isEditing) {
     const orig = {};
     for (const k of ASSET_SCALAR_FIELDS) orig[k] = original?.[k] ?? "";
+    if (formData.susunanPasangan) rec.formData.susunanPasangan = formData.susunanPasangan;
     rec.original = { ...orig, thumbnail_index: original?.thumbnail_index ?? 0,
       stiker_photo_index: original?.stiker_photo_index ?? null };
     rec.fotoBaru = photoItems.filter((it) => it.type === "new" && it.newData)
@@ -174,6 +178,11 @@ export function pulihkanDrafEdit({ draf, lightData, existingItems = [], versiKin
     if (versiBerubah && !sama(lightData[k], draf.original?.[k]) && !sama(lightData[k], draf.formData[k])) bentrok.push(k);
     formData[k] = draf.formData[k];
     diubah.push(k);
+  }
+  if (draf.formData?.susunanPasangan) {
+    formData.susunanPasangan = draf.formData.susunanPasangan;
+    diubah.push("susunanPasangan");
+    if (versiBerubah) bentrok.push("susunanPasangan");
   }
   let items = existingItems;
   const bolehSusunUlang = !versiBerubah && mediaLoaded;

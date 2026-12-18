@@ -158,7 +158,7 @@ async def normalize_updates(updates):
     if scalars.get("pengguna_nip"):
         await enforce_pegawai_terdaftar(scalars["pengguna_nip"])
     rambu_style = updates.get("rambu_style")
-    if rambu_style is not None and rambu_style not in ("rambu", "standar"):
+    if rambu_style is not None and rambu_style not in ("rambu", "standar", "__clear__"):
         if not isinstance(rambu_style, str):
             error("invalid_rambu_style", "Pilihan desain rambu tidak valid.", 422)
         template = {"marker_pin": rambu_style}
@@ -342,6 +342,12 @@ def _gabungkan_desain_rambu(asset, fields, rambu_style):
         pin = json.loads(fields["marker_pin"] or "null")
         if pin and pin.get("mode") == "rambu":
             desain, pin = pin, pin.get("pin")
+    if rambu_style == "__clear__":
+        # Hapus desain rambu saja. Pin biasa memiliki kontrol tersendiri.
+        if desain.get("mode") != "rambu":
+            return
+        fields["marker_pin"] = normalisasi_marker_pin(json.dumps(pin, separators=(",", ":"))) if pin else ""
+        return
     if isinstance(rambu_style, dict):
         desain = dict(rambu_style)
     elif desain.get("mode") != "rambu":

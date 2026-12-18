@@ -72,7 +72,7 @@ test("desain pin massal opt-in, hanya mengirim desain dan ID terpilih", async ()
   await screen.findByTestId("batch-unit-pemicu");
   expect(screen.queryByTestId("marker-pin-editor")).toBeNull();
   expect(screen.getByTestId("marker-design-icon")).toBeInTheDocument();
-  fireEvent.click(screen.getByTestId("batch-marker-enable"));
+  fireEvent.change(screen.getByTestId("batch-marker-enable"), { target: { value: "template" } });
   expect(screen.getAllByTestId("marker-design-icon")).toHaveLength(2);
   fireEvent.click(screen.getByTestId("marker-mode-icon"));
   fireEvent.change(screen.getByTestId("marker-search"), { target: { value: "bianglala" } });
@@ -94,9 +94,9 @@ test("desain pin massal opt-in, hanya mengirim desain dan ID terpilih", async ()
 test("membatalkan pengaturan marker massal berarti tidak diubah", async () => {
   pasang();
   await screen.findByTestId("batch-unit-pemicu");
-  fireEvent.click(screen.getByTestId("batch-marker-enable"));
+  fireEvent.change(screen.getByTestId("batch-marker-enable"), { target: { value: "template" } });
   fireEvent.click(screen.getByTestId("marker-mode-text"));
-  fireEvent.click(screen.getByTestId("batch-marker-enable"));
+  fireEvent.change(screen.getByTestId("batch-marker-enable"), { target: { value: "__none__" } });
   expect(screen.getByTestId("batch-apply-btn")).toBeDisabled();
 });
 

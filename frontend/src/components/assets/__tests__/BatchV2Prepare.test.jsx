@@ -68,3 +68,21 @@ test("hasil parsial memisahkan berhasil, konflik, gagal, menunggu dan daftar yan
   await userEvent.click(screen.getByRole("button", { name: "Lanjutkan yang menunggu" }));
   expect(resume).toHaveBeenCalledTimes(1);
 });
+
+test.each([["batch-rambu-style", "rambu_style"], ["batch-marker-enable", "marker_pin"]])(
+  "pilihan massal %s membedakan tidak diubah dan kosongkan", async (testId, field) => {
+    const prepare = jest.fn().mockResolvedValue({ metadata: { total: 1 } });
+    render(<BatchEditPanel selectedCount={1} categories={[]} onPrepare={prepare} onApply={jest.fn()}
+      selectedAssets={selected} assets={[{ id: "a", version: 4 }]} />);
+    const pilih = screen.getByTestId(testId);
+    expect(pilih).toHaveValue("__none__");
+    fireEvent.change(pilih, { target: { value: "template" } });
+    fireEvent.change(pilih, { target: { value: "__none__" } });
+    expect(screen.getByTestId("batch-apply-btn")).toBeDisabled();
+    fireEvent.change(pilih, { target: { value: "__clear__" } });
+    expect(screen.queryByTestId("marker-rambu-editor")).toBeNull();
+    expect(screen.queryByTestId("marker-pin-editor")).toBeNull();
+    fireEvent.click(screen.getByTestId("batch-apply-btn"));
+    await waitFor(() => expect(prepare).toHaveBeenCalledWith({ [field]: "__clear__" }, ["a"], { a: 4 }));
+  },
+);

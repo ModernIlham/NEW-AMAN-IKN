@@ -34,8 +34,11 @@ test.each([
   if (jumlah === 2) {
     const tukar = screen.getByRole("button", { name: "Tukar posisi daun 1 dan 2" });
     expect(tukar.textContent).toBe("");
-    const bidang = screen.getByLabelText(tiang === "gawang" ? "Jumlah tiang penyangga" : "Susunan daun");
-    expect(bidang.parentElement.parentElement).toContainElement(tukar);
+    const baris = tiang === "gawang"
+      ? screen.getByLabelText("Jumlah tiang penyangga").parentElement.parentElement
+      : screen.getByText("Daun 1");
+    expect(screen.queryByLabelText("Susunan daun")).toBeNull();
+    expect(baris).toContainElement(tukar);
     const mendatar = tiang === "gawang" || susunan === "kupu";
     expect(screen.getByText(mendatar ? "Kiri" : "Atas")).toBeVisible();
     expect(screen.getByText(mendatar ? "Kanan" : "Bawah")).toBeVisible();
@@ -60,14 +63,14 @@ test("editor otomatis aktif dan menyimpan gambar daun, gambar papan, serta gaya 
   siapkanIkonPin.mockResolvedValue(gambar);
   function Form() {
     const [value, setValue] = useState("");
-    return <MarkerRambuEditor value={value} onChange={s => { setValue(s); berubah(s); }} />;
+    return <MarkerRambuEditor template value={value} onChange={s => { setValue(s); berubah(s); }} />;
   }
   render(<Form />);
   expect(screen.queryByText("Gunakan desain ini")).toBeNull();
   expect(screen.queryByText("Tandai belum diatur")).toBeNull();
   expect(screen.queryByText(/PM 13 Tahun 2014/)).toBeNull();
   fireEvent.change(screen.getByLabelText("Jenis tiang"), { target: { value: "f" } });
-  fireEvent.change(screen.getByLabelText("Susunan daun"), { target: { value: "kupu" } });
+  expect(screen.queryByLabelText("Susunan daun")).toBeNull();
   fireEvent.change(screen.getByLabelText("Bentuk daun 1"), { target: { value: "segi-enam" } });
   fireEvent.change(screen.getByLabelText("Papan tambahan 1"), { target: { value: "horizontal" } });
   const file = new File(["gambar uji"], "rambu.png", { type: "image/png" });
@@ -78,6 +81,7 @@ test("editor otomatis aktif dan menyimpan gambar daun, gambar papan, serta gaya 
   fireEvent.change(screen.getByLabelText("Tulisan papan 1"), { target: { value: "KHUSUS BUS" } });
   fireEvent.change(screen.getByLabelText("Jenis huruf papan 1"), { target: { value: "tebal" } });
   fireEvent.click(screen.getByRole("button", { name: "+ Tambah daun rambu" }));
+  fireEvent.change(screen.getByLabelText("Susunan daun"), { target: { value: "kupu" } });
 
   expect(bacaMarkerRambu(berubah.mock.lastCall[0])).toMatchObject({
     tiang: "f", susunan: "kupu",
@@ -171,7 +175,7 @@ test("galeri bersama menyimpan ID foto dan hak pengelolaan hanya tampil di galer
   expect(screen.getAllByRole("button", { name: "Tambah ke galeri rambu" })).toHaveLength(1);
 });
 
-test("sakelar sampul dan rambu menjaga daun serta sisi lengan", () => {
+test("sakelar sampul dan rambu menjaga desain satu daun tanpa kontrol pasangan", () => {
   const ubah = jest.fn();
   function Form() {
     const [desain, setDesain] = useState(JSON.stringify({
@@ -185,9 +189,8 @@ test("sakelar sampul dan rambu menjaga daun serta sisi lengan", () => {
   fireEvent.click(khusus);
   expect(ubah).not.toHaveBeenCalled();
   expect(screen.queryByText("Balik susunan daun")).toBeNull();
-  const balik = screen.getByRole("button", { name: "Balik sisi daun" });
-  expect(screen.getByLabelText("Susunan daun").parentElement.parentElement).toContainElement(balik);
-  fireEvent.click(balik);
+  expect(screen.queryByLabelText("Susunan daun")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Balik sisi daun" })).toBeNull();
   fireEvent.click(sampul);
   expect(sampul).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByTestId("marker-rambu-preview")).toBeNull();
@@ -195,6 +198,6 @@ test("sakelar sampul dan rambu menjaga daun serta sisi lengan", () => {
   expect(khusus).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByTestId("marker-rambu-preview")).toBeVisible();
   expect(bacaMarkerRambu(ubah.mock.lastCall[0])).toMatchObject({
-    gayaFoto: "rambu", susunan: "kupu", lengan: "kiri", daun: [{ jenis: "stop", arahMuka: 90 }],
+    gayaFoto: "rambu", susunan: "kupu", lengan: "kanan", daun: [{ jenis: "stop", arahMuka: 90 }],
   });
 });

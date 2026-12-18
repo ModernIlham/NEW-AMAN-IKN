@@ -197,7 +197,7 @@ const posisiDaun = (desain, indeks) => {
   return sisi[indeks];
 };
 
-export default function MarkerRambuEditor({ value, onChange, onBusyChange, disabled, color, scopeKey, latitude, longitude, fotoAset = [] }) {
+export default function MarkerRambuEditor({ value, onChange, onBusyChange, disabled, color, scopeKey, latitude, longitude, fotoAset = [], bersama, onSusunan, template = false }) {
   const d = konfigurasiRambu(value);
   const [bidik, setBidik] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -285,10 +285,25 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
     }),
   };
   const gawang = d.tiang === "gawang";
-  const kupu = d.susunan === "kupu";
-  const balikLengan = () => ubah({ lengan: d.lengan === "kiri" ? "kanan" : "kiri" });
-  const IkonLengan = d.lengan === "kiri" ? ArrowRight : ArrowLeft;
-  const preview = opsiMarkerRambu({ konfigurasi: d, daun: d.daun, jumlahDaun: d.daun.length }, { color });
+  const susunan = bersama?.susunan ?? d.susunan;
+  const kupu = susunan === "kupu";
+  const lengan = bersama?.lengan ?? d.lengan;
+  const ubahTiang = patch => {
+    if (bersama) {
+      setBidik(null);
+      onSusunan(bersama.rancang(patch));
+    } else {
+      ubah(patch);
+    }
+  };
+  const balikLengan = () => ubahTiang({ lengan: lengan === "kiri" ? "kanan" : "kiri" });
+  const IkonLengan = lengan === "kiri" ? ArrowRight : ArrowLeft;
+  const tampilSusunan = Boolean(bersama || (template && d.daun.length === 2));
+  const tampilTukar = Boolean(bersama || d.daun.length === 2);
+  const tukar = () => bersama ? ubahTiang({ terbalik: !bersama.terbalik }) : tukarDaun(0, 1);
+  const preview = opsiMarkerRambu(bersama?.preview ?? { konfigurasi: d, daun: d.daun, jumlahDaun: d.daun.length }, { color });
+  const tombolTukar = tampilTukar && <TombolSusunan label="Tukar posisi daun 1 dan 2"
+    ikon={kupu || gawang ? ArrowLeftRight : ArrowDownUp} onClick={tukar} />;
 
   return (
     <fieldset disabled={disabled || busy} className="min-w-0 space-y-3 rounded-lg border border-border bg-card p-3" data-testid="marker-rambu-editor">
@@ -309,25 +324,31 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
               </label>
               {d.tiang === "f" && !kupu && <TombolSusunan label="Balik arah lengan" ikon={IkonLengan} onClick={balikLengan} />}
             </div>
-            <div className="flex items-end gap-1.5">
+            {(gawang || tampilSusunan) && <div className="flex items-end gap-1.5">
               {gawang ? <label className={`${field} flex-1`}>Jumlah tiang penyangga
-                <select className={`${pilihan} h-11`} value={d.penyangga} onChange={e => ubah({ penyangga: Number(e.target.value) })}>
+                <select className={`${pilihan} h-11`} value={bersama?.penyangga ?? d.penyangga} onChange={e => ubahTiang({ penyangga: Number(e.target.value) })}>
                   {[2, 3, 4].map(n => <option key={n} value={n}>{n} tiang</option>)}
                 </select>
               </label> : <label className={`${field} flex-1`}>Susunan daun
-                <select className={`${pilihan} h-11`} value={d.susunan} onChange={e => ubah({ susunan: e.target.value })}>
+                <select className={`${pilihan} h-11`} value={susunan} onChange={e => ubahTiang({ susunan: e.target.value })}>
                   <option value="standar">Bertumpuk</option><option value="kupu">Kupu-kupu</option>
                 </select>
               </label>}
-              {d.daun.length === 2 && <TombolSusunan label="Tukar posisi daun 1 dan 2"
-                ikon={kupu || gawang ? ArrowLeftRight : ArrowDownUp} onClick={() => tukarDaun(0, 1)} />}
-              {kupu && d.daun.length === 1 && <TombolSusunan label="Balik sisi daun" ikon={IkonLengan} onClick={balikLengan} />}
-            </div>
+              {tombolTukar}
+            </div>}
           </div>
         </div>
+      {bersama && <div role="status" className="flex flex-wrap items-center justify-between gap-1 text-xs">
+        <span className="text-muted-foreground">Satu tiang dengan NUP {bersama.pasangan.NUP || "—"}</span>
+        <span className="rounded-md bg-muted px-2 py-1 font-medium text-primary">
+          Posisi aset ini · {posisiDaun(bersama.preview.konfigurasi, bersama.indeks)}
+        </span>
+      </div>}
       {d.daun.map((daun, i) => <div className="space-y-2 rounded-lg border border-border p-2.5" key={i}>
         {d.daun.length === 2 && <div className="flex items-center justify-between text-xs font-semibold">
-          Daun {i + 1}<span className="rounded-md bg-muted px-2 py-1 font-medium text-primary">{posisiDaun(d, i)}</span>
+          Daun {i + 1}
+          {!gawang && !tampilSusunan && i === 0 && tombolTukar}
+          <span className="rounded-md bg-muted px-2 py-1 font-medium text-primary">{posisiDaun(d, i)}</span>
         </div>}
         <label className={field}>Bentuk daun {i + 1}
           <select className={pilihan} value={daun.bentuk} onChange={e => ubahDaun(i, { bentuk: e.target.value, jenis: "" })}>
