@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ImagePlus, Images, Crosshair, Trash2, Upload, X } from "lucide-react";
+import { ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight, Check, ChevronDown, ImagePlus, Images, Crosshair, Trash2, Upload, X } from "lucide-react";
 import {
   BATAS_DAUN_RAMBU, BENTUK_RAMBU, DAUN_BAWAAN, HURUF_PAPAN, konfigurasiRambu, enkodeRambu,
   MAKS_GAMBAR_RAMBU, MAKS_JSON_RAMBU, opsiMarkerRambu, PAPAN_RAMBU, TIANG_RAMBU, formatArahMuka, tataHurufPapan, sumberGambarRambu,
@@ -212,6 +212,7 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
       for (const { nama, gambar } of lama) await tambahFotoBersama({ nama: nama.slice(0, 200), gambar });
     }),
   };
+  const IkonTukar = d.susunan === "kupu" || d.tiang === "gawang" ? ArrowLeftRight : ArrowDownUp;
   const preview = opsiMarkerRambu({ konfigurasi: d, daun: d.daun, jumlahDaun: d.daun.length }, { color });
 
   return (
@@ -225,7 +226,14 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
       {d.gayaFoto === "rambu" && <><div className="flex items-center gap-3">
         <div className="flex max-h-52 min-h-[80px] w-[92px] shrink-0 items-start justify-center overflow-y-auto rounded-md bg-muted py-2"
           aria-label="Pratinjau rambu" data-testid="marker-rambu-preview" dangerouslySetInnerHTML={{ __html: preview.html }} />
-        <p className="min-w-0 text-xs text-muted-foreground">Rambu pada koordinat yang sama dan berjenis tiang sama tampil pada satu marker.</p>
+        <p className="min-w-0 flex-1 text-xs text-muted-foreground">Rambu pada koordinat yang sama dan berjenis tiang sama tampil pada satu marker.</p>
+        {d.daun.length === 2 && (
+          <button type="button" aria-label="Tukar posisi daun 1 dan 2" title="Tukar posisi daun 1 dan 2"
+            className="grid size-11 shrink-0 place-items-center rounded-md border border-border text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => tukarDaun(0, 1)}>
+            <IkonTukar size={18} aria-hidden="true" />
+          </button>
+        )}
       </div>
       {busy && <p role="status" className="text-xs text-muted-foreground">Menyiapkan gambar rambu…</p>}
       {galat && <p role="alert" className="text-xs text-destructive">{galat}</p>}
@@ -239,7 +247,7 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
           <option value="standar">Bertumpuk</option><option value="kupu">Kupu-kupu</option>
         </select>
       </label>}
-      {(d.tiang === "f" || d.susunan === "kupu") && <button type="button"
+      {((d.tiang === "f" && d.susunan !== "kupu") || (d.susunan === "kupu" && d.daun.length === 1)) && <button type="button"
         className="min-h-9 text-xs font-medium text-primary" onClick={() => ubah({ lengan: d.lengan === "kiri" ? "kanan" : "kiri" })}>
         {d.susunan === "kupu" ? "Balik susunan daun" : "Balik arah lengan"}
       </button>}
@@ -248,9 +256,6 @@ export default function MarkerRambuEditor({ value, onChange, onBusyChange, disab
           {[2, 3, 4].map(n => <option key={n} value={n}>{n} tiang</option>)}
         </select>
       </label>}
-      {d.daun.length === 2 && <button type="button"
-        className="min-h-9 rounded-md border border-border px-2 text-xs font-medium text-primary hover:bg-muted"
-        onClick={() => tukarDaun(0, 1)}>Tukar posisi daun 1 dan 2</button>}
       {d.daun.map((daun, i) => <div className="space-y-2 rounded-md border border-border p-2" key={i}>
         <label className={field}>Bentuk daun {i + 1}
           <select className={pilihan} value={daun.bentuk} onChange={e => ubahDaun(i, { bentuk: e.target.value, jenis: "" })}>

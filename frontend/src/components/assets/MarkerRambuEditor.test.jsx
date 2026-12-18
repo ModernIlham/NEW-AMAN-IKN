@@ -9,24 +9,44 @@ jest.mock("../../lib/galeriRambu", () => ({ ...jest.requireActual("../../lib/gal
 
 jest.mock("../../lib/markerPin", () => ({ ...jest.requireActual("../../lib/markerPin"), siapkanIkonPin: jest.fn() }));
 
-test.each([2, 3])("menukar dua posisi dari %i daun beserta arah dan papan tambahannya", jumlah => {
+test.each([
+  ["tunggal", "standar", 2],
+  ["f", "standar", 2],
+  ["tunggal", "kupu", 2],
+  ["f", "kupu", 2],
+  ["gawang", "standar", 2],
+  ["gawang", "standar", 3],
+])("menukar daun pada tiang %s susunan %s dengan %i daun", (tiang, susunan, jumlah) => {
   const ubah = jest.fn();
   const value = JSON.stringify({
-    v: 1, mode: "rambu", tiang: jumlah === 2 ? "f" : "gawang",
+    v: 1, mode: "rambu", tiang, susunan, lengan: "kiri",
     daun: [
       { jenis: "stop", arahMuka: 0, papan: "vertikal", teksPapan: "Berhenti" },
       { jenis: "jurusan", arahMuka: 180, papan: "horizontal" },
       ...(jumlah === 3 ? [{ jenis: "parkir", arahMuka: 90 }] : []),
     ],
   });
-  render(<MarkerRambuEditor value={value} onChange={ubah} />);
-  if (jumlah === 2) fireEvent.click(screen.getByRole("button", { name: "Tukar posisi daun 1 dan 2" }));
-  else fireEvent.change(screen.getByLabelText("Tukar posisi daun 1"), { target: { value: "2" } });
+  function Form() {
+    const [desain, setDesain] = useState(value);
+    return <MarkerRambuEditor value={desain} onChange={next => { setDesain(next); ubah(next); }} />;
+  }
+  render(<Form />);
+  if (jumlah === 2) {
+    const tukar = screen.getByRole("button", { name: "Tukar posisi daun 1 dan 2" });
+    expect(tukar.textContent).toBe("");
+    fireEvent.click(tukar);
+  } else {
+    fireEvent.change(screen.getByLabelText("Tukar posisi daun 1"), { target: { value: "2" } });
+  }
   const awal = bacaMarkerRambu(value).daun;
   const tujuan = jumlah - 1;
   const akhir = [...awal];
   [akhir[0], akhir[tujuan]] = [akhir[tujuan], akhir[0]];
-  expect(bacaMarkerRambu(ubah.mock.lastCall[0]).daun).toEqual(akhir);
+  const sesudah = bacaMarkerRambu(ubah.mock.lastCall[0]);
+  expect(sesudah.daun).toEqual(akhir);
+  expect(sesudah).toMatchObject({ tiang, susunan, lengan: bacaMarkerRambu(value).lengan });
+  const daunPreview = screen.getByTestId("marker-rambu-preview").querySelectorAll("[data-rambu-daun]");
+  expect(Array.from(daunPreview, el => el.dataset.rambuDaun)).toEqual(akhir.map(daun => daun.jenis));
 });
 
 test("editor otomatis aktif dan menyimpan gambar daun, gambar papan, serta gaya tulisan", async () => {
