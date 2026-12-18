@@ -31,7 +31,7 @@ import { opsiPinDesain } from "../../lib/markerPin";
 import { pasangKlikClusterMaks } from "../../lib/klikClusterPeta";
 import { pasangSpiralMarker } from "../../lib/spiralMarkerPeta";
 import BidikArahRambu from "./BidikArahRambu";
-import { aturZoomArahRambu, enkodeRambu, MAKS_JSON_RAMBU, formatArahMuka, kodeRambuTidakBersuar, konfigurasiRambu, labelArahMukaRambu, nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, PETUNJUK_ARAH_MUKA_RAMBU, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../../lib/markerRambu";
+import { aturZoomArahRambu, enkodeRambu, MAKS_JSON_RAMBU, formatArahMuka, kodeRambuTidakBersuar, konfigurasiRambu, labelArahMukaRambu, nilaiDesainPinAset, opsiMarkerRambu, papanRambuAset, perubahanTukarDaunRambu, PETUNJUK_ARAH_MUKA_RAMBU, ringkasanMarkerRambu, susunMarkerRambu, tataHurufPapan } from "../../lib/markerRambu";
 import { pasangLokasiSaya } from "../../lib/lokasiSayaPeta";
 import { siapkanTitikAset, arahDerajat, mataAngin, cukupPresisi, AKURASI_TITIK_M, urlGoogleMaps } from "../../lib/asetTerdekat";
 import { jarakMeter as jarakMeterTitik, formatJarak } from "../../lib/ukurPeta";
@@ -1132,7 +1132,7 @@ const AssetMapFullView = memo(function AssetMapFullView({
     setTimeout(() => containerRef.current?.querySelector('[data-testid="peta-tambah-disini"]')?.click(), 0);
   }, []);
 
-  // Satu antrean untuk arah dan gaya karena keduanya menulis marker_pin.
+  // Arah, gaya, dan urutan daun memakai antrean marker_pin yang sama.
   const simpanDesainRambu = useCallback(async (row, marker_pin, setelahAntre) => {
     const pending = gayaDisimpanRef.current;
     if (pending.has(row.id) || !canEditRef.current || !simpanGayaRef.current) return;
@@ -1143,9 +1143,14 @@ const AssetMapFullView = memo(function AssetMapFullView({
     const aturKontrol = disabled => {
       const key = markerIdAsetRef.current.get(row.id) ?? row.id;
       const entry = markersRef.current.get(key);
-      if ((entry?.popupAssetId ?? entry?.row.id) !== row.id) return;
-      entry.marker.getPopup()?.getElement()?.querySelectorAll(".peta-rambu-ganti-gaya, .peta-rambu-bidik")
-        .forEach(el => { el.disabled = disabled; });
+      const popup = entry?.marker.getPopup()?.getElement();
+      if (!popup) return;
+      if ((entry.popupAssetId ?? entry.row.id) === row.id) {
+        popup.querySelectorAll(".peta-rambu-ganti-gaya, .peta-rambu-bidik")
+          .forEach(el => { el.disabled = disabled; });
+      }
+      const tukar = popup.querySelector(".peta-rambu-tukar");
+      if (tukar?.dataset.aset === row.id) tukar.disabled = disabled;
     };
     pending.add(row.id);
     aturKontrol(true);
@@ -1247,7 +1252,25 @@ const AssetMapFullView = memo(function AssetMapFullView({
     if (rambu) {
       const ringkasan = document.createElement("div");
       ringkasan.className = "peta-rambu-ringkasan";
-      ringkasan.textContent = `${ringkasanMarkerRambu(rambu)} · ${rambu.jumlahDaun} daun`;
+      const label = document.createElement("span");
+      label.textContent = `${ringkasanMarkerRambu(rambu)} · ${rambu.jumlahDaun} daun`;
+      ringkasan.appendChild(label);
+      const perubahan = canEditRef.current && simpanGayaRef.current && perubahanTukarDaunRambu(rambu);
+      if (perubahan) {
+        const tukar = document.createElement("button");
+        tukar.type = "button";
+        tukar.className = "peta-rambu-tukar";
+        tukar.dataset.testid = "map-rambu-tukar-daun";
+        tukar.dataset.aset = perubahan.row.id;
+        tukar.title = "Tukar posisi daun 1 dan 2";
+        tukar.setAttribute("aria-label", tukar.title);
+        tukar.disabled = gayaDisimpanRef.current.has(perubahan.row.id);
+        tukar.textContent = rambu.konfigurasi.susunan === "kupu" || rambu.konfigurasi.tiang === "gawang" ? "↔" : "↕";
+        tukar.addEventListener("click", () => {
+          simpanDesainRambu(perubahan.row, perubahan.markerPin, () => toast.success("Pertukaran posisi daun masuk antrean sinkronisasi."));
+        });
+        ringkasan.appendChild(tukar);
+      }
       el.appendChild(ringkasan);
       if (bersama) {
         const pilih = document.createElement("select");
