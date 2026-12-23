@@ -1132,3 +1132,86 @@ def test_sppbmn_duplikat_berbeda_format_dan_nama_tidak_ditebak(dbx):
         [(pegawai, pesan)] = await pegawai_satker(dbx, SATKER, [a])
         assert not pegawai and "duplikat" in pesan
     _jalan(skenario())
+
+
+def test_pilihan_salinan_pdf_tidak_mengubah_bast_dan_paket_ttd(dbx):
+    import base64
+    import io
+    from PIL import Image
+
+    async def skenario():
+        bast = await _penunjukan(dbx)
+        img = io.BytesIO()
+        Image.new("RGB", (64, 64), "green").save(img, format="PNG")
+        foto = "data:image/png;base64," + base64.b64encode(img.getvalue()).decode()
+        await dbx.assets.update_one({"id": "aset-1"}, {"$set": {"photos": [foto]}})
+        bid = bast["id"]
+        await dbx.bast_serah_terima.update_one({"id": bid}, {"$set": {"signature_request_id": "ttd-1"}})
+        awal = await dbx.bast_serah_terima.find_one({"id": bid})
+        opsi = await rb.opsi_pdf_bast(bid, USER)
+        assert opsi["sertakan_sppbmn"] and opsi["surat_pernyataan"]
+        assert not opsi["sertakan_foto"] and not opsi["tampilkan_nilai"]
+        assert opsi["jumlah"] == 1 and opsi["penerima"] == "Rina Utama"
+        assert "sppbmn" not in opsi and "aset" not in opsi
+        cetak = await rb.bast_pdf(bid, nilai="1", _user=USER, pratinjau=True, sertakan_foto=True,
+                                  surat_pernyataan=False, sertakan_sppbmn=False)
+        kosong = await rb.bast_pdf(bid, _user=USER, sertakan_sppbmn=False,
+                                   surat_pernyataan=False, sertakan_foto=False)
+        asli = await rb.bast_pdf(bid, _user=USER)
+        assert await dbx.bast_serah_terima.find_one({"id": bid}) == awal
+        assert await dbx.bast_serah_terima.count_documents({}) == 1
+        return cetak, kosong, asli
+
+    cetak, kosong, asli = _jalan(skenario())
+    assert cetak.headers["content-disposition"].startswith('inline; filename="Salinan_BAST_')
+    assert cetak.awal_sppbmn is None and asli.awal_sppbmn
+    teks, inti, awal = (" ".join(_teks_pdf(resp).split()) for resp in (cetak, kosong, asli))
+    for salinan in (teks, inti):
+        assert "SALINAN CETAK BAST" in salinan and "BAST-01" in salinan
+        assert "SP-10" not in salinan and "SURAT PERNYATAAN TANGGUNG JAWAB" not in salinan
+    assert "FOTO BUKTI SERAH TERIMA BARANG" in teks and "15.000.000" in teks
+    for naskah in (inti, awal):
+        assert "FOTO BUKTI SERAH TERIMA BARANG" not in naskah and "15.000.000" not in naskah
+    assert "SP-10" in awal and "SURAT PERNYATAAN TANGGUNG JAWAB" in awal
+    assert "SALINAN CETAK BAST" not in awal
+
+
+def test_opsi_pdf_bast_lama_mengikuti_satker_dan_menolak_surat_baru(dbx):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    async def seed():
+        await dbx.report_settings.insert_one({"type": "global", "nilai_dokumen": "sembunyikan"})
+        await dbx.bast_serah_terima.insert_one({
+            "id": "lama", "kode_satker": SATKER, "nomor": "BA-1", "jenis": "penggunaan_melekat",
+            "pihak_pertama": {"nama": "Pemberi"}, "pihak_kedua": {"nama": "Pegawai"},
+            "asset_ids": [], "aset": [], "direvisi_oleh": "baru",
+        })
+
+    _jalan(seed())
+    app = FastAPI()
+    app.include_router(rb.bast_router)
+    with TestClient(app) as client:
+        url = "/bast/lama/opsi-pdf"
+        assert client.get(url).status_code == 401
+        app.dependency_overrides[rb.require_user] = lambda: {**USER, "kode_satker": "lain"}
+        assert client.get(url).status_code == 403
+        app.dependency_overrides[rb.require_user] = lambda: USER
+        app.dependency_overrides[rb.require_user_or_query_token] = lambda: USER
+        assert client.get("/bast/hilang/opsi-pdf").status_code == 404
+        opsi = client.get(url).json()
+        assert not opsi["tampilkan_nilai"] and not opsi["sertakan_sppbmn"] and opsi["peringatan"] == "BAST sudah diganti"
+        assert client.get("/bast/lama/pdf?sertakan_sppbmn=1").status_code == 422
+        assert client.get("/bast/lama/pdf?sertakan_foto=salah").status_code == 422
+        resp = client.get("/bast/lama/pdf?sertakan_sppbmn=0&sertakan_foto=0&surat_pernyataan=1")
+        assert resp.status_code == 200
+        from pypdf import PdfReader
+        import io
+        teks = " ".join(page.extract_text() for page in PdfReader(io.BytesIO(resp.content)).pages)
+        assert "BAST SUDAH DIGANTI" in teks and "SURAT PERNYATAAN TANGGUNG JAWAB" in teks
+
+
+def test_salinan_membedakan_pencabutan_ttd_dan_dokumen():
+    assert rb._status_salinan_bast({"tt_dicabut": True}) == "TTD elektronik dibatalkan"
+    assert not rb._status_salinan_bast({"tt_dicabut": True, "bukti": {"file_id": "manual"}})
+    assert rb._status_salinan_bast({"direvisi_oleh": "b", "direvisi_mode": "mencabut"}) == "BAST dicabut"

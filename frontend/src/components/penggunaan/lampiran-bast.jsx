@@ -4,6 +4,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 export default function LampiranBast({
   isTersedia,
+  isSalinan = false,
   isOperasional,
   isSppbmn,
   isFoto,
@@ -33,10 +34,14 @@ export default function LampiranBast({
   return (
     <fieldset className="min-w-0 rounded-xl border border-border px-4 pb-4">
       <legend className="px-1 font-semibold">Isi dan lampiran PDF</legend>
-      <div className="grid gap-x-5 gap-y-1 py-2 sm:grid-cols-2">
+      <div
+        className={
+          isSalinan ? "grid py-2" : "grid gap-x-5 gap-y-1 py-2 sm:grid-cols-2"
+        }
+      >
         {pilihan.map(([key, id, label, isChecked]) => (
           <label
-            className="flex cursor-pointer items-center gap-3 py-2"
+            className="flex min-h-11 cursor-pointer items-center gap-3 py-2"
             key={key}
           >
             <input
@@ -50,7 +55,7 @@ export default function LampiranBast({
           </label>
         ))}
       </div>
-      {!!isTersedia && !!isSppbmn && (
+      {!isSalinan && !!isTersedia && !!isSppbmn && (
         <div className="grid gap-4 border-t pt-4 sm:grid-cols-2">
           <div className="space-y-1 sm:col-span-2">
             <h3 className="font-semibold">
@@ -107,6 +112,7 @@ LampiranBast.propTypes = {
   isFoto: PropTypes.bool.isRequired,
   isNilai: PropTypes.bool.isRequired,
   isOperasional: PropTypes.bool.isRequired,
+  isSalinan: PropTypes.bool,
   isSppbmn: PropTypes.bool.isRequired,
   isSurat: PropTypes.bool.isRequired,
   isTersedia: PropTypes.bool.isRequired,

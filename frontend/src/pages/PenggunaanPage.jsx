@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import {
   ArrowLeft, Search, Loader2, UserCheck, ChevronLeft, ChevronRight,
   BadgeCheck, FileWarning, FileText, Plus, X, Trash2, ScrollText,
-  Paperclip, Upload, FileDown, ArrowLeftRight, IdCard, Download,
+  Paperclip, Upload, FileDown, ArrowLeftRight, IdCard, Download, ListChecks,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -36,6 +36,7 @@ import { bagikanWa, bagikanEmail, hasilTtd } from "@/lib/pesanTtd";
 import PilihanKirimTtd from "@/components/ttd/PilihanKirimTtd";
 import { ringkasTtdDokumen, kelasNada } from "@/lib/statusTtd";
 import TautanTtdDialog from "@/components/ttd/TautanTtdDialog";
+import PilihanPdfBast from "@/components/penggunaan/pilihan-pdf-bast";
 import LampiranBast from "@/components/penggunaan/lampiran-bast";
 import PortalPemegangPanel from "@/components/penggunaan/PortalPemegangPanel";
 import PilihPegawaiBast, { pihakDariPegawai } from "@/components/penggunaan/PilihPegawaiBast";
@@ -158,6 +159,7 @@ export default function PenggunaanPage({ user, onBack }) {
   const [jenisBast, setJenisBast] = useState([]);
   // Dialog riwayat BAST pemegang: {items, label_jenis, loading}
   const [riwayatBast, setRiwayatBast] = useState(null);
+  const [cetakBast, setCetakBast] = useState(null);
   const buktiRef = useRef(null);
   const [buktiUntuk, setBuktiUntuk] = useState(null); // {bast,file,lengkap,key,sibuk}
   const [sinkronBast, setSinkronBast] = useState(null);
@@ -548,6 +550,26 @@ export default function PenggunaanPage({ user, onBack }) {
       saving: false,
       idem: crypto.randomUUID(),
     });
+  };
+
+  const tutupPilihanPdf = () => {
+    penjagaBaca.batalkan("opsi-pdf");
+    setCetakBast(null);
+  };
+
+  const bukaPilihanPdf = async (id) => {
+    const tiket = penjagaBaca.mulaiBaca("opsi-pdf", lingkupBaca);
+    if (!tiket) return;
+    const url = `${API}/bast/${encodeURIComponent(id)}`;
+    setCetakBast({ lingkupBaca, url });
+    try {
+      const { data } = await axios.get(`${url}/opsi-pdf`, { signal: tiket.signal });
+      if (penjagaBaca.berlaku(tiket)) setCetakBast({ lingkupBaca, url, opsi: data });
+    } catch {
+      if (!penjagaBaca.berlaku(tiket)) return;
+      setCetakBast(null);
+      toast.error("Pilihan PDF BAST gagal dimuat. Coba lagi.");
+    } finally { penjagaBaca.selesai(tiket); }
   };
 
   const bukaRiwayatBast = async () => {
@@ -2227,6 +2249,10 @@ export default function PenggunaanPage({ user, onBack }) {
                           `BAST_${(b.pihak_kedua?.nama || "pengguna").replace(/\s/g, "_")}.pdf`,
                           { label: "BAST Serah Terima" }).catch(() => {})}
                         data-testid={`bast-unduh-${b.id}`}>Unduh</Button>
+                      <Button type="button" size="sm" variant="outline" className="min-h-11 sm:min-h-9 text-xs"
+                        onClick={() => bukaPilihanPdf(b.id)} data-testid={`bast-pilih-pdf-${b.id}`}>
+                        <ListChecks aria-hidden="true" />Pilih isi PDF
+                      </Button>
                       <Button size="sm" variant="outline" className="h-9 text-xs"
                         onClick={() => setFotoSt({ bast: b, mode: "per", asset_id: "" })}
                         data-testid={`bast-foto-st-${b.id}`}>Foto Serah Terima</Button>
@@ -2814,7 +2840,15 @@ export default function PenggunaanPage({ user, onBack }) {
                       <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-semibold">Tanpa BAST</span>
                     )}
                   </div>
-                  <p className="text-muted-foreground mt-1 font-mono">{a.asset_code} · NUP {a.NUP}</p>
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-1">
+                    <p className="text-muted-foreground font-mono">{a.asset_code} · NUP {a.NUP}</p>
+                    {a.bast_terakhir?.id && (
+                      <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-9"
+                        data-testid={`penggunaan-pilih-pdf-${a.id}`} onClick={() => bukaPilihanPdf(a.bast_terakhir.id)}>
+                        <ListChecks aria-hidden="true" />Pilih isi PDF BAST
+                      </Button>
+                    )}
+                  </div>
                   <p className="text-muted-foreground mt-0.5">
                     {[a.location, a.condition, a.inventory_status].filter(Boolean).join(" · ") || "—"}
                   </p>
@@ -2825,6 +2859,9 @@ export default function PenggunaanPage({ user, onBack }) {
           )}
         </DialogContent>
       </Dialog>
+      {cetakBast?.lingkupBaca === lingkupBaca && (
+        <PilihanPdfBast url={cetakBast.url} opsi={cetakBast.opsi} onClose={tutupPilihanPdf} />
+      )}
       {/* Tap kartu e-KTP → identitas pihak BAST terisi otomatis */}
       <KartuTapDialog open={!!kartuTapUntuk}
         onOpenChange={(o) => { if (!o) setKartuTapUntuk(null); }}
