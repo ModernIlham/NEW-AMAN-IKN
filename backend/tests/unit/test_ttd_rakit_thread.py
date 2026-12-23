@@ -120,6 +120,22 @@ class TestParitasPerilaku:
         assert set(sadapan["gridfs"]) == {"sig-1", "sig-2"}
         assert sadapan["status_nip"] == [NIP_ASN]
 
+    def test_ttd_dan_qr_pada_halaman_dengan_rotasi(self, sadapan):
+        from pypdf import PdfReader, PdfWriter
+        asal = PdfReader(io.BytesIO(_pdf()))
+        sumber = PdfWriter()
+        sumber.add_page(asal.pages[0]).rotate(90)
+        sumber.add_page(asal.pages[1])
+        buf = io.BytesIO()
+        sumber.write(buf)
+        sr = {**_sr(), "posisi_qr": {"halaman": 1, "x": 0.6, "y": 0.2, "lebar": 0.1}}
+        hasil = _jalan(rt._bangun_pdf_ber_ttd(sr, "sr-uji-rotasi", buf.getvalue()))
+        pertama, kedua = PdfReader(io.BytesIO(hasil.getvalue())).pages
+        assert pertama.rotation == 0 and pertama.mediabox.width > pertama.mediabox.height
+        assert "Naskah halaman 1" in pertama.extract_text() and len(pertama.images) >= 1
+        assert "Verifikasi:" in pertama.extract_text() and "Verifikasi:" not in kedua.extract_text()
+        assert "Budi" in kedua.extract_text()
+
     def test_pratinjau_tanpa_qr(self, sadapan):
         out = _jalan(rt._bangun_pdf_ber_ttd(_sr(), "sr-uji-2", _pdf(),
                                             sertakan_qr=False))
