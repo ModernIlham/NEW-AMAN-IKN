@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axios from "axios";
 import PenggunaanPage from "../PenggunaanPage";
 import { downloadFileWithProgress } from "@/lib/downloadFile";
@@ -9,17 +9,24 @@ jest.mock("@/lib/downloadFile", () => ({ downloadFileWithProgress: jest.fn(async
 const pegawai = [{ id: "p1", nama: "Budi", nip: "111", email: "satu@example.test" }, { id: "p2", nama: "Budi", nip: "", email: "dua@example.test" }];
 const bast = { id: "b1", jenis: "penggunaan_melekat", nomor: "BAST-01", tanggal: "2026-10-01", asset_ids: ["aset-lama"], aset: [{ id: "aset-lama", asset_name: "Barang sebelum mutasi", asset_code: "305", NUP: "7" }], pihak_kedua: { nama: "Budi" }, portal_otomasi: { version: 4, status: "menunggu_keabsahan", alasan: "Tanda tangan belum lengkap", hasil: [] } };
 let bastRiwayat;
+let bastTerakhir;
 const ttdFinal = { id: "ttd-1", status: "selesai", semua_selesai: true, jumlah: 3, selesai_jumlah: 3 };
 
 beforeEach(() => {
   bastRiwayat = bast;
+  bastTerakhir = null;
   downloadFileWithProgress.mockResolvedValue(undefined);
   Object.defineProperty(globalThis, "crypto", { configurable: true, value: require("crypto").webcrypto });
   axios.get.mockImplementation(async url => {
     if (url.endsWith("/penggunaan/pemegang")) return { data: { items: [{ nama: "Pemegang", nip: "111", jumlah_aset: 1 }], total_pemegang: 1 } };
-    if (url.endsWith("/penggunaan/pemegang/aset")) return { data: { items: [{ id: "a1", asset_name: "Laptop", asset_code: "301", NUP: "1" }] } };
+    if (url.endsWith("/penggunaan/pemegang/aset")) return { data: { items: [{ id: "a1", asset_name: "Laptop", asset_code: "301", NUP: "1", bast_terakhir: bastTerakhir }] } };
     if (url.endsWith("/pegawai")) return { data: { items: pegawai } };
     if (url.endsWith("/bast/referensi")) return { data: { jenis: [{ kode: "penggunaan_melekat", uraian: "Penggunaan" }, { kode: "mutasi_pengguna", uraian: "Mutasi" }, { kode: "operasional_unit", uraian: "Operasional Unit" }] } };
+    if (url.endsWith("/bast/b1/opsi-pdf")) return { data: {
+      nomor: bastRiwayat.nomor, jenis: bastRiwayat.jenis, penerima: "Budi", jumlah: 1,
+      sertakan_sppbmn: !!bastRiwayat.sppbmn, sertakan_foto: false, surat_pernyataan: false,
+      tampilkan_nilai: true, peringatan: bastRiwayat.direvisi_oleh ? "BAST sudah diganti" : "",
+    } };
     if (url.endsWith("/bast")) return { data: { items: [bastRiwayat] } };
     return { data: { items: [] } };
   });
@@ -271,4 +278,57 @@ test("nama lama pada aset dapat ditautkan ke identitas Master sesuai NIP setelah
   await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/bast$/),
     expect.objectContaining({ pihak_kedua: expect.objectContaining({ nama: "Budi", nip: "111", pegawai_id: "p1" }) }),
     expect.anything()));
+});
+
+test("salinan di Riwayat menggunakan centang yang sama untuk pratinjau dan unduhan tanpa revisi", async () => {
+  bastRiwayat = { ...bast, ttd: ttdFinal, sppbmn: { nomor: "SP-10", kpb: { nama: "KPB" } } };
+  const open = jest.spyOn(window, "open").mockImplementation(() => null);
+  localStorage.setItem("media_token", "media-uji");
+  try {
+    await buka();
+    expect(screen.queryByTestId("penggunaan-pilih-pdf-a1")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("penggunaan-riwayat-bast"));
+    fireEvent.click(await screen.findByTestId("bast-pilih-pdf-b1"));
+    const dialog = within(await screen.findByRole("dialog", { name: "Pilih isi PDF BAST" }));
+    expect(await dialog.findByTestId("bast-sppbmn")).toBeChecked();
+    expect(dialog.queryByTestId("bast-sppbmn-nomor")).not.toBeInTheDocument();
+    expect(dialog.getByTestId("bast-tampilkan-nilai")).toBeChecked();
+    expect(dialog.getByTestId("bast-foto")).not.toBeChecked();
+    for (const id of ["bast-sppbmn", "bast-foto", "bast-surat-pernyataan", "bast-tampilkan-nilai"]) {
+      fireEvent.click(dialog.getByTestId(id));
+    }
+    fireEvent.click(dialog.getByRole("button", { name: "Pratinjau" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Unduh PDF" }));
+    await waitFor(() => expect(downloadFileWithProgress).toHaveBeenCalledTimes(1));
+    const [url, nama] = downloadFileWithProgress.mock.calls[0];
+    expect(nama).toBe("Salinan_BAST-01.pdf");
+    const unduhan = new URL(url, "https://example.test");
+    expect(unduhan.pathname).toMatch(/\/bast\/b1\/pdf$/u);
+    expect(Object.fromEntries(unduhan.searchParams)).toEqual({
+      sertakan_sppbmn: "0", sertakan_foto: "1", surat_pernyataan: "1", nilai: "0",
+    });
+    const preview = new URL(open.mock.calls[0][0], "https://example.test");
+    expect(preview.searchParams.get("pratinjau")).toBe("true");
+    expect(preview.searchParams.get("token")).toBe("media-uji");
+    for (const [key, value] of unduhan.searchParams) expect(preview.searchParams.get(key)).toBe(value);
+    fireEvent.click(dialog.getByRole("button", { name: "Sesuai arsip" }));
+    expect(dialog.getByTestId("bast-sppbmn")).toBeChecked();
+    expect(dialog.getByTestId("bast-foto")).not.toBeChecked();
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    expect(await screen.findByTestId("bast-lihat-ttd-b1")).toBeInTheDocument();
+    expect(axios.post).not.toHaveBeenCalled();
+  } finally { open.mockRestore(); localStorage.clear(); }
+});
+
+test("detail pemegang langsung membuka salinan BAST terakhir dan mereset centang ketika ditutup", async () => {
+  bastTerakhir = { id: "b1", nomor: "BAST-01", tanggal: "2026-10-01" };
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-pilih-pdf-a1"));
+  expect(await screen.findByText("SPPBMN tidak tercatat pada BAST ini.")).toBeInTheDocument();
+  expect(screen.queryByTestId("bast-sppbmn")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("bast-foto"));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(await screen.findByTestId("penggunaan-pilih-pdf-a1"));
+  expect(await screen.findByTestId("bast-foto")).not.toBeChecked();
+  expect(axios.post).not.toHaveBeenCalled();
 });

@@ -145,9 +145,15 @@ class TestDbhiPdf:
                 "k1", "kondisi-baik", _user=_USER))
             _, teks = self._teks(data)
             assert "Nilai Perolehan" in teks
-            # Kolom tahun tetap terbaca utuh di sebelahnya (kolomnya dilebarkan
-            # supaya "Perolehan" tak patah jadi "Peroleha"+"n").
-            assert "Tahun\nPerolehan" in teks
+            # pypdf 7 menyatukan baris tabel dengan spasi saat ekstraksi.
+            # Periksa juga teks yang benar-benar digambar oleh ReportLab agar
+            # "Perolehan" yang patah menjadi "Peroleha" + "n" tetap terdeteksi.
+            assert "Tahun Perolehan Nilai Perolehan" in " ".join(teks.split())
+            import pypdf
+            halaman = pypdf.PdfReader(io.BytesIO(data)).pages[0]
+            label = [args[0] for args, op in halaman.get_contents().operations if op == b"Tj"]
+            awal = label.index("Tahun")
+            assert label[awal:awal + 3] == ["Tahun", "Perolehan", "Nilai Perolehan"]
         _jalan(skenario())
 
     def test_tetap_lanskap(self, monkeypatch):

@@ -7,6 +7,10 @@
 # Optimizations: GZip, Connection Pooling, Indexing, Caching, Pagination
 # ============================================================================
 
+from pillow_guard import block_image_math
+
+block_image_math()
+
 import os
 import logging
 from pathlib import Path

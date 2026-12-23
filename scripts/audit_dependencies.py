@@ -2,9 +2,11 @@
 """Audit one complete hash lock using a separate pip-audit 2.9.0 environment.
 
 No application dependencies are installed or changed. Advisory lookup failures,
-skipped packages, incomplete reports and vulnerabilities all fail the gate.
+skipped packages and incomplete reports fail the gate. The sole temporary
+exception for Pillow is checked against the full, unfiltered audit result.
 """
 import argparse
+from datetime import datetime, timezone
 import importlib.metadata
 import json
 from pathlib import Path
@@ -18,6 +20,22 @@ from packaging.utils import canonicalize_name
 from packaging.version import Version
 
 AUDITOR_VERSION = "2.9.0"
+PILLOW_ADVISORY = "GHSA-rr9w-vmjp-9cg9"
+PILLOW_DEADLINE = datetime(2027, 1, 6, tzinfo=timezone.utc)
+
+
+def _temporary_pillow_exception(row, finding, now):
+    # ImageMath is blocked on startup (backend/pillow_guard.py). A published
+    # fix, changed advisory or expiry requires a dependency update and review.
+    return (
+        now < PILLOW_DEADLINE
+        and canonicalize_name(row["name"]) == "pillow"
+        and row["version"] == "13.0.0"
+        and isinstance(finding, dict)
+        and finding.get("id") == PILLOW_ADVISORY
+        and finding.get("aliases") == ["CVE-2026-137940"]
+        and finding.get("fix_versions") == []
+    )
 
 
 def lock_pins(path):
@@ -50,24 +68,33 @@ def lock_pins(path):
     return pins
 
 
-def validate_report(lock, output):
+def validate_report(lock, output, *, require_pillow_exception=False):
     expected = lock_pins(lock)
     document = json.loads(Path(output).read_text())
     rows = document.get("dependencies")
     if not isinstance(rows, list) or not rows:
         raise ValueError("Report audit tidak lengkap: dependencies tidak ada")
     actual = {}
+    exception_used = False
     for row in rows:
         if not isinstance(row, dict) or row.get("skip_reason") or not row.get("version"):
             raise ValueError("Dependency dilewati atau tidak dapat diaudit")
         name = canonicalize_name(row["name"])
         if name in actual:
             raise ValueError("Dependency duplikat pada report audit")
-        if not isinstance(row.get("vulns"), list) or row["vulns"]:
-            raise ValueError("Report memuat advisory atau hasil advisory tidak lengkap")
+        findings = row.get("vulns")
+        if not isinstance(findings, list):
+            raise ValueError("Hasil advisory tidak lengkap")
+        if findings:
+            if (not require_pillow_exception or exception_used or len(findings) != 1
+                    or not _temporary_pillow_exception(row, findings[0], datetime.now(timezone.utc))):
+                raise ValueError(f"Advisory {name} tidak diizinkan. Periksa laporan dan batas pengecualian.")
+            exception_used = True
         actual[name] = str(Version(row["version"]))
     if actual != expected:
         raise ValueError("Cakupan audit berbeda dari seluruh resolved hash lock")
+    if require_pillow_exception and not exception_used:
+        raise ValueError("Status pip-audit tidak sesuai dengan laporan")
     return len(actual)
 
 
@@ -86,10 +113,18 @@ def run_audit(lock, output):
                    "--timeout", "10", "--progress-spinner", "off", "--cache-dir", cache,
                    "--format", "json", "--output", str(output), "-r", str(lock)]
         result = subprocess.run(command, timeout=300, check=False)
-    if result.returncode:
+    if result.returncode not in (0, 1) or not output.is_file():
         raise RuntimeError(f"pip-audit gagal (exit {result.returncode}); periksa advisory atau jaringan. Audit tidak lulus.")
-    count = validate_report(lock, output)
-    print(f"Audit lengkap: {count} dependency, 0 advisory, 0 skip, 0 ignore ({Path(lock).name})")
+    # pip-audit returns 1 for findings and also on errors. Only a complete,
+    # fresh report with exactly the approved finding can qualify.
+    exception = result.returncode == 1
+    count = validate_report(lock, output, require_pillow_exception=exception)
+    if exception:
+        print(f"::warning::Pillow 13.0.0 {PILLOW_ADVISORY} dikecualikan hingga "
+              f"{PILLOW_DEADLINE.isoformat()} atau sampai audit mendeteksi perbaikan. "
+              "ImageMath diblokir. Perbarui Pillow segera setelah tersedia.")
+    print(f"Audit lengkap: {count} dependency, {int(exception)} advisory, "
+          f"0 skip, {int(exception)} pengecualian ({Path(lock).name})")
 
 
 def main():

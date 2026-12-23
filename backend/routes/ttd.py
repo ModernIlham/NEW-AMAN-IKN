@@ -1281,6 +1281,10 @@ def _rakit_pdf_ber_ttd(sr: dict, sr_id: str, data: bytes, gambar: dict,
     penanda = [s for s in (sr.get("signers") or [])
                if str(s.get("signature_file_id") or "").strip()]
     reader = PdfReader(io.BytesIO(data))
+    # Sejak pypdf 7, rotasi konten dan penggabungan TTD/QR harus dilakukan
+    # pada halaman milik penulis. Salin sekali sebelum mengukur posisi.
+    writer = PdfWriter()
+    halaman = [writer.add_page(page) for page in reader.pages]
 
     # Pisahkan penanda tangan ber-POSISI PILIHAN (diatur sendiri di halaman
     # publik: halaman + x/y/lebar fraksi) dari yang memakai slot otomatis.
@@ -1300,29 +1304,29 @@ def _rakit_pdf_ber_ttd(sr: dict, sr_id: str, data: bytes, gambar: dict,
             if isinstance(p, dict):
                 semua_pos.append(p)
         for p in semua_pos:
-            idx = min(max(1, int(p.get("halaman") or 1)), len(reader.pages)) - 1
+            idx = min(max(1, int(p.get("halaman") or 1)), len(halaman)) - 1
             per_halaman.setdefault(idx, []).append((s, p))
 
     # QR verifikasi: posisi/ukuran pilihan (dokumen-level) bila diatur penanda
     # tangan; jika tidak → slot otomatis pojok kanan-bawah halaman terakhir.
     qr_pos = (sr.get("posisi_qr")
               if sertakan_qr and isinstance(sr.get("posisi_qr"), dict) else None)
-    qr_idx = (min(max(1, int(qr_pos.get("halaman") or 1)), len(reader.pages)) - 1
+    qr_idx = (min(max(1, int(qr_pos.get("halaman") or 1)), len(halaman)) - 1
               if qr_pos else None)
 
     # Halaman ber-/Rotate: pratinjau posisi dirender pypdfium2 PASCA-rotasi,
     # sedangkan mediabox pypdf PRA-rotasi — normalisasi rotasi ke konten dulu
     # supaya overlay (posisi pilihan MAUPUN slot otomatis) WYSIWYG dengan
     # tampilan. Berlaku untuk semua halaman yang menerima overlay.
-    for idx in (set(per_halaman) | {len(reader.pages) - 1}
+    for idx in (set(per_halaman) | {len(halaman) - 1}
                 | ({qr_idx} if qr_idx is not None else set())):
         try:
-            if (reader.pages[idx].rotation or 0) % 360 != 0:
-                reader.pages[idx].transfer_rotation_to_content()
+            if (halaman[idx].rotation or 0) % 360 != 0:
+                halaman[idx].transfer_rotation_to_content()
         except Exception:
             pass
 
-    hal_akhir = reader.pages[-1]
+    hal_akhir = halaman[-1]
     lebar = float(hal_akhir.mediabox.width)
     tinggi = float(hal_akhir.mediabox.height)
 
@@ -1330,7 +1334,7 @@ def _rakit_pdf_ber_ttd(sr: dict, sr_id: str, data: bytes, gambar: dict,
     #    koordinat yang dipilih penanda tangan sendiri ──
     overlay_kustom = {}
     for idx, daftar in per_halaman.items():
-        hal = reader.pages[idx]
+        hal = halaman[idx]
         hw = float(hal.mediabox.width)
         hh = float(hal.mediabox.height)
         buf_k = io.BytesIO()
@@ -1474,7 +1478,7 @@ def _rakit_pdf_ber_ttd(sr: dict, sr_id: str, data: bytes, gambar: dict,
     #    ukuran yang diatur, sisi minimal QR_MIN_MM agar tetap dapat dipindai ──
     overlay_qr = None
     if qr_pos is not None and qr_idx is not None:
-        halq = reader.pages[qr_idx]
+        halq = halaman[qr_idx]
         qw = float(halq.mediabox.width)
         qh = float(halq.mediabox.height)
         # Sisi QR (kotak persegi): fraksi lebar halaman, tapi tak kurang dari
@@ -1505,17 +1509,15 @@ def _rakit_pdf_ber_ttd(sr: dict, sr_id: str, data: bytes, gambar: dict,
             overlay_qr = (qr_idx, PdfReader(buf_q).pages[0])
         except Exception:
             overlay_qr = None
-    writer = PdfWriter()
-    for idx, page in enumerate(reader.pages):
+    for idx, page in enumerate(halaman):
         if idx in overlay_kustom:
             page.merge_page(overlay_kustom[idx])
         if overlay_qr is not None and idx == overlay_qr[0]:
             # QR verifikasi di posisi/ukuran pilihan (bisa halaman mana pun).
             page.merge_page(overlay_qr[1])
-        if overlay is not None and idx == len(reader.pages) - 1:
+        if overlay is not None and idx == len(halaman) - 1:
             # Slot ttd otomatis (+ QR otomatis bila tak diatur) di halaman akhir.
             page.merge_page(overlay)
-        writer.add_page(page)
     out = io.BytesIO()
     writer.write(out)
     out.seek(0)

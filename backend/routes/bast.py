@@ -1250,18 +1250,64 @@ async def unduh_bukti_bast(bast_id: str,
                  "X-Content-Type-Options": "nosniff"})
 
 
+async def _sumber_pdf_bast(bast_id, user, proyeksi):
+    from shared_utils import pastikan_akses_dok_satker, pengaturan_kop
+
+    b = await db.bast_serah_terima.find_one({"id": bast_id}, proyeksi)
+    if not b:
+        raise HTTPException(status_code=404, detail="BAST tidak ditemukan")
+    await pastikan_akses_dok_satker(user, b)
+    settings = await pengaturan_kop(kode_satker=b.get("kode_satker"))
+    return b, settings
+
+
+def _nilai_pdf_bast(b, settings, nilai=""):
+    from satker_utils import pilihan_nilai_dari_query, tampilkan_nilai_dokumen
+
+    pilihan = pilihan_nilai_dari_query(nilai)
+    if pilihan is None:
+        pilihan = b.get("tampilkan_nilai")
+    return tampilkan_nilai_dokumen(settings, pilihan)
+
+
+def _status_salinan_bast(b):
+    if b.get("direvisi_oleh"):
+        return "BAST dicabut" if b.get("direvisi_mode") == "mencabut" else "BAST sudah diganti"
+    if b.get("tt_dicabut") and not (b.get("bukti") or {}).get("file_id"):
+        return "TTD elektronik dibatalkan"
+    return ""
+
+
+@bast_router.get("/bast/{bast_id}/opsi-pdf")
+async def opsi_pdf_bast(bast_id: str, _user: dict = Depends(require_user)):
+    """Pilihan awal salinan mengikuti dokumen, termasuk kebijakan satker untuk BAST lama."""
+    b, settings = await _sumber_pdf_bast(bast_id, _user, {
+        "kode_satker": 1, "nomor": 1, "tanggal": 1, "jenis": 1, "asset_ids": 1,
+        "pihak_kedua.nama": 1, "sertakan_foto": 1, "surat_pernyataan": 1,
+        "sppbmn": 1, "tampilkan_nilai": 1, "direvisi_oleh": 1, "tt_dicabut": 1,
+        "direvisi_mode": 1, "bukti.file_id": 1,
+    })
+    return {
+        "nomor": b.get("nomor") or "", "tanggal": b.get("tanggal") or "",
+        "penerima": (b.get("pihak_kedua") or {}).get("nama") or "",
+        "jumlah": len(b.get("asset_ids") or []),
+        "jenis": b.get("jenis"), "peringatan": _status_salinan_bast(b),
+        "sertakan_sppbmn": bool(b.get("sppbmn")), "sertakan_foto": bool(b.get("sertakan_foto")),
+        "surat_pernyataan": bool(b.get("surat_pernyataan")),
+        "tampilkan_nilai": _nilai_pdf_bast(b, settings),
+    }
+
+
 @bast_router.get("/bast/{bast_id}/pdf")
 async def bast_pdf(bast_id: str, nilai: str = "",
                    _user: dict = Depends(require_user_or_query_token),
-                   pratinjau: bool = False):
-    """Render BAST 1-2 halaman + lampiran foto opsional.
+                   pratinjau: bool = False, sertakan_foto: Optional[bool] = None,
+                   surat_pernyataan: Optional[bool] = None, sertakan_sppbmn: Optional[bool] = None):
+    """Cetak BAST atau salinan dengan lampiran pilihan, tanpa menulis ke register.
 
-    `?nilai=0/1` mencetak salinan TANPA/DENGAN kolom Nilai Perolehan tanpa
-    mengubah data — satu BAST bisa dicetak dua versi (arsip ber-nilai,
-    salinan pegawai tanpa nilai). Tanpa parameter: ikut pilihan yang
-    dibekukan pada dokumen, lalu kebijakan satker.
-    `?pratinjau=true` membuka PDF inline, bukan memerintahkan unduhan.
-    Jalur, isi PDF, dan pemeriksaan hak akses tetap sama."""
+    Tanpa parameter, termasuk saat membuat paket TTD, gunakan pilihan dokumen.
+    SPPBMN hanya dapat dicetak dari surat yang sudah tercatat pada BAST.
+    """
     from reportlab.lib.units import mm as rl_mm
     from reportlab.platypus import PageBreak, Paragraph, Spacer, Table, Image as RLImage
 
@@ -1276,20 +1322,14 @@ async def bast_pdf(bast_id: str, nilai: str = "",
         _tempat_tanggal_laporan, _title_block,
     )
 
-    b = await db.bast_serah_terima.find_one({"id": bast_id}, _PROJ)
-    if not b:
-        raise HTTPException(status_code=404, detail="BAST tidak ditemukan")
-    from shared_utils import pastikan_akses_dok_satker, pengaturan_kop
-    await pastikan_akses_dok_satker(_user, b)
-    # Kop mengikuti SATKER pembuat BAST (resolusi satker → global).
-    settings = await pengaturan_kop(kode_satker=b.get("kode_satker"))
-    # Nilai perolehan: parameter unduhan → pilihan yang dibekukan pada dokumen
-    # → kebijakan satker.
-    from satker_utils import pilihan_nilai_dari_query, tampilkan_nilai_dokumen
-    _pilihan = pilihan_nilai_dari_query(nilai)
-    if _pilihan is None and b.get("tampilkan_nilai") is not None:
-        _pilihan = bool(b.get("tampilkan_nilai"))
-    tampil_nilai = tampilkan_nilai_dokumen(settings, _pilihan)
+    b, settings = await _sumber_pdf_bast(bast_id, _user, _PROJ)
+    tampil_nilai = _nilai_pdf_bast(b, settings, nilai)
+    if sertakan_sppbmn and not b.get("sppbmn"):
+        raise HTTPException(422, "SPPBMN tidak tercatat pada BAST ini.")
+    cetak_sppbmn = bool(b.get("sppbmn")) and sertakan_sppbmn is not False
+    cetak_foto = b.get("sertakan_foto") if sertakan_foto is None else sertakan_foto
+    cetak_surat = b.get("surat_pernyataan") if surat_pernyataan is None else surat_pernyataan
+    salinan = any(v is not None for v in (sertakan_foto, surat_pernyataan, sertakan_sppbmn))
 
     from xml.sax.saxutils import escape as _esc
     judul_jenis = (b.get("judul_lainnya") or JENIS_BAST.get(b.get("jenis"), "")
@@ -1856,7 +1896,7 @@ async def bast_pdf(bast_id: str, nilai: str = "",
     from pegawai_utils import baris_identitas_ttd
     from shared_utils import status_kepegawaian_by_nip
     halaman_sppbmn = {}
-    penanda_kpb = [sppbmn.penanda(halaman_sppbmn, "bast")] if b.get("sppbmn") else []
+    penanda_kpb = [sppbmn.penanda(halaman_sppbmn, "bast")] if cetak_sppbmn else []
     el.extend(_signature_block([
         {'header': 'PIHAK KEDUA,',
          'role': ('Yang Menerima,' if jenis not in _JENIS_PENGEMBALIAN
@@ -1906,7 +1946,7 @@ async def bast_pdf(bast_id: str, nilai: str = "",
     # lima penanggung jawab, tanpa lembar tersendiri empat di antaranya tak
     # pernah membubuhkan tanda tangan apa pun pada dokumen yang membebani
     # mereka.
-    if b.get("surat_pernyataan"):
+    if cetak_surat:
         from bast_pasal import butir_pernyataan, daftar_penyata
         _nomor_ba = str(b.get("nomor") or "").strip() or "…………"
         _tgl_ba = _fmt_tanggal_id(b.get("tanggal")) or "…………"
@@ -1975,7 +2015,7 @@ async def bast_pdf(bast_id: str, nilai: str = "",
     # Lampiran foto (opsional): (A) foto BARANG (sampul tiap aset) + (B) foto
     # SERAH TERIMA (scan bukti ttd BAST). Sebelumnya hanya foto barang yang
     # disematkan sehingga bukti serah terima tak pernah ikut tercetak.
-    if b.get("sertakan_foto"):
+    if cetak_foto:
         import base64
         from PIL.Image import DecompressionBombError
         from reportlab.platypus import KeepInFrame, TableStyle
@@ -2159,17 +2199,24 @@ async def bast_pdf(bast_id: str, nilai: str = "",
                             ("TOPPADDING", (0, 0), (-1, -1), 2 * rl_mm),
                         ])))
 
-    if b.get("sppbmn"):
+    if cetak_sppbmn:
         tabel, urut = await _tabel_objek(b["aset"])
         el.extend(sppbmn.lampiran(b, settings, doc.width, isi, tabel, urut, halaman_sppbmn))
-    footer = _page_footer_factory(f"BAST — {judul_jenis[:60]}")
+    label = "BAST"
+    if salinan:
+        label = "SALINAN CETAK BAST"
+        status = _status_salinan_bast(b)
+        if status:
+            label += f" ({status.upper()})"
+    footer = _page_footer_factory(f"{label} — {judul_jenis[:60]}")
     await asyncio.to_thread(doc.build, el, onFirstPage=footer,
                             onLaterPages=footer)
     buffer.seek(0)
     disposisi = "inline" if pratinjau else "attachment"
+    nama = "Salinan_BAST" if salinan else "BAST"
     respons = StreamingResponse(buffer, media_type="application/pdf",
                              headers={"Content-Disposition":
-                                      f'{disposisi}; filename="BAST_{bast_id[:8]}.pdf"'})
+                                      f'{disposisi}; filename="{nama}_{bast_id[:8]}.pdf"'})
     respons.halaman_kpb = halaman_sppbmn.get("bast")
     respons.awal_sppbmn = halaman_sppbmn.get("awal")
     return respons

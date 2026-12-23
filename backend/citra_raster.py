@@ -3,6 +3,10 @@
 Tidak memuat aplikasi, MongoDB, atau rahasia server. Hanya driver GTiff lokal
 yang dibuka. GDAL membaca jendela per ubin dan dapat memakai overview internal.
 """
+from pillow_guard import block_image_math
+
+block_image_math()
+
 import json
 import math
 import os
