@@ -3,6 +3,10 @@
 Run from backend/: python -m export_worker. JobSpec stores validated parameters
 and principal identity only, never Bearer tokens or executable Mongo queries.
 """
+from pillow_guard import block_image_math
+
+block_image_math()
+
 import argparse
 import asyncio
 import contextlib

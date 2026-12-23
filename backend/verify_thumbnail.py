@@ -1,3 +1,7 @@
+from pillow_guard import block_image_math
+
+block_image_math()
+
 import base64
 import io
 from PIL import Image
