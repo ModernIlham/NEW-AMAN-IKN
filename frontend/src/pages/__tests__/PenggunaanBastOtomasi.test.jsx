@@ -24,6 +24,7 @@ beforeEach(() => {
     if (url.endsWith("/bast/referensi")) return { data: { jenis: [{ kode: "penggunaan_melekat", uraian: "Penggunaan" }, { kode: "mutasi_pengguna", uraian: "Mutasi" }, { kode: "operasional_unit", uraian: "Operasional Unit" }] } };
     if (url.endsWith("/bast/b1/opsi-pdf")) return { data: {
       nomor: bastRiwayat.nomor, jenis: bastRiwayat.jenis, penerima: "Budi", jumlah: 1,
+      alasan_sppbmn: bastRiwayat.alasan_sppbmn || "",
       sertakan_sppbmn: !!bastRiwayat.sppbmn, sertakan_foto: false, surat_pernyataan: false,
       tampilkan_nilai: true, peringatan: bastRiwayat.direvisi_oleh ? "BAST sudah diganti" : "",
     } };
@@ -324,11 +325,46 @@ test("detail pemegang langsung membuka salinan BAST terakhir dan mereset centang
   bastTerakhir = { id: "b1", nomor: "BAST-01", tanggal: "2026-10-01" };
   await buka();
   fireEvent.click(screen.getByTestId("penggunaan-pilih-pdf-a1"));
-  expect(await screen.findByText("SPPBMN tidak tercatat pada BAST ini.")).toBeInTheDocument();
-  expect(screen.queryByTestId("bast-sppbmn")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByTestId("bast-foto"));
+  const dialog = within(await screen.findByRole("dialog", { name: "Pilih isi PDF BAST" }));
+  const sppbmn = await dialog.findByTestId("bast-sppbmn");
+  expect(dialog.getAllByRole("checkbox")).toHaveLength(4);
+  expect(dialog.getAllByText("Draf")).toHaveLength(2);
+  expect(sppbmn).toBeEnabled();
+  expect(sppbmn).not.toBeChecked();
+  const label = dialog.getByText("SPPBMN · Tanda tangan KPB");
+  expect(label).toHaveClass("line-through");
+  expect(dialog.getByText("Foto barang dan serah terima")).toHaveClass("line-through");
+  expect(dialog.getByText("Nilai perolehan pada PDF")).not.toHaveClass("line-through");
+  fireEvent.click(label);
+  expect(sppbmn).toBeChecked();
+  expect(label).not.toHaveClass("line-through");
+  fireEvent.click(dialog.getByTestId("bast-surat-pernyataan"));
+  fireEvent.click(dialog.getByTestId("bast-foto"));
+  fireEvent.click(dialog.getByRole("button", { name: "Unduh PDF" }));
+  await waitFor(() => expect(downloadFileWithProgress).toHaveBeenCalledTimes(1));
+  const [url] = downloadFileWithProgress.mock.calls[0];
+  expect(Object.fromEntries(new URL(url, "https://example.test").searchParams)).toEqual({
+    sertakan_sppbmn: "1", sertakan_foto: "1", surat_pernyataan: "1", nilai: "1",
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Sesuai arsip" }));
+  expect(label).toHaveClass("line-through");
+  expect(sppbmn).not.toBeChecked();
+  fireEvent.click(dialog.getByTestId("bast-foto"));
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   fireEvent.click(await screen.findByTestId("penggunaan-pilih-pdf-a1"));
   expect(await screen.findByTestId("bast-foto")).not.toBeChecked();
   expect(axios.post).not.toHaveBeenCalled();
+});
+
+test("Riwayat tetap memperlihatkan SPPBMN yang tidak berlaku beserta alasannya", async () => {
+  bastRiwayat = { ...bast, jenis: "mutasi_pengguna", alasan_sppbmn: "Hanya untuk penyerahan perorangan atau operasional." };
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-riwayat-bast"));
+  fireEvent.click(await screen.findByTestId("bast-pilih-pdf-b1"));
+  const dialog = within(await screen.findByRole("dialog", { name: "Pilih isi PDF BAST" }));
+  expect(await dialog.findByTestId("bast-sppbmn")).toBeDisabled();
+  expect(dialog.getByText("SPPBMN · Tanda tangan KPB")).toHaveClass("line-through");
+  expect(dialog.getByText(bastRiwayat.alasan_sppbmn)).toBeVisible();
+  expect(dialog.getByTestId("bast-surat-pernyataan")).toBeEnabled();
+  expect(dialog.getAllByText("Draf")).toHaveLength(1);
 });

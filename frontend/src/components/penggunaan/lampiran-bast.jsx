@@ -5,6 +5,8 @@ import { Textarea } from "@/components/ui/textarea";
 export default function LampiranBast({
   isTersedia,
   isSalinan = false,
+  alasanSppbmn = "",
+  isDrafPernyataan = false,
   isOperasional,
   isSppbmn,
   isFoto,
@@ -22,15 +24,24 @@ export default function LampiranBast({
       "surat-pernyataan",
       "Surat Pernyataan Tanggung Jawab per orang",
       isSurat,
+      isDrafPernyataan,
     ],
     ["tampilkan_nilai", "tampilkan-nilai", "Nilai perolehan pada PDF", isNilai],
   ];
-  const pilihan = isTersedia
-    ? [
-        ["sertakan_sppbmn", "sppbmn", "SPPBMN · Tanda tangan KPB", isSppbmn],
-        ...opsi,
-      ]
-    : opsi;
+  const pilihan =
+    isTersedia || isSalinan
+      ? [
+          [
+            "sertakan_sppbmn",
+            "sppbmn",
+            "SPPBMN · Tanda tangan KPB",
+            isSppbmn,
+            !isTersedia && !alasanSppbmn,
+            alasanSppbmn,
+          ],
+          ...opsi,
+        ]
+      : opsi;
   return (
     <fieldset className="min-w-0 rounded-xl border border-border px-4 pb-4">
       <legend className="px-1 font-semibold">Isi dan lampiran PDF</legend>
@@ -39,19 +50,40 @@ export default function LampiranBast({
           isSalinan ? "grid py-2" : "grid gap-x-5 gap-y-1 py-2 sm:grid-cols-2"
         }
       >
-        {pilihan.map(([key, id, label, isChecked]) => (
+        {pilihan.map(([key, id, label, isChecked, isDraf, alasan]) => (
           <label
-            className="flex min-h-11 cursor-pointer items-center gap-3 py-2"
+            className={`flex min-h-11 items-center gap-3 py-2 ${alasan ? "cursor-not-allowed" : "cursor-pointer"}`}
             key={key}
           >
             <input
               checked={isChecked}
+              disabled={!!alasan}
               className="size-4 shrink-0 accent-sky-600"
               data-testid={`bast-${id}`}
               onChange={(e) => onChange(key, e.target.checked)}
               type="checkbox"
             />
-            {label}
+            <span className="min-w-0">
+              <span
+                className={
+                  isSalinan && !isChecked
+                    ? "text-muted-foreground line-through decoration-1"
+                    : ""
+                }
+              >
+                {label}
+              </span>
+              {!!isSalinan && !!isDraf && (
+                <span className="ml-2 inline-block rounded-md bg-sky-50 px-1.5 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-950 dark:text-sky-200">
+                  Draf
+                </span>
+              )}
+              {!!alasan && (
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  {alasan}
+                </span>
+              )}
+            </span>
           </label>
         ))}
       </div>
@@ -108,7 +140,9 @@ export default function LampiranBast({
 }
 
 LampiranBast.propTypes = {
+  alasanSppbmn: PropTypes.string,
   dasar: PropTypes.string.isRequired,
+  isDrafPernyataan: PropTypes.bool,
   isFoto: PropTypes.bool.isRequired,
   isNilai: PropTypes.bool.isRequired,
   isOperasional: PropTypes.bool.isRequired,

@@ -134,7 +134,7 @@ def penanda(halaman, kunci):
     return PenandaHalaman()
 
 
-def lampiran(bast, settings, lebar, gaya, tabel, urut, halaman):
+def lampiran(bast, settings, lebar, gaya, tabel, urut, halaman, *, draf=False):
     """Satu surat kolektif. Nomor barang berasal dari tabel yang benar-benar dicetak."""
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.platypus import PageBreak, Paragraph, Spacer
@@ -157,6 +157,10 @@ def lampiran(bast, settings, lebar, gaya, tabel, urut, halaman):
     el.extend(_title_block("SURAT PENUNJUKAN PENGGUNAAN BARANG MILIK NEGARA\n(SPPBMN)",
                            nomor=escape(surat["nomor"]),
                            subjudul=f"Lampiran BAST Nomor {nomor} tanggal {tanggal}"))
+    if draf:
+        el.append(isi("<b>DRAF — Belum disahkan oleh KPB.</b>"))
+        if not kpb.get("nip"):
+            el.append(isi("Identitas penanda tangan dikosongkan karena data penunjukan belum terverifikasi."))
     if bast.get("direvisi_oleh"):
         status = "DICABUT" if bast.get("direvisi_mode") == "mencabut" else "DIGANTI"
         el.append(isi(f"<b>ARSIP — PENUNJUKAN TELAH {status} BERSAMA BAST ASAL.</b>"))
@@ -172,13 +176,13 @@ def lampiran(bast, settings, lebar, gaya, tabel, urut, halaman):
     el.append(isi(f"Saya, <b>{escape(kpb['nama'])}</b>, selaku {kapasitas} pada satuan kerja "
                   f"{escape(bast['kode_satker'])}, menunjuk pegawai berikut untuk menggunakan dan "
                   "menjaga BMN dalam pelaksanaan tugas kedinasan."))
-    pj = baris_pj_tambahan(bast.get("penanggung_jawab_tambahan"), bast["aset"]) if unit else []
+    pj = baris_pj_tambahan(bast.get("penanggung_jawab_tambahan"), bast.get("aset") or []) if unit else []
     dibagi = {aid for p in pj for aid in p["aset"]}
     sisa = [aid for aid in urut if aid not in dibagi]
     peran = "Penanggung jawab unit" if unit else "Pengguna perorangan"
     tugas = "Seluruh BMN dalam daftar" if not dibagi else (
         "BMN nomor " + rujukan_pasal1(sisa, urut) if sisa else "Koordinasi penggunaan bersama")
-    identitas = [nomor_identitas_berlabel(penerima["nip"]), penerima.get("jabatan"), penerima.get("alamat")]
+    identitas = [nomor_identitas_berlabel(penerima.get("nip") or ""), penerima.get("jabatan"), penerima.get("alamat")]
     el.append(isi(f"<b>{peran} — {escape(penerima['nama'])}</b><br/>"
                   + escape(" · ".join(filter(None, identitas))) + f"<br/>{tugas}."))
     for p in pj:
@@ -201,7 +205,7 @@ def lampiran(bast, settings, lebar, gaya, tabel, urut, halaman):
                   "pencatatan BMN, atau kewenangan KPB kepada penerima."))
     penutup = isi(f"Penunjukan berlaku setelah surat ini ditandatangani dan serah terima dalam BAST "
                   f"Nomor {nomor} tanggal {tanggal} sah, sampai tugas berakhir, diganti, atau dicabut.")
-    ttd = _signature_block([{"pre": [_tempat_tanggal_laporan(settings, bast["tanggal"])],
+    ttd = _signature_block([{"pre": [_tempat_tanggal_laporan(settings, "…………" if draf else bast["tanggal"])],
                              "header": kapasitas + ",", "nama": escape(kpb["nama"]),
                              "after": baris_identitas_ttd(kpb["nip"], kpb.get("status_kepegawaian"))}],
                            lebar, celah_mm=22, pengantar=[penutup, Spacer(1, 5)])

@@ -39,7 +39,7 @@ from typing import List, Optional
 from fastapi import (APIRouter, Depends, File, Form, HTTPException, Request,
                      UploadFile)
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 import sppbmn
 
@@ -1278,6 +1278,41 @@ def _status_salinan_bast(b):
     return ""
 
 
+def _alasan_sppbmn(b):
+    """Arsip yang sudah ada tetap dapat dicetak, termasuk pada BAST lama."""
+    if b.get("sppbmn"):
+        return ""
+    if b.get("jenis") not in sppbmn.JENIS:
+        return "Hanya untuk penyerahan perorangan atau operasional."
+    if b.get("direvisi_oleh") or b.get("revisi_mode") == "mencabut":
+        return "Gunakan BAST yang masih berlaku."
+    if not b.get("kode_satker") or not b.get("tanggal") or not (b.get("pihak_kedua") or {}).get("nama"):
+        return "Satker, tanggal, atau penerima BAST belum lengkap."
+    return ""
+
+
+async def _draf_sppbmn(b):
+    """Cetak dari snapshot BAST. Hanya isi blok KPB bila seluruh validasi penunjukan lolos."""
+    alasan = _alasan_sppbmn(b)
+    if alasan:
+        raise HTTPException(422, alasan)
+    try:
+        payload = BastIn(
+            jenis=b["jenis"], asset_ids=b.get("asset_ids") or [],
+            pihak_pertama=b.get("pihak_pertama"), pihak_kedua=b["pihak_kedua"],
+            penyerah_atas_nama_kpb=b.get("penyerah_atas_nama_kpb", False),
+            penanggung_jawab_tambahan=b.get("penanggung_jawab_tambahan"),
+        )
+        return await sppbmn.siapkan(db, payload, b["kode_satker"], b["tanggal"], b.get("aset") or [])
+    except (ValidationError, HTTPException) as exc:
+        if isinstance(exc, HTTPException) and exc.status_code != 400:
+            raise
+        # BAST lama dapat mendahului Master Pegawai atau Referensi Pejabat.
+        # Jangan menebak KPB dari penyerah, pejabat saat ini, atau spesimen.
+        return {"nomor": "", "dasar": "", "tujuan": "",
+                "kpb": {"nama": "…………………………", "nip": "", "sk_nomor": ""}}
+
+
 @bast_router.get("/bast/{bast_id}/opsi-pdf")
 async def opsi_pdf_bast(bast_id: str, _user: dict = Depends(require_user)):
     """Pilihan awal salinan mengikuti dokumen, termasuk kebijakan satker untuk BAST lama."""
@@ -1285,13 +1320,14 @@ async def opsi_pdf_bast(bast_id: str, _user: dict = Depends(require_user)):
         "kode_satker": 1, "nomor": 1, "tanggal": 1, "jenis": 1, "asset_ids": 1,
         "pihak_kedua.nama": 1, "sertakan_foto": 1, "surat_pernyataan": 1,
         "sppbmn": 1, "tampilkan_nilai": 1, "direvisi_oleh": 1, "tt_dicabut": 1,
-        "direvisi_mode": 1, "bukti.file_id": 1,
+        "direvisi_mode": 1, "revisi_mode": 1, "bukti.file_id": 1,
     })
     return {
         "nomor": b.get("nomor") or "", "tanggal": b.get("tanggal") or "",
         "penerima": (b.get("pihak_kedua") or {}).get("nama") or "",
         "jumlah": len(b.get("asset_ids") or []),
         "jenis": b.get("jenis"), "peringatan": _status_salinan_bast(b),
+        "alasan_sppbmn": _alasan_sppbmn(b),
         "sertakan_sppbmn": bool(b.get("sppbmn")), "sertakan_foto": bool(b.get("sertakan_foto")),
         "surat_pernyataan": bool(b.get("surat_pernyataan")),
         "tampilkan_nilai": _nilai_pdf_bast(b, settings),
@@ -1306,7 +1342,7 @@ async def bast_pdf(bast_id: str, nilai: str = "",
     """Cetak BAST atau salinan dengan lampiran pilihan, tanpa menulis ke register.
 
     Tanpa parameter, termasuk saat membuat paket TTD, gunakan pilihan dokumen.
-    SPPBMN hanya dapat dicetak dari surat yang sudah tercatat pada BAST.
+    Surat tambahan yang belum tercatat hanya dibuat sebagai draf untuk salinan ini.
     """
     from reportlab.lib.units import mm as rl_mm
     from reportlab.platypus import PageBreak, Paragraph, Spacer, Table, Image as RLImage
@@ -1324,9 +1360,10 @@ async def bast_pdf(bast_id: str, nilai: str = "",
 
     b, settings = await _sumber_pdf_bast(bast_id, _user, _PROJ)
     tampil_nilai = _nilai_pdf_bast(b, settings, nilai)
-    if sertakan_sppbmn and not b.get("sppbmn"):
-        raise HTTPException(422, "SPPBMN tidak tercatat pada BAST ini.")
-    cetak_sppbmn = bool(b.get("sppbmn")) and sertakan_sppbmn is not False
+    draf_sppbmn = bool(sertakan_sppbmn and not b.get("sppbmn"))
+    surat_penunjukan = await _draf_sppbmn(b) if draf_sppbmn else b.get("sppbmn")
+    cetak_sppbmn = bool(surat_penunjukan) and sertakan_sppbmn is not False
+    draf_pernyataan = bool(surat_pernyataan and not b.get("surat_pernyataan"))
     cetak_foto = b.get("sertakan_foto") if sertakan_foto is None else sertakan_foto
     cetak_surat = b.get("surat_pernyataan") if surat_pernyataan is None else surat_pernyataan
     salinan = any(v is not None for v in (sertakan_foto, surat_pernyataan, sertakan_sppbmn))
@@ -1955,7 +1992,8 @@ async def bast_pdf(bast_id: str, nilai: str = "",
                                    b.get("aset")):
             el.append(PageBreak())
             el.extend(_title_block("SURAT PERNYATAAN TANGGUNG JAWAB\n"
-                                   "BARANG MILIK NEGARA"))
+                                   "BARANG MILIK NEGARA",
+                                   subjudul="DRAF — Belum ditandatangani" if draf_pernyataan else None))
             el.append(Paragraph("Yang bertanda tangan di bawah ini:", isi))
             _baris_id = [("Nama", _pen["nama"] or "…………………………")]
             if _pen["nip"]:
@@ -2000,7 +2038,7 @@ async def bast_pdf(bast_id: str, nilai: str = "",
                 f"Nomor {_esc(_nomor_ba)} tanggal {_esc(_tgl_ba)}.", isi))
             el.append(Spacer(1, 2 * rl_mm))
             el.extend(_signature_block([
-                {'pre': [_tempat_tanggal_laporan(settings, b.get("tanggal"))],
+                {'pre': [_tempat_tanggal_laporan(settings, "…………" if draf_pernyataan else b.get("tanggal"))],
                  'header': 'Yang Menyatakan,', 'role': ' ',
                  'nama': _pen["nama"] or "................................",
                  'after': baris_identitas_ttd(
@@ -2200,14 +2238,18 @@ async def bast_pdf(bast_id: str, nilai: str = "",
                         ])))
 
     if cetak_sppbmn:
-        tabel, urut = await _tabel_objek(b["aset"])
-        el.extend(sppbmn.lampiran(b, settings, doc.width, isi, tabel, urut, halaman_sppbmn))
+        tabel, urut = await _tabel_objek(b.get("aset") or [])
+        el.extend(sppbmn.lampiran({**b, "sppbmn": surat_penunjukan}, settings, doc.width,
+                                  isi, tabel, urut, halaman_sppbmn, draf=draf_sppbmn))
     label = "BAST"
     if salinan:
         label = "SALINAN CETAK BAST"
         status = _status_salinan_bast(b)
         if status:
             label += f" ({status.upper()})"
+        draf = [nama for nama, baru in (("SPPBMN", draf_sppbmn), ("SPTJ", draf_pernyataan)) if baru]
+        if draf:
+            label += " — DRAF " + " / ".join(draf)
     footer = _page_footer_factory(f"{label} — {judul_jenis[:60]}")
     await asyncio.to_thread(doc.build, el, onFirstPage=footer,
                             onLaterPages=footer)
