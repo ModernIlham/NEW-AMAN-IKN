@@ -2840,15 +2840,7 @@ export default function PenggunaanPage({ user, onBack }) {
                       <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-semibold">Tanpa BAST</span>
                     )}
                   </div>
-                  <div className="mt-1 flex flex-wrap items-center justify-between gap-1">
-                    <p className="text-muted-foreground font-mono">{a.asset_code} · NUP {a.NUP}</p>
-                    {a.bast_terakhir?.id && (
-                      <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-9"
-                        data-testid={`penggunaan-pilih-pdf-${a.id}`} onClick={() => bukaPilihanPdf(a.bast_terakhir.id)}>
-                        <ListChecks aria-hidden="true" />Pilih isi PDF BAST
-                      </Button>
-                    )}
-                  </div>
+                  <p className="mt-1 text-muted-foreground font-mono">{a.asset_code} · NUP {a.NUP}</p>
                   <p className="text-muted-foreground mt-0.5">
                     {[a.location, a.condition, a.inventory_status].filter(Boolean).join(" · ") || "—"}
                   </p>
