@@ -1173,6 +1173,7 @@ def test_pilihan_salinan_pdf_tidak_mengubah_bast_dan_paket_ttd(dbx):
     for naskah in (inti, awal):
         assert "FOTO BUKTI SERAH TERIMA BARANG" not in naskah and "15.000.000" not in naskah
     assert "SP-10" in awal and "SURAT PERNYATAAN TANGGUNG JAWAB" in awal
+    assert "DRAF" not in awal
     assert "SALINAN CETAK BAST" not in awal
 
 
@@ -1215,3 +1216,76 @@ def test_salinan_membedakan_pencabutan_ttd_dan_dokumen():
     assert rb._status_salinan_bast({"tt_dicabut": True}) == "TTD elektronik dibatalkan"
     assert not rb._status_salinan_bast({"tt_dicabut": True, "bukti": {"file_id": "manual"}})
     assert rb._status_salinan_bast({"direvisi_oleh": "b", "direvisi_mode": "mencabut"}) == "BAST dicabut"
+
+
+@pytest.mark.parametrize("jenis", ["penggunaan_melekat", "operasional_unit"])
+def test_salinan_dapat_membuat_dua_draf_tanpa_menerbitkan_surat(dbx, jenis):
+    async def skenario():
+        tambahan = []
+        if jenis == "operasional_unit":
+            tambahan.append(rb.PjTambahanIn(nama="Budi Unit", nip="198001011999011001",
+                                            unit_tempat_tugas="Pos A", asset_ids=["aset-1"]))
+        bast = await _penunjukan(dbx, jenis=jenis, sertakan_sppbmn=False, surat_pernyataan=False,
+                                 penanggung_jawab_tambahan=tambahan)
+        bid = bast["id"]
+        await dbx.bast_serah_terima.update_one({"id": bid}, {"$set": {"signature_request_id": "tetap"}})
+        awal = await dbx.bast_serah_terima.find_one({"id": bid})
+        opsi = await rb.opsi_pdf_bast(bid, USER)
+        assert not opsi["sertakan_sppbmn"] and not opsi["surat_pernyataan"] and not opsi["alasan_sppbmn"]
+        salinan = await rb.bast_pdf(bid, _user=SUPER, sertakan_sppbmn=True, surat_pernyataan=True)
+        pratinjau = await rb.bast_pdf(bid, _user=USER, pratinjau=True, sertakan_sppbmn=True,
+                                      surat_pernyataan=False)
+        asli = await rb.bast_pdf(bid, _user=USER)
+        assert await dbx.bast_serah_terima.find_one({"id": bid}) == awal
+        assert await dbx.bast_serah_terima.count_documents({}) == 1
+        assert await dbx.surat.count_documents({}) == 0
+        assert await rb.opsi_pdf_bast(bid, USER) == opsi
+        return salinan, pratinjau, asli
+
+    salinan, pratinjau, asli = _jalan(skenario())
+    assert pratinjau.awal_sppbmn < salinan.awal_sppbmn and not asli.awal_sppbmn
+    teks, lihat, arsip = (" ".join(_teks_pdf(r).split()) for r in (salinan, pratinjau, asli))
+    for cetak in (teks, lihat):
+        assert "DRAF SPPBMN" in cetak and "Belum disahkan oleh KPB" in cetak
+        surat = cetak.split("SURAT PENUNJUKAN PENGGUNAAN BARANG MILIK NEGARA")[-1]
+        assert "SK-123" in surat and "Ratna Pemilik Dokumen" in surat and "Bambang" not in surat
+        assert "belum terverifikasi" not in surat
+        assert "Rina Utama" in surat and "Laptop Kerja" in surat and "BAST-01" in surat
+        assert "SP-10" not in surat and "15.000.000" not in surat
+        if jenis == "operasional_unit":
+            assert "Budi Unit" in surat and "Pos A" in surat
+    assert "SURAT PERNYATAAN TANGGUNG JAWAB" in teks and "Belum ditandatangani" in teks
+    assert "SURAT PERNYATAAN TANGGUNG JAWAB" not in lihat
+    assert "DRAF" not in arsip and "SPPBMN" not in arsip and "SURAT PERNYATAAN TANGGUNG JAWAB" not in arsip
+
+
+def test_salinan_bast_lama_tidak_menebak_kpb(dbx):
+    async def skenario():
+        await _seed_dasar(dbx)
+        bast = await _unwrap(rb.buat_bast)(_payload(), request=None, user=USER)
+        await dbx.pejabat.delete_many({"kode_satker": SATKER})
+        return await rb.bast_pdf(bast["id"], _user=SUPER, sertakan_sppbmn=True)
+
+    teks = " ".join(_teks_pdf(_jalan(skenario())).split())
+    assert "SURAT PENUNJUKAN PENGGUNAAN BARANG MILIK NEGARA" in teks
+    surat = teks.split("SURAT PENUNJUKAN PENGGUNAAN BARANG MILIK NEGARA")[-1]
+    assert "DRAF" in surat and "Andi Penerima" in surat and "belum terverifikasi" in surat
+    assert "Bambang" not in surat and "Ratna" not in surat
+
+
+@pytest.mark.parametrize("perubahan", [{"jenis": "pengembalian"}, {"jenis": "mutasi_pengguna"},
+                                      {"revisi_mode": "mencabut"}, {"direvisi_oleh": "baru"}])
+def test_alasan_tidak_bisa_membuat_sppbmn_sama_dengan_pdf(dbx, perubahan):
+    from fastapi import HTTPException
+
+    async def skenario():
+        await _seed_dasar(dbx)
+        bast = await _unwrap(rb.buat_bast)(_payload(), request=None, user=USER)
+        await dbx.bast_serah_terima.update_one({"id": bast["id"]}, {"$set": perubahan})
+        opsi = await rb.opsi_pdf_bast(bast["id"], USER)
+        with pytest.raises(HTTPException) as exc:
+            await rb.bast_pdf(bast["id"], _user=USER, sertakan_sppbmn=True)
+        assert exc.value.status_code == 422
+        assert opsi["alasan_sppbmn"] and opsi["alasan_sppbmn"] == exc.value.detail
+
+    _jalan(skenario())

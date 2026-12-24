@@ -14,6 +14,7 @@ import { downloadFileWithProgress } from "@/lib/downloadFile";
 import { authMediaUrl } from "@/lib/mediaUrl";
 import LampiranBast from "./lampiran-bast";
 
+const ALASAN = "alasan_sppbmn";
 const SPPBMN = "sertakan_sppbmn";
 const FOTO = "sertakan_foto";
 const SURAT = "surat_pernyataan";
@@ -24,9 +25,6 @@ export default function PilihanPdfBast({ url, opsi, onClose }) {
   const [perubahan, setPerubahan] = useState({});
   const [isMengunduh, setIsMengunduh] = useState(false);
   const pilihan = { ...opsi, ...perubahan };
-  const isTanpaSurat =
-    opsi?.[SPPBMN] === false &&
-    ["operasional_unit", "penggunaan_melekat"].includes(opsi?.jenis);
   const parameter = new URLSearchParams();
   for (const key of kolom) {
     parameter.set(
@@ -90,11 +88,13 @@ export default function PilihanPdfBast({ url, opsi, onClose }) {
               </p>
             )}
             <p className="text-muted-foreground">
-              Pilihan hanya berlaku untuk salinan ini. Nomor BAST, arsip, dan
-              dokumen bertanda tangan tetap sama.
+              Centang untuk menyertakan bagian yang dicoret. Surat yang belum
+              ada dibuat sebagai draf. Arsip dan tanda tangan tetap sama.
             </p>
             <LampiranBast
               isSalinan
+              alasanSppbmn={opsi[ALASAN]}
+              isDrafPernyataan={opsi[SURAT] === false}
               isTersedia={opsi[SPPBMN]}
               isOperasional={opsi.jenis === "operasional_unit"}
               isSppbmn={pilihan[SPPBMN]}
@@ -108,11 +108,6 @@ export default function PilihanPdfBast({ url, opsi, onClose }) {
                 setPerubahan((prev) => ({ ...prev, [key]: nilai }))
               }
             />
-            {isTanpaSurat ? (
-              <p className="text-xs text-muted-foreground">
-                SPPBMN tidak tercatat pada BAST ini.
-              </p>
-            ) : null}
             <DialogFooter>
               <Button
                 type="button"
@@ -161,6 +156,7 @@ PilihanPdfBast.propTypes = {
       penerima: PropTypes.string,
       jumlah: PropTypes.number,
       peringatan: PropTypes.string,
+      [ALASAN]: PropTypes.string,
       [SPPBMN]: PropTypes.bool,
       [FOTO]: PropTypes.bool,
       [SURAT]: PropTypes.bool,
