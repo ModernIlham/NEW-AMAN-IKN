@@ -321,10 +321,13 @@ test("salinan di Riwayat menggunakan centang yang sama untuk pratinjau dan unduh
   } finally { open.mockRestore(); localStorage.clear(); }
 });
 
-test("detail pemegang langsung membuka salinan BAST terakhir dan mereset centang ketika ditutup", async () => {
+test("detail pemegang hanya menyediakan pilihan isi PDF lewat Riwayat BAST", async () => {
   bastTerakhir = { id: "b1", nomor: "BAST-01", tanggal: "2026-10-01" };
   await buka();
-  fireEvent.click(screen.getByTestId("penggunaan-pilih-pdf-a1"));
+  expect(screen.getByTestId("penggunaan-aset-a1")).toHaveTextContent("BAST 2026-10-01");
+  expect(screen.queryByTestId("penggunaan-pilih-pdf-a1")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("penggunaan-riwayat-bast"));
+  fireEvent.click(await screen.findByTestId("bast-pilih-pdf-b1"));
   const dialog = within(await screen.findByRole("dialog", { name: "Pilih isi PDF BAST" }));
   const sppbmn = await dialog.findByTestId("bast-sppbmn");
   expect(dialog.getAllByRole("checkbox")).toHaveLength(4);
@@ -351,7 +354,7 @@ test("detail pemegang langsung membuka salinan BAST terakhir dan mereset centang
   expect(sppbmn).not.toBeChecked();
   fireEvent.click(dialog.getByTestId("bast-foto"));
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  fireEvent.click(await screen.findByTestId("penggunaan-pilih-pdf-a1"));
+  fireEvent.click(await screen.findByTestId("bast-pilih-pdf-b1"));
   expect(await screen.findByTestId("bast-foto")).not.toBeChecked();
   expect(axios.post).not.toHaveBeenCalled();
 });
