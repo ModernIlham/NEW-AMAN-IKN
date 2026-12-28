@@ -44,7 +44,7 @@ def sidik_isi_bast(bast) -> str:
     if b.get("sppbmn"):
         isi["sppbmn"] = b["sppbmn"]
     # Jangan mengubah sidik dokumen lama yang belum memuat kapasitas.
-    for key in ("kapasitas_penerima", "unit_kerja_penerima", "penerima_merangkap_kpb"):
+    for key in ("kapasitas_penerima", "unit_kerja_penerima", "penerima_merangkap_kpb", "versi_penugasan_unit"):
         if key in b:
             isi[key] = b[key]
     isi["portal_items"] = [{k: item.get(k) for k in _ITEM_OTOMASI}
@@ -112,6 +112,19 @@ async def bekukan_manifest_bast(db, bast, sr_id):
         if aturan != aturan_ttd(b["sppbmn"], signers, aturan.get("awal"), sr.get("dok_halaman"), aturan.get("bast")):
             raise HTTPException(409, "Halaman atau penanda tangan SPPBMN tidak sesuai.")
         manifest["sppbmn"] = aturan
+    if b.get("versi_penugasan_unit") and not b.get("saksi") and (b.get("sppbmn") or b.get("surat_pernyataan")):
+        hal = sr.get("halaman_bast_unit")
+        awal = min((sr.get("halaman_sptj") or {}).values(), default=sr["dok_halaman"] + 1)
+        if not isinstance(hal, int) or not 1 <= hal < awal or (b.get("sppbmn") and hal != sr["sppbmn"]["bast"]):
+            raise HTTPException(409, "Halaman tanda tangan BAST unit tidak sesuai.")
+        manifest["halaman_bast_unit"] = hal
+    if b.get("versi_penugasan_unit") and b.get("surat_pernyataan"):
+        from penugasan_unit import peta_ttd
+        peta = sr.get("halaman_sptj") or {}
+        batas = (sr.get("sppbmn") or {}).get("awal") or sr["dok_halaman"] + 1
+        if peta != peta_ttd(b, signers, list(peta.values()), batas):
+            raise HTTPException(409, "Peta halaman SPTJ unit tidak cocok.")
+        manifest["halaman_sptj"] = peta
     res = await db.signature_requests.update_one(
         {"id": sr_id, "dok_file_id": fid, "signers": signers,
          "status": sr.get("status"), "bast_otomasi_manifest": {"$exists": False}},
@@ -241,6 +254,18 @@ async def evaluasi_bast_sah(db, bast) -> dict:
                 return _hasil(alasan="Data penunjukan KPB berubah")
             for signer in signers:
                 cek_posisi(aturan, signer, signer.get("posisi_ttd"), signer.get("posisi_ttd_lain"))
+        except HTTPException as exc:
+            return _hasil(alasan=exc.detail)
+    if b.get("versi_penugasan_unit") and (b.get("surat_pernyataan") or b.get("sppbmn")):
+        from penugasan_unit import cek_posisi as cek_unit
+        peta = manifest.get("halaman_sptj") or {}
+        hal = manifest.get("halaman_bast_unit")
+        if ((b.get("surat_pernyataan") and not peta) or peta != (sr.get("halaman_sptj") or {})
+                or (not b.get("saksi") and not hal) or hal != sr.get("halaman_bast_unit")):
+            return _hasil(alasan="Halaman BAST atau SPTJ berubah sejak pembekuan dokumen")
+        try:
+            for signer in signers:
+                cek_unit(peta, signer, signer.get("posisi_ttd"), signer.get("posisi_ttd_lain"), hal)
         except HTTPException as exc:
             return _hasil(alasan=exc.detail)
     wajib = manifest.get("wajib") or []

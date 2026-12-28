@@ -333,3 +333,23 @@ def test_wakil_unit_tidak_otomatis_menerima_akses_pribadi(database):
         assert not await database.portal_penugasan.find_one({"asset_id": "a1"})
         assert (await database.portal_penugasan.find_one({"asset_id": "a2"}))["pegawai_id"] == "p2"
     run(scenario())
+
+
+def test_koordinator_tidak_mengambil_nup_unit_atau_pj_operasional(database):
+    async def scenario():
+        await seed(database)
+        await database.pegawai.insert_one({"id": "p3", "nama": "Koordinator", "nip": "789",
+                                           "kode_satker": "001", "status": "aktif"})
+        await bast(database, jenis="operasional_unit", ids=["a1", "a2"],
+                   kapasitas_penerima="unit_kerja", unit_kerja_penerima="Direktorat A",
+                   versi_penugasan_unit=1, sppbmn={"nomor": "SP-01"}, penanggung_jawab_tambahan=[
+                       {"nama": "Koordinator", "nip": "789", "peran_unit": "koordinator",
+                        "cakupan_semua": True, "asset_ids": ["a1", "a2"]},
+                       {"nama": "Pemegang Dua", "nip": "456", "peran_unit": "operasional",
+                        "asset_ids": ["a2"]}])
+        assert (await sah(database))["status"] == "selesai"
+        assert (await database.assets.find_one({"id": "a1"}))["user"] == "Direktorat A"
+        assert await database.portal_penugasan.count_documents({}) == 1
+        assert (await database.portal_penugasan.find_one({"asset_id": "a2"}))["pegawai_id"] == "p2"
+        assert not await database.portal_pemegang_akses.find_one({"id": {"$in": ["p1", "p3"]}})
+    run(scenario())

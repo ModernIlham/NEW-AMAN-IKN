@@ -1015,7 +1015,8 @@ def test_sppbmn_batas_halaman_dan_sidik():
     assert sidik_isi_bast({"sppbmn": surat}) != sidik_isi_bast({})
 
 
-def test_sppbmn_ttd_paket_banyak_halaman(dbx, monkeypatch):
+@pytest.mark.parametrize("unit", [False, True])
+def test_sppbmn_ttd_paket_banyak_halaman(dbx, monkeypatch, unit):
     import io
     import gerbang_media
     import routes.ttd as rt
@@ -1041,10 +1042,13 @@ def test_sppbmn_ttd_paket_banyak_halaman(dbx, monkeypatch):
 
     async def skenario():
         tambahan = [{"id": f"aset-{i}", "asset_name": f"Komputer nomor {i}",
-                     "asset_code": "3100102001", "NUP": str(i)} for i in range(2, 61)]
+                     "asset_code": "3100102001", "NUP": str(i)} for i in range(3 if unit else 2, 61)]
         await dbx.assets.insert_many(tambahan)
-        b = await _penunjukan(dbx, asset_ids=["aset-1"] + [t["id"] for t in tambahan],
-                              surat_pernyataan=False, nomor_sppbmn="")
+        ids = [f"aset-{i}" for i in range(1, 61)]
+        if unit:
+            b = await _kolektif(dbx, asset_ids=ids)
+        else:
+            b = await _penunjukan(dbx, asset_ids=ids, surat_pernyataan=False, nomor_sppbmn="")
         hasil = await _unwrap(rb.kirim_bast_ke_ttd)(b["id"], user=USER)
         return await dbx.signature_requests.find_one({"id": hasil["id"]})
 
@@ -1052,6 +1056,16 @@ def test_sppbmn_ttd_paket_banyak_halaman(dbx, monkeypatch):
     pdf = PdfReader(io.BytesIO(berkas["dok"]))
     aturan = sr["sppbmn"]
     assert aturan == sr["bast_otomasi_manifest"]["sppbmn"]
+    if unit:
+        peta = sr["halaman_sptj"]
+        assert peta == sr["bast_otomasi_manifest"]["halaman_sptj"]
+        assert aturan["bast"] == sr["halaman_bast_unit"] == sr["bast_otomasi_manifest"]["halaman_bast_unit"]
+        assert len(peta) == 3
+        assert min(peta.values()) > aturan["bast"] + 1
+        for signer in sr["signers"][2:]:
+            hal = peta[signer["signer_id"]]
+            assert signer["nama"] in pdf.pages[hal - 1].extract_text()
+            assert "Yang Menyatakan" in pdf.pages[hal - 1].extract_text()
     assert 1 < aturan["bast"] < aturan["awal"] < aturan["akhir"] == len(pdf.pages)
     assert "Ratna Pemilik Dokumen" in pdf.pages[aturan["bast"] - 1].extract_text()
     assert "SPPBMN" in pdf.pages[aturan["awal"] - 1].extract_text()
@@ -1332,7 +1346,6 @@ def test_wakil_lain_tetap_mengetahui_kpb(dbx):
     ({"pihak_pertama": None}, "harus berbeda"),
     ({"jenis": "penggunaan_melekat"}, "Operasional Unit"),
     ({"surat_pernyataan": True}, "Surat pernyataan"),
-    ({"sertakan_sppbmn": True}, "SPPBMN perorangan"),
 ])
 def test_batas_wakil_unit(dbx, ubah, galat):
     with pytest.raises(rb.HTTPException) as exc:
@@ -1359,6 +1372,7 @@ def test_wakil_unit_kpb_tetap_satu_ttd_setelah_pergantian(dbx):
 
 def test_salinan_unit_tanpa_lampiran_penunjukan_pribadi(dbx):
     b = _jalan(_unit(dbx))
+    _jalan(dbx.bast_serah_terima.update_one({"id": b["id"]}, {"$unset": {"versi_penugasan_unit": ""}}))
     opsi = _jalan(rb.opsi_pdf_bast(b["id"], _user=USER))
     assert opsi["kapasitas_penerima"] == "unit_kerja"
     assert opsi["alasan_sppbmn"]
@@ -1366,3 +1380,93 @@ def test_salinan_unit_tanpa_lampiran_penunjukan_pribadi(dbx):
         with pytest.raises(rb.HTTPException) as exc:
             _jalan(_unwrap(rb.bast_pdf)(b["id"], _user=USER, **{param: True}))
         assert exc.value.status_code == 422
+
+
+async def _kolektif(dbx, **ubah):
+    await dbx.assets.insert_one({"id": "aset-2", "asset_code": "3100102001", "NUP": "2",
+                                 "asset_name": "Laptop Kedua", "condition": "Baik"})
+    await dbx.pegawai.insert_many([
+        {"id": nama, "nama": nama, "nip": nip, "kode_satker": SATKER, "status": "aktif"}
+        for nama, nip in [("Candra", "101"), ("Dedi", "102"), ("Eka", "103")]])
+    data = dict(asset_ids=["aset-1", "aset-2"], sertakan_sppbmn=True, nomor_sppbmn="SP-UNIT-01",
+                surat_pernyataan=True, penyerah_atas_nama_kpb=True, penanggung_jawab_tambahan=[
+                    rb.PjTambahanIn(nama="Candra", nip="101", peran_unit="koordinator", cakupan_semua=True),
+                    rb.PjTambahanIn(nama="Dedi", nip="102", asset_ids=["aset-1"]),
+                    rb.PjTambahanIn(nama="Eka", nip="103", asset_ids=["aset-2"])])
+    return await _unit(dbx, **{**data, **ubah})
+
+
+@pytest.mark.parametrize("surat", [True, False])
+def test_paket_unit_per_nup_dan_halaman_ttd(dbx, surat):
+    import penugasan_unit as pu
+    import sppbmn
+    from ttd_lembar_pernyataan import terapkan_lembar_pernyataan
+    b = _jalan(_kolektif(dbx, sertakan_sppbmn=surat))
+    assert _jalan(rb.opsi_pdf_bast(b["id"], _user=USER))["sptj_unit_tersedia"]
+    tugas = pu.penyata(b)
+    assert [sorted(x["NUP"] for x in p["aset"]) for p in tugas] == [["1", "2"], ["1"], ["2"]]
+    assert {i["asset_id"]: i["penerima"]["nama"] for i in b["portal_otomasi"]["items"]} == {
+        "aset-1": "Dedi", "aset-2": "Eka"}
+    daftar = sppbmn.peserta(b, terapkan_lembar_pernyataan(_jalan(rb._penanda_tangan_bast(b, USER)), tugas), tugas)
+    assert [s["jumlah_ttd"] for s in daftar] == [1, 2 if surat else 1, 1, 1, 1]
+    for i, s in enumerate(daftar):
+        s["signer_id"] = str(i)
+    resp = _jalan(rb.bast_pdf(b["id"], _user=SUPER))
+    teks = " ".join(_teks_pdf(resp).split())
+    assert "Mengetahui" not in teks
+    assert teks.count("SURAT PERNYATAAN TANGGUNG JAWAB") == 3
+    assert "KOORDINASI PENGGUNAAN BMN" in teks
+    assert teks.count("PENGGUNAAN OPERASIONAL BMN") == 2
+    assert len(resp.halaman_sptj) == 3
+    peta = pu.peta_ttd(b, daftar, resp.halaman_sptj, resp.awal_sppbmn or 99)
+    pu.cek_posisi(peta, daftar[2], {"halaman": peta["2"]}, [], resp.halaman_kpb)
+    pu.cek_posisi(peta, daftar[0], {"halaman": resp.halaman_kpb}, [], resp.halaman_kpb)
+    with pytest.raises(rb.HTTPException):
+        pu.cek_posisi(peta, daftar[0], {"halaman": resp.halaman_kpb + 1}, [], resp.halaman_kpb)
+    with pytest.raises(rb.HTTPException):
+        pu.cek_posisi(peta, daftar[3], {"halaman": peta["2"]}, [])
+    if surat:
+        assert "menunjuk Direktorat Pengembangan Ekosistem Digital" in teks
+        assert "SP-UNIT-01" in teks
+        assert resp.halaman_kpb < peta["2"] < peta["4"] < resp.awal_sppbmn
+        assert sppbmn.aturan_ttd(b["sppbmn"], daftar, resp.awal_sppbmn,
+                                 resp.awal_sppbmn, resp.halaman_kpb)["kpb_id"] == "1"
+
+
+@pytest.mark.parametrize("tugas, galat", [
+    ([("Dedi", "102", [])], "cakupan NUP"),
+    ([("Dedi", "102", ["aset-1"]), ("Dedi", "102", ["aset-2"])], "Gabungkan cakupan"),
+    ([("Orang lain", "999999", ["aset-1"])], "satker"),
+    ([("Dedi", "102", ["aset-3"])], "tidak termasuk"),
+    ([("Dedi", "102", ["aset-1"]), ("Eka", "103", ["aset-1"])], "dua penanggung jawab"),
+])
+def test_tolak_pembagian_unit(dbx, tugas, galat):
+    with pytest.raises(rb.HTTPException) as exc:
+        _jalan(_kolektif(dbx, penanggung_jawab_tambahan=[
+            rb.PjTambahanIn(nama=nama, nip=nip, asset_ids=ids) for nama, nip, ids in tugas]))
+    assert galat in exc.value.detail
+
+
+def test_koordinasi_saja_tidak_memberi_penguasaan(dbx):
+    b = _jalan(_kolektif(dbx, penanggung_jawab_tambahan=[
+        rb.PjTambahanIn(nama="Candra", nip="101", peran_unit="koordinator", asset_ids=["aset-2"])]))
+    assert all(i["aksi"] == "unit" for i in b["portal_otomasi"]["items"])
+
+
+def test_salinan_unit_dengan_lampiran_draf_tidak_mengubah_asli(dbx):
+    b = _jalan(_kolektif(dbx, sertakan_sppbmn=False, surat_pernyataan=False))
+    salinan = _jalan(rb.bast_pdf(b["id"], sertakan_sppbmn=True, surat_pernyataan=True, _user=USER))
+    teks = " ".join(_teks_pdf(salinan).split())
+    assert "menunjuk Direktorat" in teks and "DRAF" in teks
+    assert len(salinan.halaman_sptj) == 3
+    asli = _jalan(rb.bast_pdf(b["id"], _user=USER))
+    assert not asli.halaman_sptj and not asli.awal_sppbmn
+
+
+def test_wakil_bukan_kpb_dan_koordinator_terpisah(dbx):
+    _jalan(dbx.pegawai.insert_one({"id": "p9", "nama": "Sari", "nip": "222", "kode_satker": SATKER}))
+    b = _jalan(_kolektif(dbx, pihak_kedua=rb.PihakIn(nama="Sari", nip="222", jabatan="Direktur")))
+    resp = _jalan(rb.bast_pdf(b["id"], _user=USER))
+    assert "Mengetahui" in _teks_pdf(resp)
+    assert resp.halaman_kpb < min(resp.halaman_sptj)
+    assert len(_jalan(rb._penanda_tangan_bast(b, USER))) == 3
