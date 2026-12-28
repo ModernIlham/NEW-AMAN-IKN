@@ -42,6 +42,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
 import sppbmn
+import penugasan_unit
 
 from bast_pasal import validate_pj_tambahan
 import kebijakan_penerima as kp
@@ -152,6 +153,8 @@ class PjTambahanIn(BaseModel):
     # bebas: divalidasi harus termasuk aset yang diserahterimakan, dan satu
     # aset hanya boleh melekat pada satu orang.
     asset_ids: List[str] = []
+    peran_unit: Literal["operasional", "koordinator"] = "operasional"
+    cakupan_semua: bool = False
 
 
 class AlmarhumIn(BaseModel):
@@ -341,8 +344,6 @@ async def _validasi_penerima_internal(payload, penyerah, kpb, satker, tanggal):
     unit = " ".join(payload.unit_kerja_penerima.split())
     if not unit or p2.nip in ("", "-") or not p2.jabatan.strip():
         raise HTTPException(400, "Lengkapi unit kerja, nomor identitas, dan jabatan wakil unit.")
-    if payload.surat_pernyataan:
-        raise HTTPException(400, "Surat pernyataan perorangan tidak berlaku untuk penerimaan unit.")
     if not satker or kpb.get("nip") in (None, "", "-") or kpb.get("nama") in (None, "", "-"):
         raise HTTPException(400, "Lengkapi identitas KPB satker pada tanggal BAST.")
     peg = await db.pegawai.find_one({"kode_satker": satker, "nip": p2.nip})
@@ -350,7 +351,7 @@ async def _validasi_penerima_internal(payload, penyerah, kpb, satker, tanggal):
         raise HTTPException(400, "Identitas wakil unit tidak sesuai Master Pegawai satker dokumen.")
     if rangkap:
         # Gunakan jabatan struktural, bukan kapasitas penandatangan kop KPB.
-        p2.nama = kpb["nama"]
+        p2.nama, p2.nip = kpb["nama"], kpb["nip"]
         jabatan = kpb.get("jabatan_dasar") or ""
         if jabatan and jabatan.casefold() != "kuasa pengguna barang":
             p2.jabatan = jabatan
@@ -376,7 +377,8 @@ async def _validasi_penerima_internal(payload, penyerah, kpb, satker, tanggal):
         from pejabat_utils import jabatan_kapasitas_kpb
         penyerah.update(nama=kpb["nama"], jabatan=jabatan_kapasitas_kpb(kpb))
         payload.penyerah_atas_nama_kpb = False
-    return {"unit_kerja_penerima": unit, "penerima_merangkap_kpb": rangkap}
+    await penugasan_unit.siapkan(db, payload, satker, kpb, penyerah)
+    return {"unit_kerja_penerima": unit, "penerima_merangkap_kpb": rangkap, "versi_penugasan_unit": 1}
 
 
 async def _penanda_tangan_bast(b: dict, user: dict) -> list:
@@ -459,13 +461,7 @@ async def kirim_bast_ke_ttd(bast_id: str, payload: KirimTtdIn | None = None,
     # Jumlahnya diturunkan dari `daftar_penyata`, fungsi YANG SAMA yang
     # dipakai `bast_pdf` mencetak lembarnya; menghitung sendiri di sini akan
     # melahirkan dua pendapat tentang "berapa lembar".
-    _penyata = []
-    if b.get("surat_pernyataan"):
-        from bast_pasal import daftar_penyata
-        _penyata = daftar_penyata(
-            str(b.get("jenis") or ""), b.get("pihak_kedua") or {},
-            b.get("pihak_pertama") or {},
-            b.get("penanggung_jawab_tambahan"), b.get("aset"))
+    _penyata = penugasan_unit.penyata(b) if b.get("surat_pernyataan") else []
     from ttd_lembar_pernyataan import terapkan_lembar_pernyataan
     dasar = terapkan_lembar_pernyataan(await _penanda_tangan_bast(b, user), _penyata)
     signers = [SignerIn(**s) for s in sppbmn.peserta(b, dasar, _penyata)]
@@ -484,7 +480,7 @@ async def kirim_bast_ke_ttd(bast_id: str, payload: KirimTtdIn | None = None,
     # buat_permintaan mengembalikan {id, judul, mode, links:[...]} + mencatat audit.
     # Untuk operator lintas satker, ikat permintaan ke satker dokumen
     # yang sudah lolos pengecekan akses, termasuk saat memeriksa manifest.
-    penerbit = {**user, "kode_satker": b["kode_satker"]} if b.get("sppbmn") else user
+    penerbit = {**user, "kode_satker": b["kode_satker"]} if b.get("sppbmn") or b.get("versi_penugasan_unit") else user
     hasil = await buat_permintaan(payload=payload, user=penerbit)
 
     # LAMPIRKAN PDF BAST-nya (pola sama dengan LPB): tanpa ini penanda tangan
@@ -508,8 +504,14 @@ async def kirim_bast_ke_ttd(bast_id: str, payload: KirimTtdIn | None = None,
         _fid, _ = await _tulis(_data, nama=_nama, content_type="application/pdf",
                                metadata={"kind": "bast", "bast_id": bast_id})
         lampiran = {"dok_file_id": str(_fid), "dok_nama": _nama, "dok_halaman": _n_hal}
-        if b.get("sppbmn"):
+        if b.get("sppbmn") or _resp.halaman_sptj:
             sr = await db.signature_requests.find_one({"id": hasil["id"]}, {"signers": 1})
+        if b.get("versi_penugasan_unit") and not b.get("saksi") and (b.get("sppbmn") or _resp.halaman_sptj):
+            lampiran["halaman_bast_unit"] = _resp.halaman_kpb
+        if _resp.halaman_sptj:
+            lampiran["halaman_sptj"] = penugasan_unit.peta_ttd(
+                b, sr["signers"], _resp.halaman_sptj, _resp.awal_sppbmn or _n_hal + 1)
+        if b.get("sppbmn"):
             lampiran["sppbmn"] = sppbmn.aturan_ttd(
                 b["sppbmn"], sr["signers"], _resp.awal_sppbmn, _n_hal, _resp.halaman_kpb)
         await db.signature_requests.update_one({"id": hasil["id"]}, {"$set": lampiran})
@@ -692,8 +694,15 @@ async def buat_bast(payload: BastIn, request: Request = None,
          "version": 1, "bast_terakhir": 1, "amanah_bast": 1,
          "photos": 1, "photo_gridfs_ids": 1, "thumbnail_index": 1},
     ).to_list(500)
+    wakil = payload.kapasitas_penerima == "unit_kerja"
+    if not wakil and any(p.peran_unit == "koordinator" or p.cakupan_semua
+                         for p in payload.penanggung_jawab_tambahan or []):
+        raise HTTPException(400, "Koordinator hanya untuk penerimaan unit kerja.")
+    if wakil and payload.revisi_mode == "mencabut" and payload.surat_pernyataan:
+        raise HTTPException(400, "Pencabutan tidak menerbitkan SPTJ baru.")
+    abaikan_peran = set() if wakil else {"peran_unit", "cakupan_semua"}
     _galat_pj = validate_pj_tambahan(
-        [p.model_dump() for p in (payload.penanggung_jawab_tambahan or [])],
+        [p.model_dump(exclude=abaikan_peran) for p in (payload.penanggung_jawab_tambahan or [])],
         payload.asset_ids)
     if _galat_pj:
         raise HTTPException(status_code=400, detail="; ".join(_galat_pj))
@@ -702,6 +711,10 @@ async def buat_bast(payload: BastIn, request: Request = None,
                             detail="Sebagian aset tidak ditemukan/terhapus")
     for a in aset:
         await pastikan_akses_aset(user, a)
+    if wakil and payload.penanggung_jawab_tambahan and payload.revisi_mode != "mencabut":
+        if any(not str(a.get("asset_code") or "").strip() or not str(a.get("NUP") or "").strip()
+               for a in aset):
+            raise HTTPException(400, "Lengkapi kode barang dan NUP sebelum membagi tugas unit.")
     _gerbang_pinjaman(payload.jenis, aset, sumber_revisi)
 
     # Stempel efektif SATU kali untuk BAST + surat booking + default pihak
@@ -716,8 +729,6 @@ async def buat_bast(payload: BastIn, request: Request = None,
     settings = await pengaturan_kop(kode_satker=ks_efektif) or {}
     now = datetime.now(timezone.utc)
     tanggal = str(payload.tanggal or "").strip()[:10] or now.date().isoformat()
-    if payload.kapasitas_penerima == "unit_kerja" and payload.sertakan_sppbmn:
-        raise HTTPException(400, "SPPBMN perorangan tidak berlaku untuk penerimaan unit.")
     surat_penunjukan = (await sppbmn.siapkan(db, payload, ks_efektif, tanggal, aset)
                         if payload.sertakan_sppbmn else None)
     kpb = (surat_penunjukan["kpb"] if surat_penunjukan else
@@ -861,7 +872,7 @@ async def buat_bast(payload: BastIn, request: Request = None,
         "jangka_dari": str(payload.jangka_dari or "").strip()[:10],
         "jangka_sampai": str(payload.jangka_sampai or "").strip()[:10],
         "penanggung_jawab_tambahan": [
-            await _bekukan_kelompok(lingkup_pegawai, p.model_dump())
+            await _bekukan_kelompok(lingkup_pegawai, p.model_dump(exclude=abaikan_peran))
             for p in (payload.penanggung_jawab_tambahan or [])
             if str(p.nama or "").strip()],
         # Pilihan lampiran DIBEKUKAN pada dokumen, bukan dibaca dari kebijakan
@@ -1358,12 +1369,17 @@ def _status_salinan_bast(b):
     return ""
 
 
+def _boleh_sptj_unit(b):
+    return bool(b.get("versi_penugasan_unit") and b.get("penanggung_jawab_tambahan")
+                and b.get("revisi_mode") != "mencabut")
+
+
 def _alasan_sppbmn(b):
     """Arsip yang sudah ada tetap dapat dicetak, termasuk pada BAST lama."""
     if b.get("sppbmn"):
         return ""
-    if b.get("kapasitas_penerima") == "unit_kerja":
-        return "SPPBMN perorangan tidak berlaku untuk penerimaan unit."
+    if b.get("kapasitas_penerima") == "unit_kerja" and not b.get("versi_penugasan_unit"):
+        return "BAST lama belum memuat pembagian peran unit. Gunakan revisi untuk penunjukan baru."
     if b.get("jenis") not in sppbmn.JENIS:
         return "Hanya untuk penyerahan perorangan atau operasional."
     if b.get("direvisi_oleh") or b.get("revisi_mode") == "mencabut":
@@ -1381,6 +1397,8 @@ async def _draf_sppbmn(b):
     try:
         payload = BastIn(
             jenis=b["jenis"], asset_ids=b.get("asset_ids") or [],
+            kapasitas_penerima=b.get("kapasitas_penerima", "perorangan"),
+            unit_kerja_penerima=b.get("unit_kerja_penerima", ""),
             pihak_pertama=b.get("pihak_pertama"), pihak_kedua=b["pihak_kedua"],
             penyerah_atas_nama_kpb=b.get("penyerah_atas_nama_kpb", False),
             penanggung_jawab_tambahan=b.get("penanggung_jawab_tambahan"),
@@ -1400,6 +1418,7 @@ async def opsi_pdf_bast(bast_id: str, _user: dict = Depends(require_user)):
     """Pilihan awal salinan mengikuti dokumen, termasuk kebijakan satker untuk BAST lama."""
     b, settings = await _sumber_pdf_bast(bast_id, _user, {
         "kode_satker": 1, "nomor": 1, "tanggal": 1, "jenis": 1, "asset_ids": 1,
+        "versi_penugasan_unit": 1, "penanggung_jawab_tambahan.peran_unit": 1,
         "kapasitas_penerima": 1, "pihak_kedua.nama": 1, "sertakan_foto": 1, "surat_pernyataan": 1,
         "sppbmn": 1, "tampilkan_nilai": 1, "direvisi_oleh": 1, "tt_dicabut": 1,
         "direvisi_mode": 1, "revisi_mode": 1, "bukti.file_id": 1,
@@ -1411,6 +1430,7 @@ async def opsi_pdf_bast(bast_id: str, _user: dict = Depends(require_user)):
         "jenis": b.get("jenis"), "peringatan": _status_salinan_bast(b),
         "kapasitas_penerima": b.get("kapasitas_penerima", "perorangan"),
         "alasan_sppbmn": _alasan_sppbmn(b),
+        "sptj_unit_tersedia": _boleh_sptj_unit(b),
         "sertakan_sppbmn": bool(b.get("sppbmn")), "sertakan_foto": bool(b.get("sertakan_foto")),
         "surat_pernyataan": bool(b.get("surat_pernyataan")),
         "tampilkan_nilai": _nilai_pdf_bast(b, settings),
@@ -1443,8 +1463,8 @@ async def bast_pdf(bast_id: str, nilai: str = "",
 
     b, settings = await _sumber_pdf_bast(bast_id, _user, _PROJ)
     tampil_nilai = _nilai_pdf_bast(b, settings, nilai)
-    if b.get("kapasitas_penerima") == "unit_kerja" and surat_pernyataan:
-        raise HTTPException(422, "Surat pernyataan perorangan tidak berlaku untuk penerimaan unit.")
+    if b.get("kapasitas_penerima") == "unit_kerja" and surat_pernyataan and not _boleh_sptj_unit(b):
+        raise HTTPException(422, "SPTJ memerlukan penugasan unit yang berlaku.")
     draf_sppbmn = bool(sertakan_sppbmn and not b.get("sppbmn"))
     surat_penunjukan = await _draf_sppbmn(b) if draf_sppbmn else b.get("sppbmn")
     cetak_sppbmn = bool(surat_penunjukan) and sertakan_sppbmn is not False
@@ -1762,7 +1782,7 @@ async def bast_pdf(bast_id: str, nilai: str = "",
     from reportlab.platypus import KeepTogether
     nomor_pasal = 2
 
-    def pasal(judul, isi_list, tambahan=None):
+    def pasal(judul, isi_list, tambahan=None, *, satu_blok=False):
         """`tambahan`: flowable yang IKUT ke dalam KeepTogether pasal ini.
 
         Ikut, bukan ditempel sesudahnya — tabel yang terpisah dari pasalnya
@@ -1778,9 +1798,8 @@ async def bast_pdf(bast_id: str, nilai: str = "",
         # muat di sisa halaman melompat utuh ke halaman berikutnya dan
         # meninggalkan ruang kosong sebesar apa pun sisa itu. Pada naskah yang
         # dibatasi dua halaman, ruang terbuang itulah yang lebih dulu habis.
-        el.append(KeepTogether(
-            [Paragraph(f"<b>PASAL {nomor_pasal} — {judul}</b>", lbl_pasal)]
-            + butir[:1]))
+        awal = [Paragraph(f"<b>PASAL {nomor_pasal} — {judul}</b>", lbl_pasal), *butir[:1]]
+        el.extend(awal if satu_blok else [KeepTogether(awal)])
         el.extend(butir[1:])
         el.extend(tambahan or [])
         nomor_pasal += 1
@@ -1825,7 +1844,11 @@ async def bast_pdf(bast_id: str, nilai: str = "",
                 "BMN tetap tercatat pada satuan kerja yang sama tanpa pengalihan penggunaan "
                 "antar-Kuasa Pengguna Barang. Kewenangan dan tanggung jawab KPB tetap melekat.",
             ]
-            if _pj_baris:
+            if b.get("versi_penugasan_unit") and _pj_baris:
+                tj.append("Pembagian tugas mengacu pada nomor urut BMN pada Pasal 1. Koordinator "
+                          "memantau penggunaan bersama tanpa otomatis menjadi pemegang fisik. "
+                          "BMN tanpa PJ operasional tetap menjadi tanggung jawab unit.")
+            elif _pj_baris:
                 tj.append("Penanggung jawab operasional tercantum dalam tabel berikut."
                           + (" Nomor BMN mengacu pada Pasal 1." if _ada_bmn else ""))
         else:
@@ -1901,13 +1924,17 @@ async def bast_pdf(bast_id: str, nilai: str = "",
         if _ada_bmn:
             _kepala_pj.append("No. BMN")
             _lebar_pj = [16, 80, 104, 152, 48]
+            if b.get("versi_penugasan_unit"):
+                _kepala_pj = ["No.", "Nama dan peran", "No. Identitas", "Unit/Tempat/Tugas", "No. urut Pasal 1"]
+                _lebar_pj = [24, 100, 104, 120, 52]
         _data_pj = [[Paragraph(h, st_pj_h) for h in _kepala_pj]]
         for r in _pj_baris:
             baris_pj = [
                 Paragraph(str(r["no"]), st_pj_c),
-                Paragraph(_esc(r["nama"]), st_pj),
+                Paragraph(_esc(r["nama"]) + ("<br/>" + penugasan_unit.PERAN[r["peran_unit"]]
+                                             if r.get("peran_unit") else ""), st_pj),
                 Paragraph(_esc(_nib(r["nip"]) or r["nip"]), st_pj_c),
-                Paragraph(_esc(label_unit(r)), st_pj),
+                Paragraph(_esc(unit if r.get("peran_unit") and label_unit(r) == "-" else label_unit(r)), st_pj),
             ]
             if _ada_bmn:
                 baris_pj.append(Paragraph(
@@ -2001,13 +2028,14 @@ async def bast_pdf(bast_id: str, nilai: str = "",
         butir = [_esc(ln.strip())
                  for ln in str(b["keterangan"]).splitlines() if ln.strip()]
         pasal("KETENTUAN TAMBAHAN", butir or [_esc(str(b["keterangan"]))])
+    kolektif = bool(b.get("versi_penugasan_unit"))
     awal_penutup = len(el)
     pasal("PENUTUP", [
         "Demikian Berita Acara ini dibuat dengan sebenarnya dalam rangkap "
         "2 (dua) yang masing-masing mempunyai kekuatan hukum sama; apabila "
         "di kemudian hari terdapat kekeliruan akan diperbaiki sebagaimana "
         "mestinya.",
-    ])
+    ], satu_blok=kolektif)
 
     el.append(Spacer(1, 1.5 * rl_mm))
     # KPB yang menerima sebagai wakil unit hanya menandatangani PIHAK KEDUA.
@@ -2046,7 +2074,7 @@ async def bast_pdf(bast_id: str, nilai: str = "",
     from pegawai_utils import baris_identitas_ttd
     from shared_utils import status_kepegawaian_by_nip
     halaman_sppbmn = {}
-    penanda_kpb = [sppbmn.penanda(halaman_sppbmn, "bast")] if cetak_sppbmn else []
+    penanda_kpb = [sppbmn.penanda(halaman_sppbmn, "bast")] if cetak_sppbmn or (kolektif and cetak_surat) else []
     el.extend(_signature_block([
         {'header': 'PIHAK KEDUA,',
          'role': (f"Yang Menerima untuk {_esc(unit)},<br/>{_esc(p2['jabatan'])}," if unit else
@@ -2063,7 +2091,7 @@ async def bast_pdf(bast_id: str, nilai: str = "",
          'after': baris_identitas_ttd(
              p1.get("nip"), await status_kepegawaian_by_nip(p1.get("nip")))},
     ] + signers_mengetahui, doc.width, celah_mm=_CELAH_TTD_BAST,
-        jarak_baris_mm=_JARAK_BARIS_TTD_BAST, pengantar=penanda_kpb))
+        jarak_baris_mm=_JARAK_BARIS_TTD_BAST, pengantar=penanda_kpb, satu_blok=kolektif))
     if unit:
         # Jangan biarkan halaman tanda tangan terlepas dari isi berita acara.
         el[awal_penutup:] = [KeepTogether(el[awal_penutup:])]
@@ -2100,16 +2128,17 @@ async def bast_pdf(bast_id: str, nilai: str = "",
     # lima penanggung jawab, tanpa lembar tersendiri empat di antaranya tak
     # pernah membubuhkan tanda tangan apa pun pada dokumen yang membebani
     # mereka.
+    halaman_sptj = {}
     if cetak_surat:
-        from bast_pasal import butir_pernyataan, daftar_penyata
+        from bast_pasal import butir_pernyataan
         _nomor_ba = str(b.get("nomor") or "").strip() or "…………"
         _tgl_ba = _fmt_tanggal_id(b.get("tanggal")) or "…………"
-        for _pen in daftar_penyata(jenis, p2, p1,
-                                   b.get("penanggung_jawab_tambahan"),
-                                   b.get("aset")):
+        for idx, _pen in enumerate(penugasan_unit.penyata(b)):
             el.append(PageBreak())
+            koordinator = _pen["peran"] == "koordinator"
+            topik = ("KOORDINASI PENGGUNAAN BMN" if koordinator else "PENGGUNAAN OPERASIONAL BMN")
             el.extend(_title_block("SURAT PERNYATAAN TANGGUNG JAWAB\n"
-                                   "BARANG MILIK NEGARA",
+                                   + (topik if unit else "BARANG MILIK NEGARA"),
                                    subjudul="DRAF — Belum ditandatangani" if draf_pernyataan else None))
             el.append(Paragraph("Yang bertanda tangan di bawah ini:", isi))
             _baris_id = [("Nama", _pen["nama"] or "…………………………")]
@@ -2118,15 +2147,22 @@ async def bast_pdf(bast_id: str, nilai: str = "",
                 # Blok identitas: label = jenis nomornya, bukan label gabungan NIP/NIK.
                 _baris_id.append((_lic(_pen["nip"]), _pen["nip"]))
             if _pen["jabatan"]:
-                _baris_id.append(("Jabatan", _pen["jabatan"]))
+                _baris_id.append(("Peran" if unit else "Jabatan", _pen["jabatan"]))
             if _pen["unit"]:
                 _baris_id.append(("Unit/Tempat Tugas", _pen["unit"]))
             el.append(_identity_table(_baris_id))
             el.append(Spacer(1, 2 * rl_mm))
-            el.append(Paragraph(
-                "dengan ini menyatakan dengan sesungguhnya bahwa:", isi))
-            for _i, _t in enumerate(butir_pernyataan(_pen["peran"],
-                                                     _pen["unit"]), 1):
+            if unit:
+                dasar = "BAST Nomor " + _esc(_nomor_ba)
+                if b.get("sppbmn"):
+                    no = b["sppbmn"].get("nomor")
+                    dasar += " dan SPPBMN " + ("Nomor " + _esc(no) if no else "terlampir")
+                el.append(Paragraph(f"Berdasarkan {dasar}, saya menyatakan hal-hal berikut.", isi))
+                butir_sptj = penugasan_unit.isi_pernyataan(_pen["peran"])
+            else:
+                el.append(Paragraph("dengan ini menyatakan dengan sesungguhnya bahwa:", isi))
+                butir_sptj = butir_pernyataan(_pen["peran"], _pen["unit"])
+            for _i, _t in enumerate(butir_sptj, 1):
                 el.append(Paragraph(f"({_i}) {_esc(_t)}", isi))
             el.append(Spacer(1, 2 * rl_mm))
             # Daftar BMN dibangun pembangun YANG SAMA dengan tabel Pasal 1 —
@@ -2135,8 +2171,8 @@ async def bast_pdf(bast_id: str, nilai: str = "",
             # tercantum pada Berita Acaranya.
             if _pen["aset"]:
                 el.append(Paragraph(
-                    "<b>Daftar Barang Milik Negara yang menjadi tanggung "
-                    "jawab saya:</b>", isi))
+                    "<b>Daftar BMN dalam cakupan koordinasi saya</b>" if koordinator else
+                    "<b>Daftar Barang Milik Negara yang menjadi tanggung jawab saya:</b>", isi))
                 _t_pen, _ = await _tabel_objek(_pen["aset"])
                 el.append(_t_pen)
             else:
@@ -2162,7 +2198,8 @@ async def bast_pdf(bast_id: str, nilai: str = "",
                      _pen["nip"],
                      await status_kepegawaian_by_nip(_pen["nip"]))},
             ], doc.width, celah_mm=_CELAH_TTD_BAST,
-                jarak_baris_mm=_JARAK_BARIS_TTD_BAST))
+                jarak_baris_mm=_JARAK_BARIS_TTD_BAST,
+                pengantar=[sppbmn.penanda(halaman_sptj, idx)] if unit else []))
             el.append(Paragraph(
                 "<i>Ditandatangani di atas meterai sesuai ketentuan peraturan "
                 "perundang-undangan apabila dipersyaratkan.</i>", ket))
@@ -2367,7 +2404,7 @@ async def bast_pdf(bast_id: str, nilai: str = "",
         draf = [nama for nama, baru in (("SPPBMN", draf_sppbmn), ("SPTJ", draf_pernyataan)) if baru]
         if draf:
             label += " — DRAF " + " / ".join(draf)
-    footer = _page_footer_factory(f"{label} — {judul_jenis[:60]}")
+    footer = _page_footer_factory(f"{label} — Penempatan BMN pada unit kerja" if kolektif else f"{label} — {judul_jenis[:60]}")
     await asyncio.to_thread(doc.build, el, onFirstPage=footer,
                             onLaterPages=footer)
     buffer.seek(0)
@@ -2376,6 +2413,7 @@ async def bast_pdf(bast_id: str, nilai: str = "",
     respons = StreamingResponse(buffer, media_type="application/pdf",
                              headers={"Content-Disposition":
                                       f'{disposisi}; filename="{nama}_{bast_id[:8]}.pdf"'})
+    respons.halaman_sptj = [halaman_sptj[i] for i in range(len(halaman_sptj))]
     respons.halaman_kpb = halaman_sppbmn.get("bast")
     respons.awal_sppbmn = halaman_sppbmn.get("awal")
     return respons

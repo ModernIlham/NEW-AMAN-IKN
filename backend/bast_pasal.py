@@ -306,6 +306,7 @@ def baris_pj_tambahan(pj_list, aset) -> list:
             continue
         keluar.append({
             "no": len(keluar) + 1,
+            **({"peran_unit": p["peran_unit"]} if p.get("peran_unit") else {}),
             "nama": nama,
             "nip": str(p.get("nip") or "").strip() or "-",
             "unit": str(p.get("unit_tempat_tugas") or "").strip() or "-",
@@ -408,12 +409,13 @@ def validate_pj_tambahan(pj_list, asset_ids) -> list:
                 errors.append(f"BMN yang dilekatkan pada {nama} tidak termasuk "
                               "aset yang diserahterimakan")
                 break
+        if p.get("peran_unit") == "koordinator":
+            continue
         for x in ids:
-            if x in pemilik and pemilik[x] != nama:
+            if x in pemilik and (p.get("peran_unit") or pemilik[x] != nama):
                 errors.append(f"Satu BMN dilekatkan pada dua penanggung jawab "
                               f"({pemilik[x]} dan {nama})")
                 break
-        for x in ids:
             pemilik.setdefault(x, nama)
     return errors
 

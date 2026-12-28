@@ -75,9 +75,11 @@ async def siapkan_otomasi_bast(database, bast, assets):
     pjs = bast.get("penanggung_jawab_tambahan") or []
     unit = (teks(bast.get("unit_kerja_penerima")) if jenis == "operasional_unit"
             and bast.get("kapasitas_penerima") == "unit_kerja" else "")
+    if unit:
+        pjs = [p for p in pjs if p.get("peran_unit") != "koordinator"]
     resolved = {}
     if aksi == "serah" and bast.get("sppbmn"):
-        orang = [p2, *pjs]
+        orang = pjs if unit else [p2, *pjs]
         master = await pegawai_satker(database, kode, orang)
         resolved = {id(p): hasil for p, hasil in zip(orang, master, strict=True)}
     elif aksi == "serah":

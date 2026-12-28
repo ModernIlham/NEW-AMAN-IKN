@@ -93,6 +93,7 @@ export default function PilihanPdfBast({ url, opsi, onClose }) {
             </p>
             <LampiranBast
               isSalinan
+              sptjUnit={opsi.sptj_unit_tersedia}
               wakilUnit={opsi.kapasitas_penerima === "unit_kerja"}
               alasanSppbmn={opsi[ALASAN]}
               isDrafPernyataan={opsi[SURAT] === false}
@@ -154,6 +155,8 @@ PilihanPdfBast.propTypes = {
       nomor: PropTypes.string,
       tanggal: PropTypes.string,
       jenis: PropTypes.string,
+      sptj_unit_tersedia: PropTypes.bool,
+      kapasitas_penerima: PropTypes.string,
       penerima: PropTypes.string,
       jumlah: PropTypes.number,
       peringatan: PropTypes.string,

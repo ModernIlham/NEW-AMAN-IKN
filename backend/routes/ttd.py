@@ -2363,6 +2363,8 @@ async def info_tandatangan(sr_id: str, tok: dict = Depends(require_sign_token)):
             "ada_dokumen": bool(str(sr.get("dok_file_id") or "").strip()),
             "dok_nama": sr.get("dok_nama", ""),
             "jumlah_halaman": int(sr.get("dok_halaman") or 0),
+            "halaman_bast_unit": sr.get("halaman_bast_unit"),
+            "halaman_sptj": (sr.get("halaman_sptj") or {}).get(sg["signer_id"]),
             **({"sppbmn": {"awal": sr["sppbmn"]["awal"], "akhir": sr["sppbmn"]["akhir"],
                            "bast": sr["sppbmn"]["bast"],
                            "untuk_kpb": sr["sppbmn"]["kpb_id"] == sg["signer_id"]}}
@@ -2405,6 +2407,15 @@ async def kirim_tandatangan(sr_id: str, payload: SpesimenIn, request: Request,
     posisi_ttd = _posisi_bersih(payload.posisi, _maks_hal)
     posisi_lain = _posisi_bersih_banyak(payload.posisi_lain, _maks_hal)
     manifest = sr.get("bast_otomasi_manifest") or {}
+    if any(sr.get(k) or manifest.get(k) for k in ("halaman_sptj", "halaman_bast_unit")):
+        from penugasan_unit import cek_posisi as cek_unit
+        from portal_bast_validitas import _identitas_signer
+        if (sr.get("halaman_sptj") != manifest.get("halaman_sptj")
+                or sr.get("halaman_bast_unit") != manifest.get("halaman_bast_unit")
+                or sr.get("dok_file_id") != manifest.get("dok_file_id")
+                or {**_identitas_signer(sg), "jumlah_ttd": sg.get("jumlah_ttd")} not in manifest.get("wajib", [])):
+            raise HTTPException(409, "Periksa dokumen, penanda tangan, dan halaman BAST unit.")
+        cek_unit(sr.get("halaman_sptj") or {}, sg, posisi_ttd, posisi_lain, sr.get("halaman_bast_unit"))
     if sr.get("sppbmn") or manifest.get("sppbmn"):
         from sppbmn import cek_posisi
         if (sr.get("sppbmn") != manifest.get("sppbmn")

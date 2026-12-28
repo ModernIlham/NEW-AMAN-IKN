@@ -380,7 +380,7 @@ test("wakil unit memakai operasional unit tanpa surat pribadi dan mengirim nama 
   fireEvent.click(screen.getByRole("radio", { name: "Mewakili unit kerja" }));
   expect(screen.getByTestId("bast-jenis")).toHaveValue("operasional_unit");
   expect(screen.queryByTestId("bast-surat-pernyataan")).not.toBeInTheDocument();
-  expect(screen.queryByTestId("bast-sppbmn")).not.toBeInTheDocument();
+  expect(screen.getByTestId("bast-sppbmn")).toBeChecked();
   expect(screen.getByTestId("bast-penerapan-final")).toHaveTextContent("atas nama unit");
   fireEvent.click(screen.getByTestId("bast-penerima-pegawai"));
   fireEvent.click(await screen.findByTestId("bast-penerima-pegawai-option-p1"));
@@ -390,7 +390,7 @@ test("wakil unit memakai operasional unit tanpa surat pribadi dan mengirim nama 
   fireEvent.click(screen.getByTestId("bast-simpan"));
   await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/bast$/),
     expect.objectContaining({ kapasitas_penerima: "unit_kerja", unit_kerja_penerima: "Direktorat X",
-      jenis: "operasional_unit", surat_pernyataan: false, pihak_kedua: expect.objectContaining({ nip: "111" }) }),
+      jenis: "operasional_unit", sertakan_sppbmn: true, surat_pernyataan: false, pihak_kedua: expect.objectContaining({ nip: "111" }) }),
     expect.anything()));
 });
 
@@ -424,10 +424,43 @@ test("KPB dipilih sebagai wakil dengan penyerah lain", async () => {
   fireEvent.click(await screen.findByText("Pilih Budi (KPB) sebagai wakil unit"));
   expect(screen.getByTestId("bast-penerima-nip")).toHaveValue("111");
   fireEvent.change(screen.getByTestId("bast-penyerah"), { target: { value: "p" } });
-  expect(screen.getByText(/KPB menandatangani sekali/)).toBeInTheDocument();
+  expect(screen.getByText(/KPB menandatangani BAST sekali/)).toBeInTheDocument();
   fireEvent.click(screen.getByTestId("bast-simpan"));
   await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/bast$/),
     expect.objectContaining({ kapasitas_penerima: "unit_kerja", penyerah_atas_nama_kpb: true,
       pihak_pertama: expect.objectContaining({ nip: "222" }), pihak_kedua: expect.objectContaining({ nip: "111" }) }),
     expect.anything()));
+});
+
+test("satu NUP dapat dikoordinasikan dan dipegang oleh dua petugas berbeda", async () => {
+  const biasa = axios.get.getMockImplementation();
+  axios.get.mockImplementation(url => url.endsWith("/pegawai")
+    ? Promise.resolve({ data: { items: [...pegawai, { id: "p3", nama: "Candra", nip: "333" },
+      { id: "p4", nama: "Dedi", nip: "444" }] } }) : biasa(url));
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-buat-bast"));
+  fireEvent.click(await screen.findByRole("radio", { name: "Mewakili unit kerja" }));
+  fireEvent.change(screen.getByLabelText(/Unit kerja penerima/), { target: { value: "Direktorat X" } });
+  fireEvent.click(screen.getByTestId("bast-penerima-pegawai"));
+  fireEvent.click(await screen.findByTestId("bast-penerima-pegawai-option-p1"));
+  for (const i of [0, 1]) {
+    fireEvent.click(screen.getByTestId("bast-pj-tambah"));
+    if (!i) {
+      fireEvent.change(screen.getByLabelText("Peran petugas 1"), { target: { value: "koordinator" } });
+      expect(screen.getByLabelText("Cakupan koordinasi 1")).toHaveValue("semua");
+      fireEvent.change(screen.getByLabelText("Cakupan koordinasi 1"), { target: { value: "pilihan" } });
+    }
+    fireEvent.click(screen.getByTestId(`bast-pj-pegawai-${i}`));
+    fireEvent.click(await screen.findByTestId(`bast-pj-pegawai-${i}-option-p${i + 3}`));
+    fireEvent.click(screen.getByTestId(`bast-pj-pilih-aset-${i}`));
+    fireEvent.click(await screen.findByTestId(`bast-pj-pilih-aset-${i}-option-a1`));
+  }
+  expect(screen.getByTestId("ringkasan-unit")).toHaveTextContent("1 SPPBMN kolektif · 2 SPTJ");
+  fireEvent.click(screen.getByTestId("bast-simpan"));
+  await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/bast$/),
+    expect.objectContaining({ sertakan_sppbmn: true, surat_pernyataan: true,
+      penanggung_jawab_tambahan: [
+        expect.objectContaining({ peran_unit: "koordinator", cakupan_semua: false, asset_ids: ["a1"] }),
+        expect.objectContaining({ peran_unit: "operasional", asset_ids: ["a1"] }),
+      ] }), expect.anything()));
 });

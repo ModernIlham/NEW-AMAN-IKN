@@ -62,11 +62,11 @@ export function dariPegawai(p) {
   return hasil;
 }
 
-/** Semua id aset yang sudah melekat pada penanggung jawab MANA PUN. */
+/** ID barang yang sudah dipegang PJ operasional. Koordinasi tidak mengunci barang. */
 export function asetTerpakai(pjList, kecualiIdx = -1) {
   const out = new Set();
   (pjList || []).forEach((p, i) => {
-    if (i === kecualiIdx) return;
+    if (i === kecualiIdx || p?.peran_unit === "koordinator") return;
     (p?.asset_ids || []).forEach((x) => out.add(String(x)));
   });
   return out;
@@ -77,7 +77,7 @@ export function asetTerpakai(pjList, kecualiIdx = -1) {
  * dicentang untuk BAST ini DAN belum diambil penanggung jawab lain.
  */
 export function asetTersedia(rows, dicentang, pjList, idx) {
-  const dipakai = asetTerpakai(pjList, idx);
+  const dipakai = pjList?.[idx]?.peran_unit === "koordinator" ? new Set() : asetTerpakai(pjList, idx);
   return (rows || []).filter((a) => {
     const id = String(a?.id || "");
     return id && dicentang?.has?.(id) && !dipakai.has(id);
@@ -107,6 +107,7 @@ export function payloadPj(pjList) {
     .filter((p) => String(p?.nama || "").trim())
     .map((p) => ({
       ...(p.pegawai_id ? { pegawai_id: String(p.pegawai_id).trim() } : {}),
+      ...(p.peran_unit ? { peran_unit: p.peran_unit, cakupan_semua: !!p.cakupan_semua } : {}),
       nama: String(p.nama).trim(),
       nip: String(p.nip || "").trim(),
       unit_tempat_tugas: String(p.unit_tempat_tugas || "").trim(),

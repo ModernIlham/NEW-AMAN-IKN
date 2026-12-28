@@ -67,6 +67,12 @@ async def siapkan(database, payload, kode, tanggal, aset):
             _identitas(kpb), _identitas(utama)}:
         raise HTTPException(400, "Penyerah berbeda dengan KPB aktif. Gunakan KPB otomatis atau penyerah a.n. KPB.")
 
+    if payload.kapasitas_penerima == "unit_kerja":
+        # Objek penunjukan adalah unit. Validasi wakil dan petugas per NUP
+        # dilakukan sebelum booking, juga untuk BAST tanpa lampiran ini.
+        return {"kpb": kpb, "nomor": _teks(payload.nomor_sppbmn),
+                "dasar": _teks(payload.dasar_sppbmn), "tujuan": _teks(payload.tujuan_sppbmn)}
+
     tambahan = [p for p in payload.penanggung_jawab_tambahan or [] if _teks(p.nama)]
     if tambahan and payload.jenis != "operasional_unit":
         raise HTTPException(400, "Penanggung jawab tambahan hanya untuk penyerahan operasional.")
@@ -93,13 +99,14 @@ async def siapkan(database, payload, kode, tanggal, aset):
 
 def peserta(bast, signers, penyata):
     """Tambah satu slot KPB, serta slot SPTJ untuk PJ yang tidak meneken BAST."""
-    if not bast.get("sppbmn"):
+    if bast.get("sppbmn"):
+        kpb = bast["sppbmn"]["kpb"]
+        kandidat = [s for s in signers if _identitas(s) == _identitas(kpb)]
+        if len(kandidat) != 1:
+            raise HTTPException(409, "Penanda tangan KPB tidak cocok dengan SPPBMN.")
+        kandidat[0]["jumlah_ttd"] += 1
+    elif bast.get("kapasitas_penerima") != "unit_kerja":
         return signers
-    kpb = bast["sppbmn"]["kpb"]
-    kandidat = [s for s in signers if _identitas(s) == _identitas(kpb)]
-    if len(kandidat) != 1:
-        raise HTTPException(409, "Penanda tangan KPB tidak cocok dengan SPPBMN.")
-    kandidat[0]["jumlah_ttd"] += 1
     for p in penyata:
         if not any(_identitas(p) == _identitas(s) for s in signers):
             signers.append({"nama": p["nama"], "nip": p["nip"],
@@ -173,34 +180,65 @@ def lampiran(bast, settings, lebar, gaya, tabel, urut, halaman, *, draf=False):
     if dasar:
         el.append(isi("<b>Dasar penunjukan</b> · " + " dan ".join(map(escape, dasar))))
     kapasitas = jabatan_kapasitas_kpb(kpb)
-    el.append(isi(f"Saya, <b>{escape(kpb['nama'])}</b>, selaku {kapasitas} pada satuan kerja "
-                  f"{escape(bast['kode_satker'])}, menunjuk pegawai berikut untuk menggunakan dan "
-                  "menjaga BMN dalam pelaksanaan tugas kedinasan."))
-    pj = baris_pj_tambahan(bast.get("penanggung_jawab_tambahan"), bast.get("aset") or []) if unit else []
-    dibagi = {aid for p in pj for aid in p["aset"]}
-    sisa = [aid for aid in urut if aid not in dibagi]
-    peran = "Penanggung jawab unit" if unit else "Pengguna perorangan"
-    tugas = "Seluruh BMN dalam daftar" if not dibagi else (
-        "BMN nomor " + rujukan_pasal1(sisa, urut) if sisa else "Koordinasi penggunaan bersama")
-    identitas = [nomor_identitas_berlabel(penerima.get("nip") or ""), penerima.get("jabatan"), penerima.get("alamat")]
-    el.append(isi(f"<b>{peran} — {escape(penerima['nama'])}</b><br/>"
-                  + escape(" · ".join(filter(None, identitas))) + f"<br/>{tugas}."))
-    for p in pj:
-        tugas = ("BMN nomor " + rujukan_pasal1(p["aset"], urut) if p["aset"] else
-                 "Tugas unit tanpa barang yang dilekatkan secara khusus")
-        lokasi = label_unit(p)
-        el.append(isi(f"<b>{p['no']}. {escape(p['nama'])}</b> · "
-                      + escape(nomor_identitas_berlabel(p["nip"]) or "")
-                      + (" · " + escape(lokasi) if lokasi != "-" else "") + f"<br/>{tugas}."))
+    kolektif = bast.get("kapasitas_penerima") == "unit_kerja"
+    if kolektif:
+        from penugasan_unit import PERAN
+        nama_unit = escape(bast["unit_kerja_penerima"])
+        el.append(isi(f"Saya, <b>{escape(kpb['nama'])}</b>, selaku {kapasitas} pada satuan kerja "
+                      f"{escape(bast['kode_satker'])}, menunjuk <b>{nama_unit}</b> sebagai unit kerja "
+                      "yang bertanggung jawab atas penggunaan operasional BMN dalam daftar surat ini."))
+        el.append(isi("Pimpinan unit mengoordinasikan penggunaan, pengamanan, pemeliharaan dan pelaporan "
+                      "sesuai kewenangannya. Penerimaan atas nama unit tidak dengan sendirinya "
+                      "menjadikan pimpinan sebagai pemegang fisik barang."))
+        petugas = baris_pj_tambahan(bast.get("penanggung_jawab_tambahan"), bast["aset"])
+        if petugas:
+            el.append(isi("<b>Penugasan pegawai</b> • Nomor urut mengacu pada kode barang dan NUP dalam tabel di bawah."))
+        for p in petugas:
+            tugas = PERAN[p["peran_unit"]]
+            cakupan = rujukan_pasal1(p["aset"], urut)
+            lokasi = label_unit(p)
+            el.append(isi(f"<b>{p['no']}. {escape(p['nama'])}</b> · "
+                          + escape(nomor_identitas_berlabel(p["nip"]) or "")
+                          + (" · " + escape(lokasi) if lokasi != "-" else "")
+                          + f"<br/>{tugas} untuk BMN nomor {cakupan}."))
+        if any(p["peran_unit"] == "koordinator" for p in petugas):
+            el.append(isi("Koordinator memantau penggunaan bersama, pencatatan pemegang fisik serta "
+                          "pelaporan kondisi barang. Cakupan koordinasi tidak menetapkan penguasaan fisik."))
+        if any(p["peran_unit"] == "operasional" for p in petugas):
+            el.append(isi("PJ operasional menjaga dan memelihara BMN sesuai pembagian, melaporkan "
+                          "kehilangan atau kerusakan dan menyerahkan kembali barang saat tugas berakhir."))
+        el.append(isi("BMN tanpa PJ operasional tetap dalam tanggung jawab unit kerja. "
+                      "Setiap perubahan penugasan dicatat sesuai prosedur satuan kerja."))
+    else:
+        el.append(isi(f"Saya, <b>{escape(kpb['nama'])}</b>, selaku {kapasitas} pada satuan kerja "
+                      f"{escape(bast['kode_satker'])}, menunjuk pegawai berikut untuk menggunakan dan "
+                      "menjaga BMN dalam pelaksanaan tugas kedinasan."))
+        pj = baris_pj_tambahan(bast.get("penanggung_jawab_tambahan"), bast.get("aset") or []) if unit else []
+        dibagi = {aid for p in pj for aid in p["aset"]}
+        sisa = [aid for aid in urut if aid not in dibagi]
+        peran = "Penanggung jawab unit" if unit else "Pengguna perorangan"
+        tugas = "Seluruh BMN dalam daftar" if not dibagi else (
+            "BMN nomor " + rujukan_pasal1(sisa, urut) if sisa else "Koordinasi penggunaan bersama")
+        identitas = [nomor_identitas_berlabel(penerima.get("nip") or ""), penerima.get("jabatan"), penerima.get("alamat")]
+        el.append(isi(f"<b>{peran} — {escape(penerima['nama'])}</b><br/>"
+                      + escape(" · ".join(filter(None, identitas))) + f"<br/>{tugas}."))
+        for p in pj:
+            tugas = ("BMN nomor " + rujukan_pasal1(p["aset"], urut) if p["aset"] else
+                     "Tugas unit tanpa barang yang dilekatkan secara khusus")
+            lokasi = label_unit(p)
+            el.append(isi(f"<b>{p['no']}. {escape(p['nama'])}</b> · "
+                          + escape(nomor_identitas_berlabel(p["nip"]) or "")
+                          + (" · " + escape(lokasi) if lokasi != "-" else "") + f"<br/>{tugas}."))
     if surat["tujuan"]:
         el.append(isi("<b>Keperluan dinas</b> · " + escape(surat["tujuan"])))
     el.extend([isi("<b>Daftar BMN yang ditunjuk</b>"), tabel, Spacer(1, 8)])
-    if unit:
-        el.append(isi("Penanggung jawab unit mengatur pemakaian bersama dan mencatat siapa yang "
-                      "menguasai barang pada setiap giliran."))
-    el.append(isi("Penerima wajib memelihara BMN, "
-                  "melaporkan kehilangan atau kerusakan, dan mengembalikan barang saat tugas berakhir "
-                  "atau penunjukan dicabut. Pengalihan memerlukan persetujuan pejabat berwenang."))
+    if not kolektif:
+        if unit:
+            el.append(isi("Penanggung jawab unit mengatur pemakaian bersama dan mencatat siapa yang "
+                          "menguasai barang pada setiap giliran."))
+        el.append(isi("Penerima wajib memelihara BMN, "
+                      "melaporkan kehilangan atau kerusakan, dan mengembalikan barang saat tugas berakhir "
+                      "atau penunjukan dicabut. Pengalihan memerlukan persetujuan pejabat berwenang."))
     el.append(isi("Penunjukan ini hanya untuk penggunaan internal dan tidak mengalihkan hak milik negara, "
                   "pencatatan BMN, atau kewenangan KPB kepada penerima."))
     penutup = isi(f"Penunjukan berlaku setelah surat ini ditandatangani dan serah terima dalam BAST "

@@ -972,7 +972,7 @@ def ukuran_zona_ttd(lebar_gambar, tinggi_gambar, lebar_maks, tinggi_zona):
     return lw * skala, tinggi, max(0.0, zona - tinggi)
 
 
-def _signature_block(signers, doc_width, celah_mm=20, jarak_baris_mm=8, *, pengantar=()):
+def _signature_block(signers, doc_width, celah_mm=20, jarak_baris_mm=8, *, pengantar=(), satu_blok=False):
     """Tidy, uniform signature layout as an invisible-borders table.
 
     signers: list of 1..2 dicts with optional keys:
@@ -1071,7 +1071,7 @@ def _signature_block(signers, doc_width, celah_mm=20, jarak_baris_mm=8, *, penga
         return _zona_kepala(s) + _zona_ttd(s) + _zona_nama(s)
 
     if len(signers) >= 3:
-        atas = _signature_block(signers[:2], doc_width, celah_mm)
+        atas = _signature_block(signers[:2], doc_width, celah_mm, satu_blok=satu_blok)
         # jarak_baris_mm = pemisah VISUAL antara pasangan atas dan baris
         # bawah (bukan area pena) — dokumen ber-batas halaman boleh
         # merapatkannya demi celah ttd yang lebih lega.
@@ -1087,6 +1087,8 @@ def _signature_block(signers, doc_width, celah_mm=20, jarak_baris_mm=8, *, penga
             ('TOPPADDING', (0, 0), (-1, -1), 0),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
         ]))
+        if satu_blok:
+            return atas + [Spacer(1, jarak_baris_mm * rl_mm), *pengantar, bawah_tbl]
         return atas + [Spacer(1, jarak_baris_mm * rl_mm), KeepTogether([*pengantar, bawah_tbl])]
 
     if len(signers) == 1:
@@ -1116,6 +1118,10 @@ def _signature_block(signers, doc_width, celah_mm=20, jarak_baris_mm=8, *, penga
     ]))
     # Gabungkan dengan penutup dalam satu KeepTogether agar tidak memaksa
     # pergantian halaman pada surat pendek.
+    # Pemanggil dapat menyatukan seluruh penutup dan semua baris tanda
+    # tangan dalam satu KeepTogether. Hindari KeepTogether bertingkat.
+    if satu_blok:
+        return [*pengantar, table]
     return [KeepTogether([*pengantar, table])]
 
 

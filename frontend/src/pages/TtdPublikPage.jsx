@@ -341,7 +341,17 @@ function TandaTangan({ id, token }) {
             {info.judul_tampil || info.judul}
           </p>
         </div>
-        {info.sppbmn && (
+        {info.halaman_sptj && (
+          <p className="rounded-lg bg-muted p-3 text-sm">
+            Tanda tangani Surat Pernyataan Tanggung Jawab Anda di halaman {info.halaman_sptj}.
+          </p>
+        )}
+        {info.halaman_bast_unit && !info.halaman_sptj && !info.sppbmn?.untuk_kpb && (
+          <p className="rounded-lg bg-muted p-3 text-sm">
+            Tanda tangani BAST unit kerja di halaman {info.halaman_bast_unit}.
+          </p>
+        )}
+        {info.sppbmn && !info.halaman_sptj && (!info.halaman_bast_unit || info.sppbmn.untuk_kpb) && (
           <p className="rounded-lg bg-muted p-3 text-sm" data-testid="ttd-sppbmn">
             {info.sppbmn.untuk_kpb
               ? `Tanda tangani BAST di halaman ${info.sppbmn.bast} dan SPPBMN di halaman ${info.sppbmn.akhir}.`

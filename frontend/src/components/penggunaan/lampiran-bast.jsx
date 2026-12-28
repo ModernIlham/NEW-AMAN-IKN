@@ -6,6 +6,7 @@ export default function LampiranBast({
   isTersedia,
   isSalinan = false,
   wakilUnit = false,
+  sptjUnit = false,
   alasanSppbmn = "",
   isDrafPernyataan = false,
   isOperasional,
@@ -23,19 +24,19 @@ export default function LampiranBast({
     [
       "surat_pernyataan",
       "surat-pernyataan",
-      "Surat Pernyataan Tanggung Jawab per orang",
+      wakilUnit ? "SPTJ per koordinator dan PJ operasional" : "Surat Pernyataan Tanggung Jawab per orang",
       isSurat,
       isDrafPernyataan,
     ],
     ["tampilkan_nilai", "tampilkan-nilai", "Nilai perolehan pada PDF", isNilai],
-  ].filter(([key]) => !wakilUnit || key !== "surat_pernyataan");
+  ].filter(([key]) => !wakilUnit || sptjUnit || key !== "surat_pernyataan");
   const pilihan =
     isTersedia || isSalinan
       ? [
           [
             "sertakan_sppbmn",
             "sppbmn",
-            "SPPBMN · Tanda tangan KPB",
+            wakilUnit ? "SPPBMN kolektif unit kerja · Tanda tangan KPB" : "SPPBMN · Tanda tangan KPB",
             isSppbmn,
             !isTersedia && !alasanSppbmn,
             alasanSppbmn,
@@ -97,7 +98,9 @@ export default function LampiranBast({
             <p className="text-xs leading-relaxed text-muted-foreground">
               Hanya KPB satker yang menjabat pada tanggal BAST yang
               menandatangani surat ini.
-              {isOperasional
+              {wakilUnit
+                ? " Surat menunjuk unit kerja serta memuat cakupan koordinasi dan pembagian NUP per petugas."
+                : isOperasional
                 ? " Penerima dan setiap penanggung jawab harus terdaftar sebagai pegawai aktif. Pembagian barang mengikuti BAST."
                 : " Nama dan NIP/NIK penerima harus sesuai dengan Master Pegawai aktif."}
             </p>
@@ -149,6 +152,7 @@ LampiranBast.propTypes = {
   isOperasional: PropTypes.bool.isRequired,
   isSalinan: PropTypes.bool,
   wakilUnit: PropTypes.bool,
+  sptjUnit: PropTypes.bool,
   isSppbmn: PropTypes.bool.isRequired,
   isSurat: PropTypes.bool.isRequired,
   isTersedia: PropTypes.bool.isRequired,
