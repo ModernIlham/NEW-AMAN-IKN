@@ -156,6 +156,7 @@ export default function PenggunaanPage({ user, onBack }) {
   const searchTimer = useRef(null);
   // Dialog BAST serah terima pengguna: {form, aset:Set(id), saving}
   const [formBast, setFormBast] = useState(null);
+  const wakilUnit = formBast?.kapasitas_penerima === "unit_kerja";
   const [jenisBast, setJenisBast] = useState([]);
   // Dialog riwayat BAST pemegang: {items, label_jenis, loading}
   const [riwayatBast, setRiwayatBast] = useState(null);
@@ -187,8 +188,11 @@ export default function PenggunaanPage({ user, onBack }) {
   const pejabatPenyerah = semuaPenyerah.filter((p) =>
     (!p.berlaku_mulai || tanggalBast >= p.berlaku_mulai.slice(0, 10)) &&
     (!p.berlaku_selesai || tanggalBast <= p.berlaku_selesai.slice(0, 10)));
-  const bolehSppbmn = formBast?.revisi?.mode !== "mencabut" &&
+  const bolehSppbmn = !wakilUnit && formBast?.revisi?.mode !== "mencabut" &&
     ["penggunaan_melekat", "operasional_unit"].includes(formBast?.jenis);
+  const kpbBast = pejabatPenyerah.filter(p => p.peran.includes("kuasa_pengguna_barang"))
+    .sort((a, b) => (b.berlaku_mulai || "").localeCompare(a.berlaku_mulai || ""))[0];
+  const wakilKpb = wakilUnit && kpbBast?.nip && kpbBast.nip === formBast.pihak_kedua.nip;
   // Master Pegawai utk autocomplete penerima BAST (dimuat sekali saat dialog
   // BAST pertama dibuka) — identitas satu sumber, NIP tak diketik ulang.
   const [pegawaiList, setPegawaiList] = useState(null);
@@ -366,6 +370,7 @@ export default function PenggunaanPage({ user, onBack }) {
         ? { ...f, tampilkan_nilai: r.data?.tampilkan_nilai !== false } : f)))
       .catch(() => {});
     setFormBast({
+      kapasitas_penerima: "perorangan", unit_kerja_penerima: "",
       jenis: "penggunaan_melekat", nomor: "", tanggal: "",
       jangka_dari: "", jangka_sampai: "", sertakan_foto: false,
       surat_pernyataan: false, keterangan: "",
@@ -404,6 +409,7 @@ export default function PenggunaanPage({ user, onBack }) {
 
   const gantiJenisBast = (jenis) => setFormBast((f) => {
     const p = detail?.pemegang || {};
+    f = { ...f, kapasitas_penerima: "perorangan", unit_kerja_penerima: "" };
     if (jenis === "mutasi_pengguna") {
       // Handover: pemegang lama jadi PIHAK KESATU, penerima baru dikosongkan.
       return { ...f, jenis,
@@ -416,7 +422,7 @@ export default function PenggunaanPage({ user, onBack }) {
 
   const pilihPenyerah = (id) => setFormBast((f) => {
     const pj = pejabatPenyerah.find((p) => p.id === id);
-    // Bila penyerah BUKAN KPB → bertindak "a.n. KPB" (KPB ikut "Mengetahui").
+    // Server memeriksa peran pada tanggal BAST dan menentukan kolom Mengetahui.
     const anKpb = pj ? !(pj.peran || []).includes("kuasa_pengguna_barang") : false;
     return { ...f, penyerah: pj
       ? { id, nama: pj.nama || "", nip: pj.nip || "", jabatan: pj.jabatan || "", atas_nama_kpb: anKpb }
@@ -448,12 +454,23 @@ export default function PenggunaanPage({ user, onBack }) {
     if (!f || f.saving) return;
     if (f.aset.size === 0) { toast.error("Pilih minimal satu aset"); return; }
     if (!f.pihak_kedua.nama.trim()) { toast.error("Nama penerima wajib diisi"); return; }
+    if (wakilUnit && (!f.unit_kerja_penerima.trim() || !f.pihak_kedua.nip?.trim() || !f.pihak_kedua.jabatan?.trim())) {
+      toast.error("Lengkapi unit kerja, NIP/NIK dan jabatan wakil unit."); return;
+    }
+    if (wakilUnit && f.penyerah.nip && f.penyerah.nip === f.pihak_kedua.nip) {
+      toast.error("Pilih penyerah yang berbeda dari wakil unit."); return;
+    }
+    if (wakilUnit && f.penyerah.id && !pejabatPenyerah.some(p => p.id === f.penyerah.id)) {
+      toast.error("Pilih penyerah yang berlaku pada tanggal BAST."); return;
+    }
     if (f.revisi && !f.revisi.alasan.trim()) {
       toast.error("Alasan revisi wajib diisi"); return;
     }
     setFormBast((x) => ({ ...x, saving: true }));
     try {
       const r = await axios.post(`${API}/bast`, {
+        kapasitas_penerima: f.kapasitas_penerima,
+        ...(wakilUnit ? { unit_kerja_penerima: f.unit_kerja_penerima.trim() } : {}),
         jenis: f.jenis, asset_ids: [...f.aset], pihak_kedua: f.pihak_kedua,
         // Mutasi: PIHAK KESATU = pemegang lama. Non-mutasi: pejabat penyerah
         // terpilih (kosong = biar backend memakai KPB dari pengaturan).
@@ -519,14 +536,16 @@ export default function PenggunaanPage({ user, onBack }) {
         ? { ...f, tampilkan_nilai: r.data?.tampilkan_nilai !== false } : f)))
       .catch(() => {});
     setFormBast({
+      kapasitas_penerima: b.kapasitas_penerima || "perorangan",
+      unit_kerja_penerima: b.unit_kerja_penerima || "",
       jenis: b.jenis, nomor: "", tanggal: "",
       jangka_dari: b.jangka_dari || "", jangka_sampai: b.jangka_sampai || "",
       sertakan_foto: !!b.sertakan_foto,
       sertakan_sppbmn: !!b.sppbmn, nomor_sppbmn: "",
       dasar_sppbmn: b.sppbmn?.dasar || "", tujuan_sppbmn: b.sppbmn?.tujuan || "",
       surat_pernyataan: !!b.surat_pernyataan, keterangan: b.keterangan || "",
-      pihak_kedua: { ...(b.pihak_kedua || { nama: "", nip: "", jabatan: "", alamat: "" }) },
-      pihak_pertama: { ...(b.pihak_pertama || { nama: "", nip: "", jabatan: "", alamat: "" }) },
+      pihak_kedua: { ...pihakDariPegawai(null), ...b.pihak_kedua },
+      pihak_pertama: { ...pihakDariPegawai(null), ...b.pihak_pertama },
       // Pada revisi, pilih penyerah sesuai masa tugas yang baru.
       penyerah: { id: "", nama: "", nip: "", jabatan: "" },
       alamat_pihak1: b.pihak_pertama?.alamat || "",
@@ -2186,8 +2205,8 @@ export default function PenggunaanPage({ user, onBack }) {
                           SPPBMN {b.sppbmn.nomor} · KPB {b.sppbmn.kpb.nama}
                         </span>}
                       </p>
-                      <p className="font-mono text-xs text-muted-foreground break-all">
-                        {b.nomor || "(tanpa nomor)"} · {String(b.tanggal || "").slice(0, 10)} · {(b.asset_ids || []).length} aset → {b.pihak_kedua?.nama}
+                      <p className="font-mono text-[11px] text-muted-foreground break-all">
+                        {b.nomor || "(tanpa nomor)"} · {String(b.tanggal || "").slice(0, 10)} · {(b.asset_ids || []).length} aset → {b.unit_kerja_penerima ? `${b.unit_kerja_penerima} (diwakili ${b.pihak_kedua?.nama})` : b.pihak_kedua?.nama}
                         {" "}<IkonKelompok kunciIkon={kelompokDari(b.pihak_kedua, null)} />
                       </p>
                       {elektronikFinal && (
@@ -2562,7 +2581,40 @@ export default function PenggunaanPage({ user, onBack }) {
                   <p className="text-xs text-amber-700/80 dark:text-amber-300/80">Isian Penerima di bawah = pemegang BARU; KPB ikut menandatangani sebagai Mengetahui.</p>
                 </div>
               )}
-              <p className="rounded-lg border border-sky-500/30 bg-sky-500/5 p-3 text-xs" data-testid="bast-penerapan-final">Pemegang dan BMN Saya diperbarui setelah dokumen sah dan lengkap. Draf tidak mengubah penugasan atau pembukuan.</p>
+              {["penggunaan_melekat", "operasional_unit"].includes(formBast.jenis) && (
+                <fieldset className="rounded-lg border border-border p-3 space-y-2">
+                  <legend className="px-1 text-xs font-medium">Kapasitas penerima</legend>
+                  <div className="flex flex-wrap gap-x-5 gap-y-1">
+                    {[["perorangan", "Perorangan"], ["unit_kerja", "Mewakili unit kerja"]].map(([nilai, label]) => (
+                      <label key={nilai} className="inline-flex min-h-9 items-center gap-2 cursor-pointer">
+                        <input type="radio" name="kapasitas-penerima" value={nilai}
+                          checked={formBast.kapasitas_penerima === nilai}
+                          onChange={() => setFormBast(f => ({
+                            ...f, kapasitas_penerima: nilai,
+                            jenis: nilai === "unit_kerja" ? "operasional_unit" : f.jenis,
+                            surat_pernyataan: false, unit_kerja_penerima: "",
+                            pihak_kedua: pihakDariPegawai(null),
+                          }))} />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                  {wakilUnit && <>
+                    <label htmlFor="unit-bast" className="block text-xs font-medium">Unit kerja penerima *</label>
+                    <Input id="unit-bast" maxLength={160} value={formBast.unit_kerja_penerima}
+                      placeholder="Contoh: Direktorat Pengembangan Ekosistem Digital"
+                      onChange={e => setFormBast(f => ({ ...f, unit_kerja_penerima: e.target.value }))} />
+                    <p className="text-xs text-muted-foreground">
+                      BAST menggunakan jenis Operasional Unit. Jika wakil unit juga KPB, pilih petugas penyerah lain.
+                      Dalam hal itu, wakil unit hanya menandatangani sebagai penerima tanpa kolom Mengetahui KPB.
+                      SPPBMN dan surat pernyataan perorangan tidak disertakan untuk penerimaan unit.
+                    </p>
+                  </>}
+                </fieldset>
+              )}
+              <p className="rounded-lg border border-sky-500/30 bg-sky-500/5 p-3 text-xs" data-testid="bast-penerapan-final">{wakilUnit
+                ? "Setelah dokumen sah, barang tanpa penanggung jawab khusus dicatat atas nama unit. Akses pribadi sebelumnya berakhir. Wakil unit tidak otomatis mendapat akses BMN Saya."
+                : "Pemegang dan BMN Saya diperbarui otomatis hanya setelah dokumen sah dan lengkap. Menyimpan draf tidak memindahkan atau mengosongkan pengguna. Tidak perlu memasukkan barang atau menerima ulang BAST sah di portal; nilai/pembukuan tidak diubah oleh otomasi penugasan ini."}</p>
               {formBast.jenis === "penggunaan_sementara" && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div><label className="text-xs font-medium block mb-1">Jangka: dari *</label>
@@ -2601,10 +2653,25 @@ export default function PenggunaanPage({ user, onBack }) {
                   </div>
                 </div>
               )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div><label className="text-xs font-medium block mb-1">Penerima (PIHAK KEDUA) *</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div><label className="text-xs font-medium block mb-1">{wakilUnit ? "Wakil unit" : "Penerima"} (PIHAK KEDUA) *</label>
+                  {wakilUnit && kpbBast?.nip && !wakilKpb && (
+                    <button className="mb-1 min-h-9 text-xs text-primary underline" type="button"
+                      onClick={() => setFormBast(f => ({ ...f,
+                        pihak_kedua: pihakDariPegawai((pegawaiList || []).find(p => p.nip === kpbBast.nip)
+                          || { ...kpbBast, id: "" }) }))}>
+                      Pilih {kpbBast.nama} (KPB) sebagai wakil unit
+                    </button>
+                  )}
+                  {wakilKpb && <p role="status" className="mb-2 text-xs text-sky-700 dark:text-sky-300">
+                    {formBast.penyerah.nip && formBast.penyerah.nip !== kpbBast.nip
+                      ? "KPB menandatangani sekali sebagai wakil unit."
+                      : "KPB menjadi wakil unit. Pilih petugas lain sebagai penyerah di atas."}
+                  </p>}
                   <div className="flex min-w-0 items-start gap-2"><div className="min-w-0 flex-1"><PilihPegawaiBast daftar={pegawaiList || []} value={formBast.pihak_kedua.pegawai_id}
-                    pihak={formBast.pihak_kedua} label="Pegawai pihak kedua" testId="bast-penerima-pegawai" onPilih={p => setFormBast(f => ({ ...f, pihak_kedua: pihakDariPegawai(p) }))} /></div>
+                    key={formBast.kapasitas_penerima} internalSaja={wakilUnit} pihak={formBast.pihak_kedua} label="Pegawai pihak kedua" testId="bast-penerima-pegawai"
+                    onPilih={p => setFormBast(f => ({ ...f, pihak_kedua: pihakDariPegawai(p),
+                      unit_kerja_penerima: f.unit_kerja_penerima || (wakilUnit ? p?.unit_kerja || "" : "") }))} /></div>
                     <button type="button" title="Tap kartu pegawai (e-KTP/NFC)" aria-label="Pilih pihak kedua dari kartu pegawai" onClick={() => setKartuTapUntuk("pihak_kedua")} className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-input bg-card hover:bg-accent" data-testid="bast-penerima-tap-kartu"><IdCard className="h-4 w-4 text-blue-600" /></button></div>
                   {calonPenerima && (
                     <div className="my-2 rounded-lg bg-amber-500/10 p-3 text-sm" data-testid="bast-saran-master">
@@ -2616,7 +2683,7 @@ export default function PenggunaanPage({ user, onBack }) {
                     </div>
                   )}
                   {!formBast.pihak_kedua.pegawai_id && <Input value={formBast.pihak_kedua.nama}
-                    placeholder="Nama pihak di luar master / identitas dokumen"
+                    placeholder={wakilUnit ? "Nama wakil sesuai identitas satker" : "Nama pihak di luar master / identitas dokumen"}
                     className="flex-1 min-w-0"
                     onChange={(e) => {
                       const v = e.target.value;
@@ -2626,7 +2693,7 @@ export default function PenggunaanPage({ user, onBack }) {
                 <div><label className="text-xs font-medium block mb-1">NIP/NIK</label>
                   <Input value={formBast.pihak_kedua.nip} readOnly={!!formBast.pihak_kedua.pegawai_id} data-testid="bast-penerima-nip" onChange={(e) => setFormBast((f) => ({ ...f, pihak_kedua: { ...f.pihak_kedua, nip: e.target.value, pegawai_id: "" } }))} className="font-mono" /></div>
                 <div><label className="text-xs font-medium block mb-1">Jabatan</label>
-                  <Input value={formBast.pihak_kedua.jabatan} onChange={(e) => setFormBast((f) => ({ ...f, pihak_kedua: { ...f.pihak_kedua, jabatan: e.target.value } }))} /></div>
+                  <Input aria-label="Jabatan penerima" value={formBast.pihak_kedua.jabatan} onChange={(e) => setFormBast((f) => ({ ...f, pihak_kedua: { ...f.pihak_kedua, jabatan: e.target.value } }))} /></div>
                 <div><label className="text-xs font-medium block mb-1">Alamat/Unit</label>
                   <Input value={formBast.pihak_kedua.alamat} onChange={(e) => setFormBast((f) => ({ ...f, pihak_kedua: { ...f.pihak_kedua, alamat: e.target.value } }))} /></div>
               </div>
@@ -2765,15 +2832,16 @@ export default function PenggunaanPage({ user, onBack }) {
                   ))}
                 </div>
               </div>
-              <LampiranBast isTersedia={bolehSppbmn} isOperasional={formBast.jenis === "operasional_unit"}
-                isSppbmn={formBast.sertakan_sppbmn} isFoto={formBast.sertakan_foto}
+              <LampiranBast wakilUnit={wakilUnit} isTersedia={bolehSppbmn} isOperasional={formBast.jenis === "operasional_unit"}
+                isSppbmn={bolehSppbmn && formBast.sertakan_sppbmn} isFoto={formBast.sertakan_foto}
                 isSurat={formBast.surat_pernyataan} isNilai={formBast.tampilkan_nilai}
                 nomor={formBast.nomor_sppbmn} dasar={formBast.dasar_sppbmn} tujuan={formBast.tujuan_sppbmn}
                 onChange={(key, nilai) => setFormBast((f) => ({ ...f, [key]: nilai }))} />
               <div>
                 <label className="text-xs font-medium block mb-1">Pasal/ketentuan tambahan (opsional)</label>
                 <Textarea value={formBast.keterangan} rows={3} data-testid="bast-keterangan"
-                  placeholder="Satu baris = satu butir ketentuan. Contoh:&#10;Pemeliharaan rutin menjadi tanggung jawab PIHAK KEDUA.&#10;Kerusakan akibat kelalaian diganti sesuai ketentuan."
+                  placeholder={wakilUnit ? "Contoh: Dasar penempatan BMN sesuai surat tugas nomor …"
+                    : "Satu baris = satu butir ketentuan. Contoh: Pemeliharaan rutin menjadi tanggung jawab PIHAK KEDUA."}
                   onChange={(e) => setFormBast((f) => ({ ...f, keterangan: e.target.value }))} />
                 <p className="text-xs text-muted-foreground mt-0.5">Tiap baris menjadi satu butir pada pasal "Ketentuan Tambahan".</p>
               </div>

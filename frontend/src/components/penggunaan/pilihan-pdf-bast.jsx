@@ -93,6 +93,7 @@ export default function PilihanPdfBast({ url, opsi, onClose }) {
             </p>
             <LampiranBast
               isSalinan
+              wakilUnit={opsi.kapasitas_penerima === "unit_kerja"}
               alasanSppbmn={opsi[ALASAN]}
               isDrafPernyataan={opsi[SURAT] === false}
               isTersedia={opsi[SPPBMN]}

@@ -1289,3 +1289,80 @@ def test_alasan_tidak_bisa_membuat_sppbmn_sama_dengan_pdf(dbx, perubahan):
         assert opsi["alasan_sppbmn"] and opsi["alasan_sppbmn"] == exc.value.detail
 
     _jalan(skenario())
+
+
+async def _unit(dbx, **ubah):
+    await _seed_dasar(dbx)
+    await dbx.pejabat.insert_one({"id": "pt", "nama": "Petugas BMN", "nip": "12345",
+        "peran": ["penatausahaan_bmn"], "kode_satker": SATKER, "jabatan": "Petugas"})
+    data = dict(jenis="operasional_unit", kapasitas_penerima="unit_kerja",
+                unit_kerja_penerima="Direktorat Pengembangan Ekosistem Digital",
+                pihak_pertama=rb.PihakIn(nama="Petugas BMN", nip="12345"),
+                pihak_kedua=rb.PihakIn(nama="Ratna Pemilik Dokumen", nip="197001011990032001",
+                                       jabatan="Direktur Pengembangan Ekosistem Digital"))
+    data.update(ubah)
+    await _unwrap(rb.buat_bast)(_payload(**data), user=USER)
+    return await dbx.bast_serah_terima.find_one({})
+
+
+def test_direktur_kpb_mewakili_unit_sekali_di_pdf_dan_ttd(dbx):
+    b = _jalan(_unit(dbx))
+    assert b["penerima_merangkap_kpb"] and b["penyerah_atas_nama_kpb"]
+    signers = _jalan(rb._penanda_tangan_bast(b, SUPER))
+    assert [s["nip"] for s in signers] == ["12345", "197001011990032001"]
+    teks = " ".join(_teks_pdf(_jalan(_unwrap(rb.bast_pdf)(b["id"], _user=SUPER))).split())
+    assert "Mengetahui" not in teks
+    assert "untuk dan atas nama Direktorat Pengembangan Ekosistem Digital" in teks
+    assert "Yang Menerima untuk Direktorat" in teks
+    assert "pemegang fisik perorangan" in teks
+    assert "ahli waris" not in teks
+
+
+def test_wakil_lain_tetap_mengetahui_kpb(dbx):
+    _jalan(dbx.pegawai.insert_one({"id": "p9", "nama": "Sari", "nip": "222", "kode_satker": SATKER}))
+    b = _jalan(_unit(dbx, pihak_kedua=rb.PihakIn(nama="Sari", nip="222", jabatan="Kepala Unit")))
+    assert not b["penerima_merangkap_kpb"]
+    assert len(_jalan(rb._penanda_tangan_bast(b, USER))) == 3
+    assert "Mengetahui" in _teks_pdf(_jalan(_unwrap(rb.bast_pdf)(b["id"], _user=USER)))
+
+
+@pytest.mark.parametrize("ubah,galat", [
+    ({"kapasitas_penerima": "perorangan"}, "perorangan"),
+    ({"unit_kerja_penerima": "  "}, "Lengkapi unit"),
+    ({"pihak_pertama": None}, "harus berbeda"),
+    ({"jenis": "penggunaan_melekat"}, "Operasional Unit"),
+    ({"surat_pernyataan": True}, "Surat pernyataan"),
+    ({"sertakan_sppbmn": True}, "SPPBMN perorangan"),
+])
+def test_batas_wakil_unit(dbx, ubah, galat):
+    with pytest.raises(rb.HTTPException) as exc:
+        _jalan(_unit(dbx, **ubah))
+    assert galat in exc.value.detail
+    assert _jalan(dbx.bast_serah_terima.count_documents({})) == 0
+
+
+def test_wakil_unit_tidak_bisa_memilih_penyerah_lintas_satker(dbx):
+    with pytest.raises(rb.HTTPException) as exc:
+        _jalan(_unit(dbx, pihak_pertama=rb.PihakIn(nama="Bambang Satker Lain", nip="196501011989031001")))
+    assert "pejabat penyerah" in exc.value.detail
+
+
+def test_wakil_unit_kpb_tetap_satu_ttd_setelah_pergantian(dbx):
+    from portal_bast_validitas import sidik_isi_bast
+    b = _jalan(_unit(dbx))
+    _jalan(dbx.pejabat.update_one({"id": "pj-1"}, {"$set": {"nip": "999", "nama": "KPB Baru"}}))
+    assert len(_jalan(rb._penanda_tangan_bast(b, USER))) == 2
+    for ubah in ({"kapasitas_penerima": "perorangan"}, {"unit_kerja_penerima": "Unit Lain"},
+                 {"penerima_merangkap_kpb": False}):
+        assert sidik_isi_bast({**b, **ubah}) != sidik_isi_bast(b)
+
+
+def test_salinan_unit_tanpa_lampiran_penunjukan_pribadi(dbx):
+    b = _jalan(_unit(dbx))
+    opsi = _jalan(rb.opsi_pdf_bast(b["id"], _user=USER))
+    assert opsi["kapasitas_penerima"] == "unit_kerja"
+    assert opsi["alasan_sppbmn"]
+    for param in ("sertakan_sppbmn", "surat_pernyataan"):
+        with pytest.raises(rb.HTTPException) as exc:
+            _jalan(_unwrap(rb.bast_pdf)(b["id"], _user=USER, **{param: True}))
+        assert exc.value.status_code == 422

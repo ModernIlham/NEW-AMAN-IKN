@@ -318,3 +318,18 @@ def test_lama_tidak_dimigrasi_diam_diam(database):
         assert (await pb.sinkronkan_bast(database, "lama"))["status"] == "perlu_tinjauan"
         assert await database.portal_penugasan.count_documents({}) == 0
     run(scenario())
+
+
+def test_wakil_unit_tidak_otomatis_menerima_akses_pribadi(database):
+    async def scenario():
+        await seed(database)
+        await bast(database, jenis="operasional_unit", ids=["a1", "a2"],
+                   kapasitas_penerima="unit_kerja", unit_kerja_penerima="Direktorat A",
+                   penanggung_jawab_tambahan=[{"nama": "Pemegang Dua", "nip": "456", "asset_ids": ["a2"]}])
+        for _ in range(2):
+            assert (await sah(database))["status"] == "selesai"
+        a = await database.assets.find_one({"id": "a1"})
+        assert (a["user"], a["pengguna_nip"], a["pengguna_melekat_ke"]) == ("Direktorat A", "", "Operasional")
+        assert not await database.portal_penugasan.find_one({"asset_id": "a1"})
+        assert (await database.portal_penugasan.find_one({"asset_id": "a2"}))["pegawai_id"] == "p2"
+    run(scenario())
