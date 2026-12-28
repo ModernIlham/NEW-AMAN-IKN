@@ -2,6 +2,7 @@ import PencarianAset from "@/components/assets/PencarianAset";
 import React, { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import useReferensiSatker from "@/hooks/useReferensiSatker";
 import axios from "axios";
+import { hariPsp, kirimArsipPsp } from "@/lib/arsipPsp";
 import { getSatkerAktif } from "@/lib/satkerAktif";
 
 import { HASIL_USANG, usePenjagaPermintaan } from "@/hooks/usePenjagaPermintaan";
@@ -897,7 +898,7 @@ export default function PenggunaanPage({ user, onBack }) {
     const payload = { status: ke, nomor_sk: "", tanggal_sk: "", catatan: "" };
     if (ke === "ditetapkan") {
       // Penetapan = arsip SK bertanda tangan: nomor, tanggal, DAN berkas SK.
-      setTetapkanPsp({ sk, nomor: sk.nomor_sk || "", tanggal: sk.tanggal_sk || new Date().toISOString().slice(0, 10), file: null, saving: false });
+      setTetapkanPsp({ sk, nomor: sk.nomor_sk || "", tanggal: sk.tanggal_sk?.slice(0, 10) || hariPsp(), file: null, saving: false });
       return;
     }
     if (ke === "ditolak" || ke === "draf") {
@@ -935,50 +936,41 @@ export default function PenggunaanPage({ user, onBack }) {
 
   const kirimTetapkanPsp = async () => {
     const d = tetapkanPsp;
-    if (!d) return;
+    if (!d || d.saving) return;
     if (!d.nomor.trim() || !d.tanggal) { toast.error("Nomor dan tanggal SK wajib diisi"); return; }
+    if (d.tanggal > hariPsp()) { toast.error("Tanggal SK tidak boleh di masa depan"); return; }
     if (!d.sk.sk_terarsip && !d.file) { toast.error("Unggah SK PSP yang sudah ditandatangani"); return; }
-    setTetapkanPsp((x) => ({ ...x, saving: true }));
+    setTetapkanPsp(x => ({ ...x, saving: true, galat: "" }));
     try {
-      if (d.file) {
-        const fd = new FormData();
-        fd.append("file", d.file);
-        fd.append("jenis", "sk_psp");
-        await axios.post(`${API}/penggunaan/psp/${d.sk.id}/lampiran`, fd);
-      }
-      await axios.post(`${API}/penggunaan/psp/${d.sk.id}/status`, {
-        status: "ditetapkan", nomor_sk: d.nomor.trim(), tanggal_sk: d.tanggal, catatan: "",
+      await kirimArsipPsp(`${API}/penggunaan/psp/${d.sk.id}`, {
+        file: d.file, jenis: "sk_psp", penetapan: { nomor: d.nomor.trim(), tanggal: d.tanggal },
       });
       toast.success("PSP ditetapkan — SK bertanda tangan terarsip");
       setTetapkanPsp(null);
-      loadPsp();
+      loadPspSiman();
     } catch (e) {
-      toast.error(e?.response?.data?.detail || "Gagal menetapkan PSP");
-      setTetapkanPsp((x) => (x ? { ...x, saving: false } : x));
+      setTetapkanPsp(x => x?.sk.id === d.sk.id ? { ...x, saving: false, galat: e.message } : x);
+    } finally {
       loadPsp();
     }
   };
 
   const unggahLampiranPsp = async (fileObj) => {
-    if (!lampPsp || !fileObj) return;
-    setLampPsp((l) => ({ ...l, uploading: true }));
+    if (!lampPsp || !fileObj || lampPsp.uploading) return;
+    const { sk, jenis } = lampPsp;
+    setLampPsp(l => ({ ...l, uploading: true, galat: "" }));
     try {
-      const fd = new FormData();
-      fd.append("file", fileObj);
-      // Jenis dokumen ikut dikirim — inilah yang membuat berkas terhitung
-      // memenuhi butir wajib. Tanpa itu ia tersimpan, tetapi kelengkapannya
-      // tetap dilaporkan kurang (menebak jenis dari nama berkas akan
-      // melaporkan "lengkap" untuk berkas yang belum tentu benar).
-      fd.append("jenis", lampPsp.jenis || "");
-      const res = await axios.post(`${API}/penggunaan/psp/${lampPsp.sk.id}/lampiran`, fd);
-      toast.success("Lampiran terunggah");
-      setLampPsp((l) => (l ? { ...l, uploading: false, jenis: "",
-        sk: { ...l.sk, lampiran: res.data?.lampiran || [] } } : l));
+      const hasil = await kirimArsipPsp(`${API}/penggunaan/psp/${sk.id}`, {
+        file: fileObj, jenis: jenis || "",
+      });
+      toast.success(hasil.message || "Lampiran terkonfirmasi di arsip");
+      setLampPsp(l => l?.sk.id === sk.id ? { ...l, uploading: false, jenis: "",
+        sk: { ...l.sk, lampiran: hasil.lampiran } } : l);
       muatSyaratPsp();
-      loadPsp();
     } catch (e) {
-      toast.error(e?.response?.data?.detail || "Gagal mengunggah lampiran");
-      setLampPsp((l) => (l ? { ...l, uploading: false } : l));
+      setLampPsp(l => l?.sk.id === sk.id ? { ...l, uploading: false, galat: e.message } : l);
+    } finally {
+      loadPsp();
     }
   };
 
@@ -1959,50 +1951,60 @@ export default function PenggunaanPage({ user, onBack }) {
       </Dialog>
 
       {/* ── Dialog penetapan PSP: nomor, tanggal, dan arsip SK bertanda tangan ── */}
-      <Dialog open={!!tetapkanPsp} onOpenChange={(o) => { if (!o) setTetapkanPsp(null); }}>
+      <Dialog open={!!tetapkanPsp} onOpenChange={(o) => { if (!o && !tetapkanPsp?.saving) setTetapkanPsp(null); }}>
         <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-2xl rounded-xl sm:p-7">
           <DialogHeader>
             <DialogTitle>Tetapkan PSP</DialogTitle>
             <DialogDescription className="text-xs">
-              Isi nomor dan tanggal, lalu unggah SK PSP bertanda tangan.
+              {tetapkanPsp?.sk.sk_terarsip
+                ? "SK bertanda tangan sudah terarsip. Periksa nomor dan tanggal, lalu pilih Tetapkan tanpa mengunggah ulang."
+                : "Isi nomor dan tanggal, lalu unggah SK PSP bertanda tangan."}
             </DialogDescription>
           </DialogHeader>
           {tetapkanPsp && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="text-xs font-medium block mb-1" htmlFor="psp-tetap-nomor">Nomor SK</label>
-                <Input id="psp-tetap-nomor" value={tetapkanPsp.nomor}
+                <Input id="psp-tetap-nomor" disabled={tetapkanPsp.saving} value={tetapkanPsp.nomor}
                   onChange={(e) => setTetapkanPsp((x) => ({ ...x, nomor: e.target.value }))}
                   data-testid="psp-tetapkan-nomor" />
               </div>
               <div>
                 <label className="text-xs font-medium block mb-1" htmlFor="psp-tetap-tgl">Tanggal SK</label>
-                <Input id="psp-tetap-tgl" type="date" value={tetapkanPsp.tanggal}
-                  max={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}
+                <Input id="psp-tetap-tgl" type="date" disabled={tetapkanPsp.saving}
+                  value={tetapkanPsp.tanggal} max={hariPsp()}
                   onChange={(e) => setTetapkanPsp((x) => ({ ...x, tanggal: e.target.value }))} />
               </div>
+              {tetapkanPsp.sk.sk_terarsip && (
+                <div className="sm:col-span-2 rounded-lg bg-muted p-3 text-xs break-words">
+                  <b>Arsip SK PSP yang tersedia</b>
+                  {(tetapkanPsp.sk.lampiran || []).filter(l => l.jenis === "sk_psp").map(l =>
+                    <p key={l.file_id}>{l.filename}</p>)}
+                </div>
+              )}
               <div className="sm:col-span-2">
                 <label className="text-xs font-medium block mb-1" htmlFor="psp-tetap-file">
-                  SK PSP bertanda tangan (PDF/JPG/PNG, maks 10MB){tetapkanPsp.sk.sk_terarsip ? " — sudah ada arsip, opsional" : ""}
+                  {tetapkanPsp.sk.sk_terarsip ? "Tambahkan SK lain bila diperlukan" : "SK PSP bertanda tangan"} (PDF/JPG/PNG/WEBP, maks 10 MB)
                 </label>
-                <Input id="psp-tetap-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp"
-                  onChange={(e) => setTetapkanPsp((x) => ({ ...x, file: e.target.files?.[0] || null }))}
+                <Input id="psp-tetap-file" type="file" disabled={tetapkanPsp.saving} accept=".pdf,.jpg,.jpeg,.png,.webp"
+                  onChange={(e) => { const file = e.target.files?.[0] || null; setTetapkanPsp(x => ({ ...x, file })); }}
                   data-testid="psp-tetapkan-file" />
               </div>
+              {tetapkanPsp.galat && <p className="sm:col-span-2 text-sm text-red-600" role="alert">{tetapkanPsp.galat}</p>}
             </div>
           )}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="outline" onClick={() => setTetapkanPsp(null)}>Batal</Button>
+            <Button variant="outline" disabled={tetapkanPsp?.saving} onClick={() => setTetapkanPsp(null)}>Batal</Button>
             <Button onClick={kirimTetapkanPsp} disabled={tetapkanPsp?.saving}
               className="bg-sky-600 hover:bg-sky-700 text-white" data-testid="psp-tetapkan-simpan">
-              {tetapkanPsp?.saving && <Loader2 className="w-4 h-4 animate-spin mr-1.5" />}Tetapkan
+              {tetapkanPsp?.saving && <Loader2 className="w-4 h-4 animate-spin mr-1.5" />}{tetapkanPsp?.saving ? "Menyimpan penetapan…" : "Tetapkan"}
             </Button>
           </div>
         </DialogContent>
       </Dialog>
 
       {/* ── Dialog lampiran SK PSP (arsip scan SK + dokumen pendukung) ── */}
-      <Dialog open={!!lampPsp} onOpenChange={(o) => { if (!o) setLampPsp(null); }}>
+      <Dialog open={!!lampPsp} onOpenChange={(o) => { if (!o && !lampPsp?.uploading) setLampPsp(null); }}>
         <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-3xl rounded-xl sm:p-7">
           <DialogHeader className="text-left space-y-1">
             <DialogTitle className="text-base leading-snug">Dokumen Usulan & Arsip SK PSP</DialogTitle>
@@ -2062,7 +2064,7 @@ export default function PenggunaanPage({ user, onBack }) {
               sebelum menyadari ada jenis yang harus dipilih. */}
           <div className="rounded-lg border border-border p-2.5 space-y-2">
             <p className="text-xs font-bold">Unggah berkas</p>
-            <select value={lampPsp?.jenis || ""}
+            <select disabled={lampPsp?.uploading} value={lampPsp?.jenis || ""}
               onChange={(e) => setLampPsp((l) => ({ ...l, jenis: e.target.value }))}
               className="w-full h-9 rounded-md border border-input bg-background px-2 text-xs"
               data-testid="psp-lampiran-jenis">
@@ -2074,14 +2076,15 @@ export default function PenggunaanPage({ user, onBack }) {
                 </option>
               ))}
             </select>
-            <input ref={lampPspInputRef} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" className="hidden"
+            <input ref={lampPspInputRef} data-testid="psp-lampiran-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" className="hidden"
               onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) unggahLampiranPsp(f); }} />
             <Button size="sm" variant="outline" className="h-9 text-xs min-h-0 self-start"
               disabled={lampPsp?.uploading || (lampPsp?.sk?.lampiran || []).length >= 10}
               onClick={() => lampPspInputRef.current?.click()} data-testid="penggunaan-psp-lampiran-unggah">
               {lampPsp?.uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : <Upload className="w-3.5 h-3.5 mr-1.5" />}
-              Unggah Berkas
+              {lampPsp?.uploading ? "Mengunggah…" : "Unggah Berkas"}
             </Button>
+            {lampPsp?.galat && <p role="alert" className="text-sm text-red-600">{lampPsp.galat}</p>}
           </div>
           {(lampPsp?.sk?.lampiran || []).length === 0 ? (
             <p className="text-xs text-muted-foreground text-center py-4">Belum ada lampiran.</p>

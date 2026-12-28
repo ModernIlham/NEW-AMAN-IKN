@@ -8,8 +8,9 @@ usul serah) tersedia di modul ini (PMK 40/2024 & 120/2024 — pustaka §1);
 transisi terminalnya memproyeksikan status ke master aset.
 """
 import asyncio
+import hashlib
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import (
     APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile,
@@ -195,6 +196,10 @@ async def aset_pemegang(
             })
     out.sort(key=lambda x: (x["asset_name"] or "", x["asset_code"] or ""))
     return {"items": out, "total": len(out)}
+
+
+def _hari_psp():
+    return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
 
 
 class PspIn(BaseModel):
@@ -407,7 +412,7 @@ async def catat_psp(payload: PspIn, user: dict = Depends(require_writer)):
     from datetime import datetime as dt
 
     data = payload.model_dump()
-    today_iso = dt.now(timezone.utc).date().isoformat()
+    today_iso = _hari_psp()
     errors = validate_psp(data, today_iso, draf=bool(data.get("sebagai_draf")))
     if errors:
         raise HTTPException(status_code=400, detail="; ".join(errors))
@@ -519,46 +524,68 @@ async def transisi_pengajuan_psp(sk_id: str, payload: TransisiPengajuanIn,
     operator selalu menerima 403. Penetapan, penolakan, dan pengembalian tetap
     khusus admin. Penetapan wajib nomor/tanggal SK DAN arsip SK PSP yang
     sudah ditandatangani (lampiran jenis `sk_psp`)."""
-    from datetime import datetime as dt
+    return await _proses_status_psp(sk_id, payload, admin)
 
+
+@penggunaan_router.post("/penggunaan/psp/{sk_id}/tetapkan")
+async def tetapkan_psp(sk_id: str, nomor_sk: str = Form(...), tanggal_sk: str = Form(...),
+                       file: UploadFile | None = File(None), admin: dict = Depends(require_admin)):
+    """Satu pengiriman untuk SK, riwayat dan penetapan. Arsip yang ada boleh digunakan."""
+    payload = TransisiPengajuanIn(status="ditetapkan", nomor_sk=nomor_sk, tanggal_sk=tanggal_sk)
+    return await _proses_status_psp(sk_id, payload, admin, file)
+
+
+async def _baca_psp(sk_id, user):
     sk = await db.psp.find_one({"id": sk_id}, {"_id": 0})
     if not sk:
-        raise HTTPException(status_code=404, detail="Usulan tidak ditemukan")
-    await pastikan_akses_dok_satker(admin, sk)  # isolasi satker
+        raise HTTPException(404, "Usulan tidak ditemukan")
+    await pastikan_akses_dok_satker(user, sk)
+    return sk
+
+
+@penggunaan_router.get("/penggunaan/psp/{sk_id}/hasil")
+async def hasil_psp(sk_id: str, user: dict = Depends(require_user)):
+    """Konfirmasi setelah respons terputus tanpa bergantung pada batas daftar register."""
+    sk = await _baca_psp(sk_id, user)
+    return {**{k: sk.get(k) for k in ("id", "nomor_sk", "tanggal_sk", "lampiran")},
+            "status_pengajuan": status_pengajuan_psp(sk), "sk_terarsip": sk_psp_terarsip(sk)}
+
+
+async def _proses_status_psp(sk_id, payload, admin, file=None):
+    sk = await _baca_psp(sk_id, admin)
     if payload.status != "diajukan" and admin.get("role") != "admin":
-        raise HTTPException(status_code=403, detail=(
-            "Penetapan, penolakan, dan pengembalian usulan PSP hanya oleh admin"))
-    today_iso = dt.now(timezone.utc).date().isoformat()
-    data = payload.model_dump()
-    errors = validate_transisi_pengajuan_psp(sk, payload.status, data, today_iso)
+        raise HTTPException(403, "Penetapan, penolakan, dan pengembalian usulan PSP hanya oleh admin")
+    tetap = payload.status == "ditetapkan"
+    errors = validate_transisi_pengajuan_psp(sk, payload.status, payload.model_dump(), _hari_psp())
     if errors:
-        raise HTTPException(status_code=400, detail="; ".join(errors))
+        raise HTTPException(400, "; ".join(errors))
     if payload.status in ("diajukan", "ditetapkan"):
         await _periksa_aset_psp([a.get("asset_id") for a in sk.get("aset") or []],
                                 sk.get("jenis"), kecuali_sk=sk_id)
-    if payload.status == "ditetapkan" and not sk_psp_terarsip(sk):
-        raise HTTPException(status_code=400, detail=(
-            "Unggah SK PSP yang sudah ditandatangani (jenis dokumen 'SK PSP') "
-            "sebelum menetapkan — register PSP menjadi arsip SK-nya"))
-    now = dt.now(timezone.utc).isoformat()
+    if tetap and file is None and not sk_psp_terarsip(sk):
+        raise HTTPException(400, "Unggah SK PSP yang sudah ditandatangani sebelum menetapkan.")
+    now = datetime.now(timezone.utc).isoformat()
     update = {"status_pengajuan": payload.status, "updated_at": now}
-    if payload.status == "ditetapkan":
-        update["nomor_sk"] = payload.nomor_sk.strip()
-        update["tanggal_sk"] = payload.tanggal_sk.strip()[:10]
+    push = {"riwayat_pengajuan": {"status": payload.status, "tanggal": now,
+                                 "oleh": admin.get("username"), "catatan": str(payload.catatan or "").strip()}}
+    kondisi = {"id": sk_id, "status_pengajuan": sk.get("status_pengajuan")}
+    entri = None
+    if tetap:
+        update.update(nomor_sk=payload.nomor_sk.strip(), tanggal_sk=payload.tanggal_sk.strip()[:10])
+        # Ikat pengesahan pada daftar arsip yang diperiksa, termasuk jika
+        # seseorang menghapus SK terakhir selama proses penetapan.
+        kondisi["lampiran"] = sk.get("lampiran")
+        if file is not None:
+            entri = await _siapkan_lampiran_psp(sk, file, JENIS_LAMPIRAN_SK_PSP, admin)
+            if entri:
+                push["lampiran"] = entri
     res = await db.psp.find_one_and_update(
-        # Anti-balapan: status lama diikutkan di filter (record lama tanpa
-        # field status terminal "ditetapkan" — tak pernah sampai sini)
-        {"id": sk_id, "status_pengajuan": sk.get("status_pengajuan")},
-        {"$set": update,
-         "$push": {"riwayat_pengajuan": {
-             "status": payload.status, "tanggal": now,
-             "oleh": admin.get("username"),
-             "catatan": str(payload.catatan or "").strip()}}},
-        projection={"_id": 0}, return_document=True,
-    )
+        kondisi, {"$set": update, "$push": push}, projection={"_id": 0}, return_document=True)
     if not res:
-        raise HTTPException(status_code=409,
-                            detail="Status usulan berubah oleh proses lain — muat ulang")
+        # Hanya hapus berkas baru bila MongoDB memastikan tidak ada penulisan.
+        if entri:
+            await delete_document_from_gridfs(entri["file_id"])
+        raise HTTPException(409, "Status atau lampiran usulan berubah. Periksa register PSP.")
     return res
 
 
@@ -665,20 +692,38 @@ async def unggah_lampiran_psp(sk_id: str, file: UploadFile = File(...),
     if jenis and jenis not in KATALOG_DOKUMEN:
         raise HTTPException(status_code=400,
                             detail="Jenis dokumen tidak dikenal")
-    sk = await db.psp.find_one(
-        {"id": sk_id}, {"_id": 0, "id": 1, "lampiran": 1, "kode_satker": 1})
-    if not sk:
-        raise HTTPException(status_code=404, detail="SK tidak ditemukan")
-    await pastikan_akses_dok_satker(user, sk)
-    if len(sk.get("lampiran") or []) >= _MAX_LAMPIRAN:
-        raise HTTPException(status_code=400,
-                            detail=f"Maksimal {_MAX_LAMPIRAN} lampiran per SK")
+    sk = await _baca_psp(sk_id, user)
+    entri = await _siapkan_lampiran_psp(sk, file, jenis, user)
+    if not entri:
+        return {"message": "Berkas yang sama sudah terarsip", "lampiran": sk["lampiran"]}
+    # Pengecekan kedua pada saat menulis mengatasi klik serentak di dua tab.
+    res = await db.psp.find_one_and_update(
+        {"id": sk_id, f"lampiran.{_MAX_LAMPIRAN - 1}": {"$exists": False},
+         "lampiran": {"$not": {"$elemMatch": {"jenis": jenis, "sha256_asli": entri["sha256_asli"]}}}},
+        {"$push": {"lampiran": entri}, "$set": {"updated_at": entri["tanggal"]}},
+        projection={"_id": 0, "lampiran": 1}, return_document=True)
+    if not res:
+        await delete_document_from_gridfs(entri["file_id"])
+        terbaru = await _baca_psp(sk_id, user)
+        if _sudah_diunggah(terbaru, jenis, entri["sha256_asli"]):
+            return {"message": "Berkas yang sama sudah terarsip", "lampiran": terbaru["lampiran"]}
+        raise HTTPException(409, "Daftar lampiran berubah atau penuh. Periksa arsip PSP.")
+    return {"message": "Lampiran terunggah", "lampiran": res["lampiran"]}
+
+
+def _sudah_diunggah(sk, jenis, sidik):
+    return any(l.get("jenis") == jenis and l.get("sha256_asli") == sidik
+               for l in sk.get("lampiran") or [])
+
+
+async def _siapkan_lampiran_psp(sk, file, jenis, user):
+    """Sidik dihitung dari berkas asli agar percobaan ulang tetap dikenali sesudah kompresi."""
     filename = (file.filename or "dokumen.pdf").strip() or "dokumen.pdf"
     ext = _lampiran_ext(filename)
     if not ext:
         raise HTTPException(status_code=400,
                             detail="Lampiran harus PDF atau gambar (JPG/PNG/WEBP)")
-    file_bytes = await file.read()
+    file_bytes = await file.read(_MAX_LAMPIRAN_BYTES + 1)
     if not file_bytes:
         raise HTTPException(status_code=400, detail="File kosong")
     if len(file_bytes) > _MAX_LAMPIRAN_BYTES:
@@ -686,32 +731,21 @@ async def unggah_lampiran_psp(sk_id: str, file: UploadFile = File(...),
     if ext == ".pdf" and not file_bytes[:5].startswith(b"%PDF"):
         raise HTTPException(status_code=400, detail="File bukan PDF yang valid")
 
-    # GERBANG KOMPRESI — satu aturan untuk satu aplikasi utuh. Lampiran modul
-    # siklus dulu ditulis apa adanya, jadi PDF hasil pindai dan foto bukti
-    # masuk GridFS tanpa pernah menyentuh rantai berjenjang.
-    #
-    # `content_type` DAN `filename` entri diambil dari metadata yang
-    # DIKEMBALIKAN gerbang, bukan dari ekstensi: rantai gambar mengembalikan
-    # JPEG walau masukannya PNG, dan entri yang tetap menyebut `.png` membuat
-    # pengguna mengunduh berkas yang isinya tak sesuai namanya.
+    sidik = hashlib.sha256(file_bytes).hexdigest()
+    if _sudah_diunggah(sk, jenis, sidik):
+        return None
+    if len(sk.get("lampiran") or []) >= _MAX_LAMPIRAN:
+        raise HTTPException(400, f"Maksimal {_MAX_LAMPIRAN} lampiran per SK")
     from gerbang_media import tulis_media
-    file_id, _meta = await tulis_media(
+    # SK bertanda tangan, termasuk pindaian, diarsipkan utuh. Lampiran
+    # pendukung lain tetap mengikuti jalur kompresi aplikasi.
+    file_id, meta = await tulis_media(
         file_bytes, nama=filename, content_type=_LAMPIRAN_MEDIA[ext],
-        metadata={"kind": "psp", "sk_id": sk_id})
-
-    entri = {"file_id": file_id, "filename": _meta["filename"],
-             "content_type": _meta["content_type"],
-             "jenis": jenis,
-             "oleh": user.get("username"),
-             "tanggal": datetime.now(timezone.utc).isoformat()}
-    res = await db.psp.find_one_and_update(
-        {"id": sk_id},
-        {"$push": {"lampiran": entri}, "$set": {"updated_at": entri["tanggal"]}},
-        projection={"_id": 0, "lampiran": 1}, return_document=True)
-    if not res:
-        await delete_document_from_gridfs(str(file_id))
-        raise HTTPException(status_code=404, detail="SK tidak ditemukan")
-    return {"message": "Lampiran terunggah", "lampiran": res.get("lampiran") or []}
+        kelas="mentah" if jenis == JENIS_LAMPIRAN_SK_PSP else "auto",
+        metadata={"kind": "psp", "sk_id": sk["id"]})
+    return {"file_id": file_id, "filename": meta["filename"], "content_type": meta["content_type"],
+            "jenis": jenis, "sha256_asli": sidik, "oleh": user.get("username"),
+            "tanggal": datetime.now(timezone.utc).isoformat()}
 
 
 @penggunaan_router.get("/penggunaan/psp/{sk_id}/lampiran/{file_id}")
@@ -743,7 +777,9 @@ async def hapus_lampiran_psp(sk_id: str, file_id: str,
     """Hapus lampiran salah unggah (khusus admin)."""
     sk = await db.psp.find_one(scope_query_field_satker(_admin, {"id": sk_id}),
                                {"_id": 0, "lampiran": 1, "status_pengajuan": 1})
-    if sk and status_pengajuan_psp(sk) == "ditetapkan":
+    if not sk:
+        raise HTTPException(404, "SK tidak ditemukan")
+    if status_pengajuan_psp(sk) == "ditetapkan":
         arsip = [l for l in sk.get("lampiran") or []
                  if str(l.get("jenis") or "") == JENIS_LAMPIRAN_SK_PSP]
         if len(arsip) == 1 and arsip[0].get("file_id") == file_id:
@@ -751,11 +787,12 @@ async def hapus_lampiran_psp(sk_id: str, file_id: str,
                 "Ini satu-satunya arsip SK PSP bertanda tangan untuk SK yang sudah "
                 "ditetapkan — unggah penggantinya dulu, baru hapus yang lama"))
     res = await db.psp.update_one(
-        scope_query_field_satker(_admin, {"id": sk_id}),
+        scope_query_field_satker(_admin, {"id": sk_id, "lampiran": sk.get("lampiran"),
+                                          "status_pengajuan": sk.get("status_pengajuan")}),
         {"$pull": {"lampiran": {"file_id": file_id}},
          "$set": {"updated_at": datetime.now(timezone.utc).isoformat()}})
     if res.matched_count == 0:
-        raise HTTPException(status_code=404, detail="SK tidak ditemukan")
+        raise HTTPException(409, "Status atau lampiran usulan berubah. Periksa register PSP.")
     if res.modified_count:
         await delete_document_from_gridfs(file_id)
     return {"ok": True, "file_id": file_id}

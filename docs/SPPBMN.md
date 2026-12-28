@@ -22,3 +22,14 @@ Di **Penggunaan BMN → Pemegang → Buat BAST**, opsi SPPBMN aktif sejak awal u
 Jika KPB tidak merangkap wakil unit, ia menandatangani BAST sebagai penyerah atau pada bagian Mengetahui. Hanya KPB yang menandatangani halaman terakhir SPPBMN. SPTJ tetap ditandatangani setiap penyata. Tautan elektronik memeriksa halaman cetak. Pada tanda tangan basah, petugas wajib memeriksa seluruh dokumen termasuk tanda tangan KPB sebelum memverifikasi bukti.
 
 Arsip lama tetap seperti semula. Revisi perubahan dapat memuat surat baru dan memeriksa kembali pejabat yang berlaku. Isi nomor baru bila diperlukan. Pencabutan, mutasi, pinjaman sementara, dan pengembalian tidak menerbitkan penunjukan baru. Pergantian penugasan menunggu pengesahan sesuai prosedur BAST.
+
+## Pergantian koordinator atau PJ operasional
+
+Pada AMAN, SPPBMN dan SPTJ mengikuti versi BAST. Salinan cetak atau draf lampiran tidak mengubah penugasan aktif. Untuk memperbarui susunan petugas pada unit yang sama, buka **Penggunaan BMN → Pemegang → Riwayat BAST**, pilih dokumen terbaru, lalu **Revisi → Mengubah**.
+
+- Pertahankan seluruh daftar barang BAST sumber. Ubah nama dan cakupan petugas yang terdampak, lalu cantumkan alasan perubahan, tanggal efektif dan dasar penugasan.
+- Untuk pergantian koordinator, pertahankan PJ operasional bila barang tetap di tangan orang yang sama. Untuk pergantian PJ, cocokkan kode barang, NUP, kondisi, lokasi dan bukti penyerahan fisik dari pemegang lama ke pemegang baru.
+- Periksa penyerah yang berwenang, nomor BAST pengganti dan nomor SPPBMN sesuai register satker. Jika kedua lampiran dipilih, AMAN menerbitkan ulang SPPBMN kolektif dan SPTJ semua petugas pada versi pengganti. Lengkapi tanda tangan dan verifikasi sebelum memeriksa BMN Saya.
+- Bila yang terjadi adalah mutasi pemegang fisik untuk sebagian barang, tersedia BAST mutasi pengguna tersendiri. BAST mutasi tidak memperbarui daftar petugas pada SPPBMN lama.
+
+Ini adalah alur aplikasi. Format perubahan penugasan yang berlaku di satker mengikuti tata naskah dan kewenangan pejabat setempat.
