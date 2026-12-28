@@ -73,20 +73,26 @@ async def siapkan_otomasi_bast(database, bast, assets):
         aksi = "cabut"
     p2 = bast.get("pihak_kedua") or {}
     pjs = bast.get("penanggung_jawab_tambahan") or []
+    unit = (teks(bast.get("unit_kerja_penerima")) if jenis == "operasional_unit"
+            and bast.get("kapasitas_penerima") == "unit_kerja" else "")
     resolved = {}
     if aksi == "serah" and bast.get("sppbmn"):
         orang = [p2, *pjs]
         master = await pegawai_satker(database, kode, orang)
         resolved = {id(p): hasil for p, hasil in zip(orang, master, strict=True)}
     elif aksi == "serah":
-        for pihak in [p2, *pjs]:
+        for pihak in (pjs if unit else [p2, *pjs]):
             resolved[id(pihak)] = await _pegawai(database, pihak, kode)
     items, used_aliases = [], set()
     for asset in assets:
         pihak = p2
+        aksi_item = aksi
         if jenis == "operasional_unit":
-            # Pembagian sama dengan daftar_penyata: PJ eksplisit, sisanya p2.
+            # Wakil unit menandatangani dokumen tanpa memperoleh akses pribadi.
             pihak = next((p for p in pjs if asset["id"] in (p.get("asset_ids") or [])), p2)
+            if unit and pihak is p2 and aksi == "serah":
+                pihak = {"nama": unit}
+                aksi_item = "unit"
         peg, alasan = resolved.get(id(pihak), (None, ""))
         try:
             aliases = alias_identitas_aset(asset, kode)
@@ -98,7 +104,7 @@ async def siapkan_otomasi_bast(database, bast, assets):
         if not aksi:
             alasan = "Jenis BAST lainnya perlu penetapan tanggung jawab oleh petugas"
         items.append({
-            "asset_id": asset["id"], "aksi": aksi or "tinjau",
+            "asset_id": asset["id"], "aksi": aksi_item or "tinjau",
             "penerima": {"pegawai_id": teks((peg or {}).get("id")),
                           **{k: teks(pihak.get(k)) for k in ("nama", "nip", "jabatan")}},
             "ikatan_awal": ikatan_sumber(asset, kode), "alias": aliases,
@@ -195,7 +201,7 @@ async def _terapkan_item(database, bast, item, bukti, oleh):
         raise HTTPException(409, "Bukti BAST berubah setelah penerapan; gunakan revisi resmi")
     if sudah:
         expected = {**item["ikatan_awal"], "bast_id": bast["id"]}
-        if item["aksi"] == "serah":
+        if item["aksi"] in {"serah", "unit"}:
             expected.update({"user": _nama(item["penerima"]["nama"]), "pengguna_nip": item["penerima"]["nip"]})
         elif item["aksi"] == "kembali":
             expected.update({"user": "", "pengguna_nip": ""})
@@ -217,13 +223,16 @@ async def _terapkan_item(database, bast, item, bukti, oleh):
                   "bast_terakhir": {"id": bast["id"], "jenis": bast["jenis"],
                     "nomor": bast.get("nomor", ""), "tanggal": bast.get("tanggal", ""),
                     "penerima": item["penerima"].get("nama", ""), "tt_dicabut": False}}
-        if item["aksi"] == "serah":
+        if item["aksi"] in {"serah", "unit"}:
             update.update({"user": item["penerima"]["nama"],
                            "pengguna_nip": item["penerima"]["nip"],
                            "pengguna_jabatan": item["penerima"].get("jabatan", "")})
         elif item["aksi"] == "kembali":
             update.update({"user": "", "pengguna_nip": "", "pengguna_jabatan": "",
                            "pengguna_melekat_ke": ""})
+        if item["aksi"] in {"serah", "unit"} and bast.get("kapasitas_penerima") == "unit_kerja":
+            update.update({"pengguna_melekat_ke": "Operasional", "operasional_jenis": "Unit/Tempat/Tugas"})
+            update["bast_terakhir"]["unit_kerja_penerima"] = bast["unit_kerja_penerima"]
         # 'cabut' tidak menyatakan barang sudah kembali secara fisik.
         if bukti["jenis"] == "basah" and item["aksi"] != "cabut":
             from penggunaan_utils import snapshot_bast
@@ -252,6 +261,9 @@ async def _terapkan_item(database, bast, item, bukti, oleh):
         raise HTTPException(409, "Amanah sudah berubah lagi; proyeksi lama tidak diaktifkan")
     await _segarkan_aset(terkini, oleh)
     await _tutup_lama(database, asset, item, pid, oleh, now)
+    if item["aksi"] == "unit":
+        return {"asset_id": aid, "status": "unit",
+                "alasan": "Penempatan unit tercatat tanpa penugasan perorangan"}
     if item["aksi"] in {"kembali", "cabut"}:
         return {"asset_id": aid, "status": "ditutup", "alasan": (
             "Akses ditutup; penyelesaian tanggung jawab perlu petugas" if item["aksi"] == "cabut" else "Pengembalian tercatat")}
@@ -382,7 +394,7 @@ async def sinkronkan_bast(database, bast_id, oleh="sistem"):
                     hasil.append(await _terapkan_item(database, bast, item, bukti, oleh))
                 except HTTPException as exc:
                     hasil.append({"asset_id": item["asset_id"], "status": "perlu_tinjauan", "alasan": str(exc.detail)})
-            jumlah = sum(h["status"] in {"aktif", "ditutup"} for h in hasil)
+            jumlah = sum(h["status"] in {"aktif", "ditutup", "unit"} for h in hasil)
             status = "selesai" if jumlah == len(hasil) else "sebagian" if jumlah else "perlu_tinjauan"
             alasan = "Amanah mengikuti BAST sah" if status == "selesai" else "Ada barang yang perlu ditinjau petugas; hasil yang sudah diterapkan tetap tercatat"
             if status == "selesai":

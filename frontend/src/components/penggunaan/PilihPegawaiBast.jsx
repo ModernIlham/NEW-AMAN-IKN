@@ -38,7 +38,7 @@ export function pihakDariPegawai(p) {
 
 /** `pihak`: isian pihak saat ini — dipakai mengenali tautan ke orang luar
  *  (dari direktori, atau dari BAST lama yang direvisi). */
-export default function PilihPegawaiBast({ daftar = [], value = "", onPilih, testId, label = "Tautkan Master Pegawai", pihak = null }) {
+export default function PilihPegawaiBast({ daftar = [], value = "", onPilih, testId, label = "Tautkan Master Pegawai", pihak = null, internalSaja = false }) {
   const aktif = daftar.filter(p => p.status !== "meninggal");
   const [kelompok, setKelompok] = useState("internal");
   const [tataran, setTataran] = useState("pusat");
@@ -47,15 +47,16 @@ export default function PilihPegawaiBast({ daftar = [], value = "", onPilih, tes
   const tautLuar = !!value && (luar?.id === value
     || ["eksternal", "pihak_ketiga"].includes(pihak?.kelompok));
   return <div className="min-w-0 space-y-1">
-    <PilihKelompok kelompok={kelompok} tataran={tataran} awalanTestId={`${testId}-pilih`}
-      onKelompok={(k) => { setKelompok(k); setLuar(null); }} onTataran={setTataran} />
-    {kelompok === "internal" ? <>
+    {!internalSaja && <PilihKelompok kelompok={kelompok} tataran={tataran} awalanTestId={`${testId}-pilih`}
+      onKelompok={(k) => { setKelompok(k); setLuar(null); }} onTataran={setTataran} />}
+    {internalSaja || kelompok === "internal" ? <>
       <PilihanRingkas options={aktif.map(p => ({ value: String(p.id), label: p.nama,
         description: [p.nip || "Tanpa NIP/NIK", p.unit_kerja, p.email, `ID …${String(p.id).slice(-6)}`].filter(Boolean).join(" · "),
         searchText: [p.nama, p.nip, p.unit_kerja, p.unit_organisasi, p.email].join(" "),
       }))} value={value} onChange={id => onPilih(aktif.find(p => String(p.id) === id) || null)} label={label} testId={testId}
-        placeholder="Pilih pegawai / isi pihak luar" emptyLabel="Pihak luar — isi identitas manual" />
-      {value && !tautLuar && !aktif.some(p => String(p.id) === String(value)) && <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">Pegawai tertaut tidak tersedia. Pilih ulang atau kosongkan untuk pihak luar.</p>}
+        placeholder={internalSaja ? "Pilih wakil unit" : "Pilih pegawai / isi pihak luar"}
+        emptyLabel={internalSaja ? "Isi identitas manual" : "Pihak luar — isi identitas manual"} />
+      {value && !tautLuar && !aktif.some(p => String(p.id) === String(value)) && <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">Pegawai tertaut tidak tersedia. Pilih ulang atau isi identitas manual.</p>}
     </> : <CariOrangLuar kelompok={kelompok} tataran={tataran} onPilih={pilihLuar}
       testId={`${testId}-luar`} terpilihNip={luar?.nip || ""} />}
     {tautLuar && (
@@ -76,6 +77,6 @@ export default function PilihPegawaiBast({ daftar = [], value = "", onPilih, tes
         Pastikan ada surat kuasa, atau pilih pengurus yang berwenang.
       </p>
     )}
-    <details className="text-xs text-muted-foreground"><summary className="min-h-[44px] cursor-pointer content-center">Tentang identitas & akses BMN Saya</summary><p className="pb-2">Pilihan mengisi identitas otomatis. Email unik yang layak mendapat akses setelah BAST sah; masalah email/akses ditinjau admin. Pihak luar — termasuk orang instansi eksternal dan pihak ketiga dari direktori — tetap dapat dicatat tanpa akses BMN Saya otomatis.</p></details>
+    {!internalSaja && <details className="text-xs text-muted-foreground"><summary className="min-h-[44px] cursor-pointer content-center">Tentang identitas & akses BMN Saya</summary><p className="pb-2">Pilihan mengisi identitas otomatis. Email unik yang layak mendapat akses setelah BAST sah; masalah email/akses ditinjau admin. Pihak luar — termasuk orang instansi eksternal dan pihak ketiga dari direktori — tetap dapat dicatat tanpa akses BMN Saya otomatis.</p></details>}
   </div>;
 }

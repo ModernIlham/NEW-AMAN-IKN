@@ -43,6 +43,10 @@ def sidik_isi_bast(bast) -> str:
     # Jangan mengubah sidik lama dengan menambahkan kunci bernilai null.
     if b.get("sppbmn"):
         isi["sppbmn"] = b["sppbmn"]
+    # Jangan mengubah sidik dokumen lama yang belum memuat kapasitas.
+    for key in ("kapasitas_penerima", "unit_kerja_penerima", "penerima_merangkap_kpb"):
+        if key in b:
+            isi[key] = b[key]
     isi["portal_items"] = [{k: item.get(k) for k in _ITEM_OTOMASI}
                             for item in (b.get("portal_otomasi") or {}).get("items", [])]
     # Foto dapat ditambah untuk dokumentasi tanpa mengubah naskah yang tidak

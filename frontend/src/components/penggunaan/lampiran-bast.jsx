@@ -5,6 +5,7 @@ import { Textarea } from "@/components/ui/textarea";
 export default function LampiranBast({
   isTersedia,
   isSalinan = false,
+  wakilUnit = false,
   alasanSppbmn = "",
   isDrafPernyataan = false,
   isOperasional,
@@ -27,7 +28,7 @@ export default function LampiranBast({
       isDrafPernyataan,
     ],
     ["tampilkan_nilai", "tampilkan-nilai", "Nilai perolehan pada PDF", isNilai],
-  ];
+  ].filter(([key]) => !wakilUnit || key !== "surat_pernyataan");
   const pilihan =
     isTersedia || isSalinan
       ? [
@@ -147,6 +148,7 @@ LampiranBast.propTypes = {
   isNilai: PropTypes.bool.isRequired,
   isOperasional: PropTypes.bool.isRequired,
   isSalinan: PropTypes.bool,
+  wakilUnit: PropTypes.bool,
   isSppbmn: PropTypes.bool.isRequired,
   isSurat: PropTypes.bool.isRequired,
   isTersedia: PropTypes.bool.isRequired,

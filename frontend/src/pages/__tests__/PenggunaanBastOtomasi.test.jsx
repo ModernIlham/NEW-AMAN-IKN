@@ -6,7 +6,7 @@ import { downloadFileWithProgress } from "@/lib/downloadFile";
 
 jest.mock("axios");
 jest.mock("@/lib/downloadFile", () => ({ downloadFileWithProgress: jest.fn(async () => {}) }));
-const pegawai = [{ id: "p1", nama: "Budi", nip: "111", email: "satu@example.test" }, { id: "p2", nama: "Budi", nip: "", email: "dua@example.test" }];
+const pegawai = [{ id: "p1", nama: "Budi", nip: "111", jabatan: "Direktur X", email: "satu@example.test" }, { id: "p2", nama: "Budi", nip: "", email: "dua@example.test" }];
 const bast = { id: "b1", jenis: "penggunaan_melekat", nomor: "BAST-01", tanggal: "2026-10-01", asset_ids: ["aset-lama"], aset: [{ id: "aset-lama", asset_name: "Barang sebelum mutasi", asset_code: "305", NUP: "7" }], pihak_kedua: { nama: "Budi" }, portal_otomasi: { version: 4, status: "menunggu_keabsahan", alasan: "Tanda tangan belum lengkap", hasil: [] } };
 let bastRiwayat;
 let bastTerakhir;
@@ -370,4 +370,64 @@ test("Riwayat tetap memperlihatkan SPPBMN yang tidak berlaku beserta alasannya",
   expect(dialog.getByText(bastRiwayat.alasan_sppbmn)).toBeVisible();
   expect(dialog.getByTestId("bast-surat-pernyataan")).toBeEnabled();
   expect(dialog.getAllByText("Draf")).toHaveLength(1);
+});
+
+test("wakil unit memakai operasional unit tanpa surat pribadi dan mengirim nama unit", async () => {
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-buat-bast"));
+  expect(await screen.findByRole("radio", { name: "Perorangan" })).toBeChecked();
+  fireEvent.click(screen.getByTestId("bast-surat-pernyataan"));
+  fireEvent.click(screen.getByRole("radio", { name: "Mewakili unit kerja" }));
+  expect(screen.getByTestId("bast-jenis")).toHaveValue("operasional_unit");
+  expect(screen.queryByTestId("bast-surat-pernyataan")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("bast-sppbmn")).not.toBeInTheDocument();
+  expect(screen.getByTestId("bast-penerapan-final")).toHaveTextContent("atas nama unit");
+  fireEvent.click(screen.getByTestId("bast-penerima-pegawai"));
+  fireEvent.click(await screen.findByTestId("bast-penerima-pegawai-option-p1"));
+  fireEvent.click(screen.getByTestId("bast-simpan"));
+  expect(axios.post).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText(/Unit kerja penerima/), { target: { value: "Direktorat X" } });
+  fireEvent.click(screen.getByTestId("bast-simpan"));
+  await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/bast$/),
+    expect.objectContaining({ kapasitas_penerima: "unit_kerja", unit_kerja_penerima: "Direktorat X",
+      jenis: "operasional_unit", surat_pernyataan: false, pihak_kedua: expect.objectContaining({ nip: "111" }) }),
+    expect.anything()));
+});
+
+test("revisi memuat unit lama dan membersihkan kapasitas saat berganti jenis", async () => {
+  bastRiwayat = { ...bast, jenis: "operasional_unit", kapasitas_penerima: "unit_kerja",
+    unit_kerja_penerima: "Direktorat X", pihak_kedua: { nama: "Budi", nip: "111", jabatan: "Direktur X" } };
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-riwayat-bast"));
+  fireEvent.click(await screen.findByTestId("bast-revisi-b1"));
+  expect(await screen.findByRole("radio", { name: "Mewakili unit kerja" })).toBeChecked();
+  expect(screen.getByLabelText(/Unit kerja penerima/)).toHaveValue("Direktorat X");
+  fireEvent.change(screen.getByTestId("bast-jenis"), { target: { value: "penggunaan_melekat" } });
+  expect(screen.getByRole("radio", { name: "Perorangan" })).toBeChecked();
+  expect(screen.queryByLabelText(/Unit kerja penerima/)).not.toBeInTheDocument();
+});
+
+test("KPB dipilih sebagai wakil dengan penyerah lain", async () => {
+  const biasa = axios.get.getMockImplementation();
+  axios.get.mockImplementation(url => {
+    if (url.endsWith("/pejabat/referensi")) return Promise.resolve({ data: { peran_penyerah_bast: ["kuasa_pengguna_barang", "penatausahaan_bmn"] } });
+    if (url.endsWith("/pejabat")) return Promise.resolve({ data: { items: [
+      { id: "k", nama: "Budi", jabatan: "Direktur X", nip: "111", peran: ["kuasa_pengguna_barang"] },
+      { id: "p", nama: "Sari", jabatan: "Petugas", nip: "222", peran: ["penatausahaan_bmn"] },
+    ] } });
+    return biasa(url);
+  });
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-buat-bast"));
+  fireEvent.click(await screen.findByRole("radio", { name: "Mewakili unit kerja" }));
+  fireEvent.change(screen.getByLabelText(/Unit kerja penerima/), { target: { value: "Direktorat X" } });
+  fireEvent.click(await screen.findByText("Pilih Budi (KPB) sebagai wakil unit"));
+  expect(screen.getByTestId("bast-penerima-nip")).toHaveValue("111");
+  fireEvent.change(screen.getByTestId("bast-penyerah"), { target: { value: "p" } });
+  expect(screen.getByText(/KPB menandatangani sekali/)).toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("bast-simpan"));
+  await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/bast$/),
+    expect.objectContaining({ kapasitas_penerima: "unit_kerja", penyerah_atas_nama_kpb: true,
+      pihak_pertama: expect.objectContaining({ nip: "222" }), pihak_kedua: expect.objectContaining({ nip: "111" }) }),
+    expect.anything()));
 });

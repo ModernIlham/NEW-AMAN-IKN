@@ -5,7 +5,7 @@ const LABEL = {
   menunggu_keabsahan: "Menunggu dokumen sah dan lengkap", selesai: "BMN Saya tersinkron",
   perlu_tinjauan: "Perlu ditinjau petugas", sebagian: "Sebagian penugasan perlu ditinjau",
 };
-const HASIL = { aktif: "Amanah tercatat", ditutup: "Penugasan ditutup", perlu_tinjauan: "Perlu ditinjau" };
+const HASIL = { unit: "Ditempatkan pada unit", aktif: "Amanah tercatat", ditutup: "Penugasan ditutup", perlu_tinjauan: "Perlu ditinjau" };
 
 export default function StatusOtomasiBast({ bast, onSinkronkan, sibuk = false }) {
   const data = bast?.portal_otomasi;
