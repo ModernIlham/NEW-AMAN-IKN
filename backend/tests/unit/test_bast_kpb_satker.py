@@ -1470,3 +1470,46 @@ def test_wakil_bukan_kpb_dan_koordinator_terpisah(dbx):
     assert "Mengetahui" in _teks_pdf(resp)
     assert resp.halaman_kpb < min(resp.halaman_sptj)
     assert len(_jalan(rb._penanda_tangan_bast(b, USER))) == 3
+
+
+def test_pratinjau_sebelum_booking_tidak_menulis(dbx, monkeypatch):
+    from unittest.mock import AsyncMock
+    from routes import persuratan
+
+    _jalan(_seed_dasar(dbx))
+    booking = AsyncMock(return_value=1)
+    monkeypatch.setattr(persuratan, "_no_agenda_berikut", booking)
+    payload = _payload(nomor="", booking_otomatis=True, surat_pernyataan=True,
+                       keterangan="Periksa kelengkapan sebelum digunakan")
+    resp = _jalan(rb.pratinjau_bast(payload, user=USER))
+    assert resp.media_type == "application/pdf"
+    assert "no-store" in resp.headers["Cache-Control"]
+    assert resp.headers["Content-Disposition"].startswith("inline")
+    teks = " ".join(_teks_pdf(resp).split())
+    for bagian in ("PRATINJAU BAST", "Andi Penerima", "Ratna Pemilik Dokumen",
+                   "Periksa kelengkapan", "SURAT PERNYATAAN", "3100102001"):
+        assert bagian in teks
+    booking.assert_not_awaited()
+    assert _jalan(dbx.bast_serah_terima.count_documents({})) == 0
+    assert _jalan(dbx.surat.count_documents({})) == 0
+    assert "bast_terakhir" not in _jalan(dbx.assets.find_one({"id": "aset-1"}))
+
+    hasil = _jalan(rb.buat_bast(payload, user=USER))
+    booking.assert_awaited_once()
+    assert hasil["nomor"]
+    assert _jalan(dbx.bast_serah_terima.count_documents({})) == 1
+    assert _jalan(dbx.surat.count_documents({})) == 1
+    assert "PRATINJAU BAST" not in _teks_pdf(_jalan(rb.bast_pdf(hasil["id"], _user=USER)))
+
+
+def test_pratinjau_memeriksa_akses_aset_sebelum_cetak(dbx, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    _jalan(_seed_dasar(dbx))
+    periksa = AsyncMock(side_effect=rb.HTTPException(403, "Di luar satker"))
+    monkeypatch.setattr(rb, "pastikan_akses_aset", periksa)
+    with pytest.raises(rb.HTTPException) as galat:
+        _jalan(rb.pratinjau_bast(_payload(), user=USER))
+    assert galat.value.status_code == 403
+    periksa.assert_awaited_once()
+    assert _jalan(dbx.bast_serah_terima.count_documents({})) == 0

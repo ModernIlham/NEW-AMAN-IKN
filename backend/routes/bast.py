@@ -595,29 +595,8 @@ def _gerbang_pinjaman(jenis, aset, sumber_revisi=None):
                 f"Mutasi Pemegang bila barang memang dialihkan permanen."))
 
 
-@bast_router.post("/bast")
-async def buat_bast(payload: BastIn, request: Request = None,
-                    user: dict = Depends(require_writer_satker)):
-    """Simpan BAST ke register (multi-aset; snapshot identitas aset dibekukan
-    agar dokumen historis tak berubah saat master aset berubah).
-    Idempotency-Key opsional: klik ganda / retry jaringan tidak menggandakan
-    BAST + nomor booking otomatis (pola sama dengan PATCH aset)."""
-    idem_key = kunci_idem(
-        request.headers.get("Idempotency-Key", "") if request else "", user)
-    if idem_key:
-        cached = await get_idempotent_response(idem_key)
-        if cached and cached.get("response"):
-            return cached["response"]
-        _idem = await reserve_idempotency_key(idem_key)
-        if _idem == "done":
-            cached = await get_idempotent_response(idem_key)
-            if cached and cached.get("response"):
-                return cached["response"]
-        elif _idem == "pending":
-            raise HTTPException(
-                status_code=409,
-                detail="Permintaan dengan kunci idempotensi ini sedang "
-                       "diproses, coba lagi sebentar")
+async def _siapkan_bast(payload: BastIn, user: dict):
+    """Validasi dan susun snapshot tanpa menulis register atau memesan nomor."""
     if payload.jenis in kp.JENIS_BAST_LUAR:
         await _periksa_bast_luar(payload, user)
     if payload.jenis not in JENIS_BAST:
@@ -800,62 +779,14 @@ async def buat_bast(payload: BastIn, request: Request = None,
                 "pada bagian dasar berita acara."))
 
     data_unit = await _validasi_penerima_internal(payload, pihak_pertama, kpb, ks_efektif, tanggal)
-    tujuan = data_unit.get("unit_kerja_penerima") or payload.pihak_kedua.nama
-    nomor_final = str(payload.nomor or "").strip()
-    surat_id = ""
-    if payload.booking_otomatis and not nomor_final:
-        # Booking nomor otomatis lewat modul Persuratan (buku agenda keluar).
-        # Periode deret mengikuti setelan satker (bulanan/tahunan) — jalur
-        # otomatis WAJIB sedertan dengan booking manual; dua deret yang
-        # diam-diam berbeda tak bisa diperbaiki tanpa menomori ulang arsip.
-        from persuratan_utils import bangun_nomor, periode_urut, pilih_klasifikasi
-        from routes.persuratan import _no_agenda_berikut, _pengaturan
-        tgl_surat = (str(payload.tanggal or "").strip()[:10]
-                     or now.date().isoformat())
-        _ks = ks_efektif
-        atur = await _pengaturan(_ks)
-        kode_klas = pilih_klasifikasi(
-            atur["peta_klasifikasi"], "penggunaan", "Berita Acara",
-            eksplisit=payload.kode_klasifikasi)
-        tahun = int(tgl_surat[:4]) if tgl_surat[:4].isdigit() else now.year
-        periode = (periode_urut(atur.get("reset_urut"), tgl_surat)
-                   or periode_urut(atur.get("reset_urut"),
-                                   now.date().isoformat()))
-        no_agenda = await _no_agenda_berikut("keluar", periode, _ks)
-        nomor_final = bangun_nomor(
-            atur["format_nomor"], no_agenda, tgl_surat,
-            kode_klasifikasi=kode_klas, kode_unit=atur["kode_unit"],
-            kode_bawaan=atur["kode_klasifikasi_default"])
-        surat_id = str(uuid.uuid4())
-        await db.surat.insert_one({
-            "id": surat_id, "jenis": "keluar", "no_agenda": no_agenda,
-            "sisipan": 0,
-            "tahun": tahun, "nomor": nomor_final, "status": "dibooking",
-            # Stempel satker (REVIEW-9 R10): tanpa ini surat booking otomatis
-            # muncul di buku agenda & arsip SEMUA satker, dan tak terhitung saat
-            # counter per-satker di-seed.
-            "kode_satker": _ks,
-            "perihal": f"BAST {JENIS_BAST[payload.jenis]} — {tujuan}",
-            "tujuan": tujuan, "jenis_naskah": "Berita Acara",
-            "modul": "penggunaan", "kegiatan_id": "", "nama_kegiatan": "",
-            "kode_klasifikasi": kode_klas, "kode_keamanan": "B",
-            "tanggal_surat": tgl_surat, "referensi": "BAST",
-            "nomor_eksternal": "", "keterangan": "booking otomatis dari BAST",
-            "dibuat_oleh": user.get("username", "system"),
-            "riwayat": [{"status": "dibooking", "tanggal": now.isoformat(),
-                         "oleh": user.get("username", "system"),
-                         "catatan": "booking otomatis dari BAST"}],
-            "created_at": now.isoformat(), "updated_at": now.isoformat(),
-        })
-
     lingkup_pegawai = {**user, "kode_satker": ks_efektif} if surat_penunjukan or data_unit else user
     record = {
         "id": str(uuid.uuid4()),
         "kode_satker": ks_efektif,
         "jenis": payload.jenis,
         "judul_lainnya": str(payload.judul_lainnya or "").strip(),
-        "nomor": nomor_final,
-        "surat_id": surat_id,
+        "nomor": str(payload.nomor or "").strip(),
+        "surat_id": "",
         "tanggal": tanggal,
         "kapasitas_penerima": payload.kapasitas_penerima,
         **data_unit,
@@ -928,6 +859,88 @@ async def buat_bast(payload: BastIn, request: Request = None,
         raise HTTPException(status_code=400, detail=e.pesan)
     if nip2:
         record["pihak_kedua_terdaftar"] = bool(peg)
+    return record, settings, aset, peringatan_pegawai
+
+
+@bast_router.post("/bast/pratinjau")
+async def pratinjau_bast(payload: BastIn, user: dict = Depends(require_writer_satker)):
+    """Cetak isian sementara beserta lampiran sebelum konfirmasi pengguna."""
+    record, settings, _, _ = await _siapkan_bast(payload, user)
+    return await _cetak_pdf_bast(record, settings, user, pratinjau=True, belum_disimpan=True)
+
+
+@bast_router.post("/bast")
+async def buat_bast(payload: BastIn, request: Request = None,
+                    user: dict = Depends(require_writer_satker)):
+    """Simpan BAST ke register (multi-aset; snapshot identitas aset dibekukan
+    agar dokumen historis tak berubah saat master aset berubah).
+    Idempotency-Key opsional: klik ganda / retry jaringan tidak menggandakan
+    BAST + nomor booking otomatis (pola sama dengan PATCH aset)."""
+    idem_key = kunci_idem(
+        request.headers.get("Idempotency-Key", "") if request else "", user)
+    if idem_key:
+        cached = await get_idempotent_response(idem_key)
+        if cached and cached.get("response"):
+            return cached["response"]
+        _idem = await reserve_idempotency_key(idem_key)
+        if _idem == "done":
+            cached = await get_idempotent_response(idem_key)
+            if cached and cached.get("response"):
+                return cached["response"]
+        elif _idem == "pending":
+            raise HTTPException(
+                status_code=409,
+                detail="Permintaan dengan kunci idempotensi ini sedang "
+                       "diproses, coba lagi sebentar")
+    record, _, aset, peringatan_pegawai = await _siapkan_bast(payload, user)
+    tujuan = record.get("unit_kerja_penerima") or payload.pihak_kedua.nama
+    nomor_final = record["nomor"]
+    surat_id = ""
+    if payload.booking_otomatis and not nomor_final:
+        # Booking nomor otomatis lewat modul Persuratan (buku agenda keluar).
+        # Periode deret mengikuti setelan satker (bulanan/tahunan) — jalur
+        # otomatis WAJIB sedertan dengan booking manual; dua deret yang
+        # diam-diam berbeda tak bisa diperbaiki tanpa menomori ulang arsip.
+        from persuratan_utils import bangun_nomor, periode_urut, pilih_klasifikasi
+        from routes.persuratan import _no_agenda_berikut, _pengaturan
+        tgl_surat = record["tanggal"]
+        _ks = record["kode_satker"]
+        atur = await _pengaturan(_ks)
+        kode_klas = pilih_klasifikasi(
+            atur["peta_klasifikasi"], "penggunaan", "Berita Acara",
+            eksplisit=payload.kode_klasifikasi)
+        tahun = int(tgl_surat[:4]) if tgl_surat[:4].isdigit() else int(record["created_at"][:4])
+        periode = (periode_urut(atur.get("reset_urut"), tgl_surat)
+                   or periode_urut(atur.get("reset_urut"),
+                                   record["created_at"][:10]))
+        no_agenda = await _no_agenda_berikut("keluar", periode, _ks)
+        nomor_final = bangun_nomor(
+            atur["format_nomor"], no_agenda, tgl_surat,
+            kode_klasifikasi=kode_klas, kode_unit=atur["kode_unit"],
+            kode_bawaan=atur["kode_klasifikasi_default"])
+        surat_id = str(uuid.uuid4())
+        await db.surat.insert_one({
+            "id": surat_id, "jenis": "keluar", "no_agenda": no_agenda,
+            "sisipan": 0,
+            "tahun": tahun, "nomor": nomor_final, "status": "dibooking",
+            # Stempel satker (REVIEW-9 R10): tanpa ini surat booking otomatis
+            # muncul di buku agenda & arsip SEMUA satker, dan tak terhitung saat
+            # counter per-satker di-seed.
+            "kode_satker": _ks,
+            "perihal": f"BAST {JENIS_BAST[payload.jenis]} — {tujuan}",
+            "tujuan": tujuan, "jenis_naskah": "Berita Acara",
+            "modul": "penggunaan", "kegiatan_id": "", "nama_kegiatan": "",
+            "kode_klasifikasi": kode_klas, "kode_keamanan": "B",
+            "tanggal_surat": tgl_surat, "referensi": "BAST",
+            "nomor_eksternal": "", "keterangan": "booking otomatis dari BAST",
+            "dibuat_oleh": user.get("username", "system"),
+            "riwayat": [{"status": "dibooking", "tanggal": record["created_at"],
+                         "oleh": user.get("username", "system"),
+                         "catatan": "booking otomatis dari BAST"}],
+            "created_at": record["created_at"], "updated_at": record["created_at"],
+        })
+        record.update(nomor=nomor_final, surat_id=surat_id)
+
     from portal_bast import siapkan_otomasi_bast
     # Penerima luar tidak memicu otomasi BMN Saya (PGW-10 butir 5): akses
     # portal hanya untuk pegawai internal; pemegang diperbarui lewat tinjauan.
@@ -935,12 +948,12 @@ async def buat_bast(payload: BastIn, request: Request = None,
         record["portal_otomasi"] = await siapkan_otomasi_bast(db, record, aset)
     await db.bast_serah_terima.insert_one({**record})
 
-    if sumber_revisi:
+    if record.get("revisi_dari"):
         # Draf revisi belum menggantikan sumber atau mengubah keberlakuan
         # nomor agenda. Keduanya ditangani gerbang finalisasi sesudah sah.
         await log_audit(
             "revisi_bast", "", username=user.get("username", "system"),
-            detail=(f"Draf revisi BAST {sumber_revisi.get('nomor') or sumber_revisi['id']} "
+            detail=(f"Draf revisi BAST {record['revisi_dari_nomor'] or record['revisi_dari']} "
                     f"mode {record['revisi_mode']} oleh {record['nomor'] or record['id']} "
                     "— belum berlaku, menunggu bukti lengkap "
                     f"(revisi ke-{record['revisi_ke']}: {record['revisi_alasan']})"))
@@ -949,7 +962,7 @@ async def buat_bast(payload: BastIn, request: Request = None,
     await log_audit("buat_bast", "", username=user.get("username", "system"),
                     detail=(f"BAST {JENIS_BAST[payload.jenis]} — "
                             f"{len(aset)} aset → {record['pihak_kedua']['nama']}"
-                            f"{efek}" + (" + SPPBMN" if surat_penunjukan else "")
+                            f"{efek}" + (" + SPPBMN" if record.get("sppbmn") else "")
                             + (f"; nomor otomatis {nomor_final}" if surat_id else "")))
     respons = {**record, "peringatan_pegawai": peringatan_pegawai}
     if idem_key:
@@ -1447,6 +1460,15 @@ async def bast_pdf(bast_id: str, nilai: str = "",
     Tanpa parameter, termasuk saat membuat paket TTD, gunakan pilihan dokumen.
     Surat tambahan yang belum tercatat hanya dibuat sebagai draf untuk salinan ini.
     """
+    b, settings = await _sumber_pdf_bast(bast_id, _user, _PROJ)
+    return await _cetak_pdf_bast(b, settings, _user, nilai=nilai, pratinjau=pratinjau,
+                                 sertakan_foto=sertakan_foto, surat_pernyataan=surat_pernyataan,
+                                 sertakan_sppbmn=sertakan_sppbmn)
+
+
+async def _cetak_pdf_bast(b, settings, _user, *, nilai="", pratinjau=False,
+                          sertakan_foto=None, surat_pernyataan=None, sertakan_sppbmn=None,
+                          belum_disimpan=False):
     from reportlab.lib.units import mm as rl_mm
     from reportlab.platypus import PageBreak, Paragraph, Spacer, Table, Image as RLImage
 
@@ -1461,7 +1483,6 @@ async def bast_pdf(bast_id: str, nilai: str = "",
         _tempat_tanggal_laporan, _title_block,
     )
 
-    b, settings = await _sumber_pdf_bast(bast_id, _user, _PROJ)
     tampil_nilai = _nilai_pdf_bast(b, settings, nilai)
     if b.get("kapasitas_penerima") == "unit_kerja" and surat_pernyataan and not _boleh_sptj_unit(b):
         raise HTTPException(422, "SPTJ memerlukan penugasan unit yang berlaku.")
@@ -2395,7 +2416,7 @@ async def bast_pdf(bast_id: str, nilai: str = "",
         tabel, urut = await _tabel_objek(b.get("aset") or [])
         el.extend(sppbmn.lampiran({**b, "sppbmn": surat_penunjukan}, settings, doc.width,
                                   isi, tabel, urut, halaman_sppbmn, draf=draf_sppbmn))
-    label = "BAST"
+    label = "PRATINJAU BAST (BELUM DISIMPAN)" if belum_disimpan else "BAST"
     if salinan:
         label = "SALINAN CETAK BAST"
         status = _status_salinan_bast(b)
@@ -2409,10 +2430,13 @@ async def bast_pdf(bast_id: str, nilai: str = "",
                             onLaterPages=footer)
     buffer.seek(0)
     disposisi = "inline" if pratinjau else "attachment"
+    bast_id = b["id"]
     nama = "Salinan_BAST" if salinan else "BAST"
     respons = StreamingResponse(buffer, media_type="application/pdf",
                              headers={"Content-Disposition":
                                       f'{disposisi}; filename="{nama}_{bast_id[:8]}.pdf"'})
+    if belum_disimpan:
+        respons.headers["Cache-Control"] = "private, no-store"
     respons.halaman_sptj = [halaman_sptj[i] for i in range(len(halaman_sptj))]
     respons.halaman_kpb = halaman_sppbmn.get("bast")
     respons.awal_sppbmn = halaman_sppbmn.get("awal")

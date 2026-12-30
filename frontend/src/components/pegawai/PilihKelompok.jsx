@@ -32,8 +32,11 @@ const Pilihan = ({ aktif, onClick, kunci, label, n, testId, besar }) => (
 );
 
 export default function PilihKelompok({ kelompok, tataran, cacah = {}, onKelompok,
-  onTataran, bentuk = "bilah", awalanTestId = "pegawai", hanyaLuar = false }) {
+  onTataran, bentuk = "bilah", awalanTestId = "pegawai", hanyaLuar = false, ringkasDiPonsel = false }) {
   const besar = bentuk === "layar";
+  const kelasBilah = ringkasDiPonsel
+    ? "flex gap-1.5 max-sm:[&>button]:min-w-0 max-sm:[&>button]:flex-1 max-sm:[&>button]:flex-col max-sm:[&>button]:justify-center max-sm:[&>button]:gap-1 max-sm:[&>button]:px-0 max-sm:[&>button]:py-2 max-sm:[&>button]:text-[11px]"
+    : "flex flex-wrap gap-1.5";
   return (
     <div className={besar ? "space-y-3" : "space-y-1.5"} data-testid={`${awalanTestId}-pilih-kelompok-${bentuk}`}>
       {besar && (
@@ -41,7 +44,7 @@ export default function PilihKelompok({ kelompok, tataran, cacah = {}, onKelompo
           Pilih kelompok yang ingin dilihat. Pilihan ini diingat di perangkat ini.
         </p>
       )}
-      <div className={besar ? "grid grid-cols-1 sm:grid-cols-3 gap-2" : "flex flex-wrap gap-1.5"}
+      <div className={besar ? "grid grid-cols-1 sm:grid-cols-3 gap-2" : kelasBilah}
         role="group" aria-label="Kelompok pegawai">
         {KELOMPOK.filter((k) => !hanyaLuar || k.kunci !== "internal").map((k) => (
           <Pilihan key={k.kunci} besar={besar} aktif={kelompok === k.kunci}
@@ -51,7 +54,7 @@ export default function PilihKelompok({ kelompok, tataran, cacah = {}, onKelompo
         ))}
       </div>
       {kelompok === "eksternal" && (
-        <div className={besar ? "grid grid-cols-1 sm:grid-cols-2 gap-2" : "flex flex-wrap gap-1.5"}
+        <div className={besar ? "grid grid-cols-1 sm:grid-cols-2 gap-2" : kelasBilah}
           role="group" aria-label="Tataran instansi eksternal">
           {TATARAN.map((t) => (
             <Pilihan key={t.kunci} besar={besar} aktif={tataran === t.kunci}
