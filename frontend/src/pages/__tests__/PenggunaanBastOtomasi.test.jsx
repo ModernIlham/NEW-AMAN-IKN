@@ -5,6 +5,20 @@ import PenggunaanPage from "../PenggunaanPage";
 import { downloadFileWithProgress } from "@/lib/downloadFile";
 
 jest.mock("axios");
+jest.mock("@/lib/buka-pdf-bast", () => ({
+  bukaPdfBast: () => ({
+    siap: Promise.resolve({
+      numPages: 2,
+      getPage: async () => ({
+        getViewport: () => ({ width: 800, height: 1100 }),
+        render: () => ({ promise: Promise.resolve(), cancel: jest.fn() }),
+      }),
+    }),
+    tutup: jest.fn(),
+  }),
+}));
+beforeAll(() => jest.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({}));
+afterAll(() => HTMLCanvasElement.prototype.getContext.mockRestore());
 jest.mock("@/lib/downloadFile", () => ({ downloadFileWithProgress: jest.fn(async () => {}) }));
 const pegawai = [{ id: "p1", nama: "Budi", nip: "111", jabatan: "Direktur X", email: "satu@example.test" }, { id: "p2", nama: "Budi", nip: "", email: "dua@example.test" }];
 const bast = { id: "b1", jenis: "penggunaan_melekat", nomor: "BAST-01", tanggal: "2026-10-01", asset_ids: ["aset-lama"], aset: [{ id: "aset-lama", asset_name: "Barang sebelum mutasi", asset_code: "305", NUP: "7" }], pihak_kedua: { nama: "Budi" }, portal_otomasi: { version: 4, status: "menunggu_keabsahan", alasan: "Tanda tangan belum lengkap", hasil: [] } };
@@ -39,6 +53,48 @@ async function buka() {
   fireEvent.click(await screen.findByTestId("penggunaan-row-Pemegang"));
   await screen.findByTestId("penggunaan-aset-a1");
 }
+
+async function konfirmasi() {
+  fireEvent.click(screen.getByTestId("bast-simpan"));
+  const tombol = await screen.findByTestId("bast-konfirmasi");
+  await waitFor(() => expect(tombol).toBeEnabled());
+  expect(axios.post.mock.calls.some(([url]) => url.endsWith("/bast"))).toBe(false);
+  expect(downloadFileWithProgress).not.toHaveBeenCalled();
+  fireEvent.click(tombol);
+}
+
+test("kembali dari pratinjau menyimpan isian di layar saja dan konfirmasi memakai data terbaru", async () => {
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-buat-bast"));
+  fireEvent.change(await screen.findByTestId("bast-keterangan"), { target: { value: "Awal" } });
+  fireEvent.click(screen.getByTestId("bast-simpan"));
+  expect(await screen.findByText("Pratinjau BAST")).toBeVisible();
+  await waitFor(() => expect(screen.getByTestId("bast-konfirmasi")).toBeEnabled());
+  fireEvent.click(screen.getByLabelText("Halaman berikutnya"));
+  expect(await screen.findByText("2 / 2")).toBeVisible();
+  fireEvent.click(screen.getByText("Kembali ke formulir"));
+  expect(axios.post).toHaveBeenCalledTimes(1);
+  expect(axios.post.mock.calls[0][0]).toMatch(/\/bast\/pratinjau$/);
+  expect(screen.getByTestId("bast-keterangan")).toHaveValue("Awal");
+  fireEvent.change(screen.getByTestId("bast-keterangan"), { target: { value: "Koreksi" } });
+  await konfirmasi();
+  await waitFor(() => expect(downloadFileWithProgress).toHaveBeenCalledTimes(1));
+  const [, tinjau, simpan] = axios.post.mock.calls;
+  expect(simpan[1]).toEqual(tinjau[1]);
+  expect(simpan[1].keterangan).toBe("Koreksi");
+  expect(simpan[2].headers["Idempotency-Key"]).toBeTruthy();
+});
+
+test("pratinjau gagal tidak bisa dikonfirmasi", async () => {
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-buat-bast"));
+  axios.post.mockRejectedValueOnce({ response: { data: { detail: "Periksa penerima" } } });
+  fireEvent.click(await screen.findByTestId("bast-simpan"));
+  expect(await screen.findByText("Periksa penerima")).toBeVisible();
+  expect(screen.getByTestId("bast-konfirmasi")).toBeDisabled();
+  expect(axios.post).toHaveBeenCalledTimes(1);
+  expect(downloadFileWithProgress).not.toHaveBeenCalled();
+});
 
 test.each([true, false])("BAST revisi final menampilkan PDF ber-TTD tanpa unggah/kirim ulang (diterapkan=%s)", async diterapkan => {
   bastRiwayat = { ...bast, revisi_ke: 1, revisi_dari_nomor: "BAST-LAMA", signature_request_id: "ttd-1", ttd: ttdFinal,
@@ -162,7 +218,7 @@ test("BAST membawa UUID pilihan pegawai dan tidak lagi meminta mutasi dini", asy
   expect(screen.queryByTestId("bast-penerima-pegawai-search")).not.toBeInTheDocument();
   expect(screen.queryByTestId("bast-terapkan")).not.toBeInTheDocument();
   expect(screen.getByTestId("bast-penerapan-final")).toHaveTextContent("setelah dokumen sah");
-  fireEvent.click(screen.getByTestId("bast-simpan"));
+  await konfirmasi();
   await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/bast$/), expect.objectContaining({ pihak_kedua: expect.objectContaining({ pegawai_id: "p2", nama: "Budi", nip: "" }) }), expect.anything()));
   const body = axios.post.mock.calls.find(([url]) => url.endsWith("/bast"))[1];
   expect(body).not.toHaveProperty("terapkan_ke_aset");
@@ -178,7 +234,7 @@ test("ganti ke pihak luar mengosongkan FK dan identitas lama, tetap boleh menyus
   expect(screen.getByTestId("bast-penerima-nip")).toHaveValue("");
   fireEvent.change(screen.getByTestId("bast-penerima"), { target: { value: "Penerima Eksternal" } });
   fireEvent.change(screen.getByTestId("bast-penerima-nip"), { target: { value: "123456" } });
-  fireEvent.click(screen.getByTestId("bast-simpan"));
+  await konfirmasi();
   await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/bast$/), expect.objectContaining({ pihak_kedua: expect.objectContaining({ pegawai_id: "", nama: "Penerima Eksternal", nip: "123456", jabatan: "", alamat: "" }) }), expect.anything()));
 });
 
@@ -196,7 +252,7 @@ test("PJ memilih identitas otomatis dan tidak dapat melekatkan barang sama dua k
   fireEvent.click(await screen.findByTestId("bast-pj-pilih-aset-0-option-a1"));
   expect(screen.getByTestId("bast-pj-0-aset-a1")).toBeInTheDocument();
   expect(screen.queryByTestId("bast-pj-pilih-aset-0")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Lepas Laptop" }));
+  fireEvent.click(screen.getByRole("button", { name: "Lepas Laptop, NUP 1" }));
   expect(screen.getByTestId("bast-pj-pilih-aset-0")).toBeInTheDocument();
 });
 
@@ -233,7 +289,7 @@ test.each(["penggunaan_melekat", "operasional_unit"])("SPPBMN mengikuti penyerah
   fireEvent.change(screen.getByTestId("bast-sppbmn-nomor"), { target: { value: " SP-01 " } });
   fireEvent.change(screen.getByTestId("bast-sppbmn-dasar"), { target: { value: "SK 123" } });
   fireEvent.change(screen.getByTestId("bast-sppbmn-tujuan"), { target: { value: "Pelayanan" } });
-  fireEvent.click(screen.getByTestId("bast-simpan"));
+  await konfirmasi();
   await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/bast$/),
     expect.objectContaining({ jenis, sertakan_sppbmn: true, nomor_sppbmn: "SP-01", dasar_sppbmn: "SK 123",
       tujuan_sppbmn: "Pelayanan" }), expect.anything()));
@@ -248,7 +304,7 @@ test("SPPBMN nonaktif tidak mengirim informasi yang disembunyikan", async () => 
   fireEvent.change(screen.getByTestId("bast-jenis"), { target: { value: "penggunaan_melekat" } });
   fireEvent.click(screen.getByTestId("bast-sppbmn"));
   expect(screen.queryByTestId("bast-sppbmn-nomor")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByTestId("bast-simpan"));
+  await konfirmasi();
   await waitFor(() => expect(axios.post).toHaveBeenCalled());
   const body = axios.post.mock.calls.find(([url]) => url.endsWith("/bast"))[1];
   expect(body).not.toHaveProperty("sertakan_sppbmn");
@@ -275,7 +331,7 @@ test("nama lama pada aset dapat ditautkan ke identitas Master sesuai NIP setelah
   expect(screen.getByTestId("bast-penerima")).toHaveValue("Pemegang");
   fireEvent.click(screen.getByText("Gunakan identitas Master Pegawai"));
   expect(screen.queryByTestId("bast-penerima")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByTestId("bast-simpan"));
+  await konfirmasi();
   await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/bast$/),
     expect.objectContaining({ pihak_kedua: expect.objectContaining({ nama: "Budi", nip: "111", pegawai_id: "p1" }) }),
     expect.anything()));
@@ -387,7 +443,7 @@ test("wakil unit memakai operasional unit tanpa surat pribadi dan mengirim nama 
   fireEvent.click(screen.getByTestId("bast-simpan"));
   expect(axios.post).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText(/Unit kerja penerima/), { target: { value: "Direktorat X" } });
-  fireEvent.click(screen.getByTestId("bast-simpan"));
+  await konfirmasi();
   await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/bast$/),
     expect.objectContaining({ kapasitas_penerima: "unit_kerja", unit_kerja_penerima: "Direktorat X",
       jenis: "operasional_unit", sertakan_sppbmn: true, surat_pernyataan: false, pihak_kedua: expect.objectContaining({ nip: "111" }) }),
@@ -425,7 +481,7 @@ test("KPB dipilih sebagai wakil dengan penyerah lain", async () => {
   expect(screen.getByTestId("bast-penerima-nip")).toHaveValue("111");
   fireEvent.change(screen.getByTestId("bast-penyerah"), { target: { value: "p" } });
   expect(screen.getByText(/KPB menandatangani BAST sekali/)).toBeInTheDocument();
-  fireEvent.click(screen.getByTestId("bast-simpan"));
+  await konfirmasi();
   await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/bast$/),
     expect.objectContaining({ kapasitas_penerima: "unit_kerja", penyerah_atas_nama_kpb: true,
       pihak_pertama: expect.objectContaining({ nip: "222" }), pihak_kedua: expect.objectContaining({ nip: "111" }) }),
@@ -456,11 +512,33 @@ test("satu NUP dapat dikoordinasikan dan dipegang oleh dua petugas berbeda", asy
     fireEvent.click(await screen.findByTestId(`bast-pj-pilih-aset-${i}-option-a1`));
   }
   expect(screen.getByTestId("ringkasan-unit")).toHaveTextContent("1 SPPBMN kolektif · 2 SPTJ");
-  fireEvent.click(screen.getByTestId("bast-simpan"));
+  await konfirmasi();
   await waitFor(() => expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/bast$/),
     expect.objectContaining({ sertakan_sppbmn: true, surat_pernyataan: true,
       penanggung_jawab_tambahan: [
         expect.objectContaining({ peran_unit: "koordinator", cakupan_semua: false, asset_ids: ["a1"] }),
         expect.objectContaining({ peran_unit: "operasional", asset_ids: ["a1"] }),
       ] }), expect.anything()));
+});
+
+test("daftar BMN mengurutkan NUP, menyaring, dan melepas penugasan saat aset dicoret", async () => {
+  const biasa = axios.get.getMockImplementation();
+  const items = ["10", "2", "1"].map(n => ({ id: `a${n}`, asset_name: "Laptop", asset_code: "301", NUP: n }));
+  axios.get.mockImplementation(url => url.endsWith("/penggunaan/pemegang/aset")
+    ? Promise.resolve({ data: { items } }) : biasa(url));
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-buat-bast"));
+  fireEvent.change(await screen.findByTestId("bast-jenis"), { target: { value: "operasional_unit" } });
+  fireEvent.click(screen.getByTestId("bast-pj-tambah"));
+  fireEvent.click(screen.getByTestId("bast-pj-pilih-aset-0"));
+  const pj = within(screen.getByTestId("bast-pj-0"));
+  expect(pj.getAllByRole("checkbox").map(el => el.dataset.testid)).toEqual(
+    ["a1", "a2", "a10"].map(id => `bast-pj-pilih-aset-0-option-${id}`));
+  fireEvent.change(pj.getByRole("searchbox"), { target: { value: "NUP 10" } });
+  expect(pj.getAllByRole("checkbox")).toHaveLength(1);
+  fireEvent.click(pj.getByTestId("bast-pj-pilih-aset-0-option-a10"));
+  expect(pj.getByTestId("bast-pj-0-aset-a10")).toHaveTextContent("NUP 10");
+  fireEvent.click(screen.getByTestId("bast-aset-a10"));
+  expect(pj.queryByTestId("bast-pj-0-aset-a10")).toBeNull();
+  expect(pj.queryByTestId("bast-pj-pilih-aset-0-option-a10")).toBeNull();
 });

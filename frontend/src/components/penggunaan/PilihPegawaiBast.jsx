@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { IdCard } from "lucide-react";
 import PilihanRingkas from "@/components/ui/PilihanRingkas";
 import PilihKelompok from "@/components/pegawai/PilihKelompok";
 import CariOrangLuar, { keteranganOrangLuar } from "@/components/pegawai/CariOrangLuar";
@@ -38,7 +39,7 @@ export function pihakDariPegawai(p) {
 
 /** `pihak`: isian pihak saat ini — dipakai mengenali tautan ke orang luar
  *  (dari direktori, atau dari BAST lama yang direvisi). */
-export default function PilihPegawaiBast({ daftar = [], value = "", onPilih, testId, label = "Tautkan Master Pegawai", pihak = null, internalSaja = false }) {
+export default function PilihPegawaiBast({ daftar = [], value = "", onPilih, testId, label = "Tautkan Master Pegawai", pihak = null, internalSaja = false, onKartu, kartuTestId }) {
   const aktif = daftar.filter(p => p.status !== "meninggal");
   const [kelompok, setKelompok] = useState("internal");
   const [tataran, setTataran] = useState("pusat");
@@ -46,16 +47,23 @@ export default function PilihPegawaiBast({ daftar = [], value = "", onPilih, tes
   const pilihLuar = (p) => { setLuar(p); onPilih(p); };
   const tautLuar = !!value && (luar?.id === value
     || ["eksternal", "pihak_ketiga"].includes(pihak?.kelompok));
-  return <div className="min-w-0 space-y-1">
-    {!internalSaja && <PilihKelompok kelompok={kelompok} tataran={tataran} awalanTestId={`${testId}-pilih`}
+  return <div className="min-w-0 space-y-2">
+    {!internalSaja && <PilihKelompok ringkasDiPonsel kelompok={kelompok} tataran={tataran} awalanTestId={`${testId}-pilih`}
       onKelompok={(k) => { setKelompok(k); setLuar(null); }} onTataran={setTataran} />}
     {internalSaja || kelompok === "internal" ? <>
-      <PilihanRingkas options={aktif.map(p => ({ value: String(p.id), label: p.nama,
-        description: [p.nip || "Tanpa NIP/NIK", p.unit_kerja, p.email, `ID …${String(p.id).slice(-6)}`].filter(Boolean).join(" · "),
-        searchText: [p.nama, p.nip, p.unit_kerja, p.unit_organisasi, p.email].join(" "),
-      }))} value={value} onChange={id => onPilih(aktif.find(p => String(p.id) === id) || null)} label={label} testId={testId}
-        placeholder={internalSaja ? "Pilih wakil unit" : "Pilih pegawai / isi pihak luar"}
-        emptyLabel={internalSaja ? "Isi identitas manual" : "Pihak luar — isi identitas manual"} />
+      <div className="flex min-w-0 items-center gap-1">
+        <PilihanRingkas className="flex-1" options={aktif.map(p => ({ value: String(p.id), label: p.nama,
+          description: [p.nip || "Tanpa NIP/NIK", p.unit_kerja, p.email, `ID …${String(p.id).slice(-6)}`].filter(Boolean).join(" · "),
+          searchText: [p.nama, p.nip, p.unit_kerja, p.unit_organisasi, p.email].join(" "),
+        }))} value={value} onChange={id => onPilih(aktif.find(p => String(p.id) === id) || null)} label={label} testId={testId}
+          placeholder={internalSaja ? "Pilih wakil unit" : "Pilih pegawai / isi pihak luar"}
+          emptyLabel={internalSaja ? "Isi identitas manual" : "Pihak luar — isi identitas manual"} />
+        {onKartu && <button type="button" title="Baca kartu pegawai (e-KTP/NFC)" aria-label={`Pilih ${label} dari kartu pegawai`}
+          onClick={onKartu} data-testid={kartuTestId}
+          className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-input bg-card px-3 text-xs font-medium hover:bg-accent">
+          <IdCard className="size-4 text-primary" /><span className="hidden sm:inline">Baca kartu</span>
+        </button>}
+      </div>
       {value && !tautLuar && !aktif.some(p => String(p.id) === String(value)) && <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">Pegawai tertaut tidak tersedia. Pilih ulang atau isi identitas manual.</p>}
     </> : <CariOrangLuar kelompok={kelompok} tataran={tataran} onPilih={pilihLuar}
       testId={`${testId}-luar`} terpilihNip={luar?.nip || ""} />}
@@ -77,6 +85,6 @@ export default function PilihPegawaiBast({ daftar = [], value = "", onPilih, tes
         Pastikan ada surat kuasa, atau pilih pengurus yang berwenang.
       </p>
     )}
-    {!internalSaja && <details className="text-xs text-muted-foreground"><summary className="min-h-[44px] cursor-pointer content-center">Tentang identitas & akses BMN Saya</summary><p className="pb-2">Pilihan mengisi identitas otomatis. Email unik yang layak mendapat akses setelah BAST sah; masalah email/akses ditinjau admin. Pihak luar — termasuk orang instansi eksternal dan pihak ketiga dari direktori — tetap dapat dicatat tanpa akses BMN Saya otomatis.</p></details>}
+    {!internalSaja && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-1.5">Tentang identitas & akses BMN Saya</summary><p className="pb-2">Pilihan mengisi identitas otomatis. Email unik yang layak mendapat akses setelah BAST sah; masalah email/akses ditinjau admin. Pihak luar — termasuk orang instansi eksternal dan pihak ketiga dari direktori — tetap dapat dicatat tanpa akses BMN Saya otomatis.</p></details>}
   </div>;
 }

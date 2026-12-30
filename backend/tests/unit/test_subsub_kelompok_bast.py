@@ -160,5 +160,5 @@ class TestJudulKolomMengikutiIsinya:
         sedangkan 12 aset dalam 1 bidang = 13 baris. Mengukur dari jumlah aset
         saja membuat BAST ber-banyak bidang menembus halaman ketiga."""
         import inspect
-        sumber = inspect.getsource(rb.bast_pdf)
+        sumber = inspect.getsource(rb._cetak_pdf_bast)
         assert "len(daftar) + len(_klp) > _AMBANG_BARIS_SUBSUB" in sumber

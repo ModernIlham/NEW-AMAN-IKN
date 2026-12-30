@@ -10,7 +10,7 @@ import { toast } from "sonner";
 import {
   ArrowLeft, Search, Loader2, UserCheck, ChevronLeft, ChevronRight,
   BadgeCheck, FileWarning, FileText, Plus, X, Trash2, ScrollText,
-  Paperclip, Upload, FileDown, ArrowLeftRight, IdCard, Download, ListChecks,
+  Paperclip, Upload, FileDown, ArrowLeftRight, Download, ListChecks,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -30,7 +30,7 @@ import { WARNA_CHIP, kelasChipStatus } from "@/lib/chipStatus";
 import BookingNomorButton from "@/components/persuratan/BookingNomorButton";
 import PerkiraanNomor from "@/components/persuratan/PerkiraanNomor";
 import {
-  asetTerpakai, asetTersedia, dariPegawai, labelAset, payloadPj, pjKosong, selaraskanAset,
+  asetTerpakai, asetTersedia, dariPegawai, payloadPj, pjKosong, selaraskanAset,
 } from "@/lib/pjTambahan";
 import KartuTapDialog from "@/components/pegawai/KartuTapDialog";
 import { bagikanWa, bagikanEmail, hasilTtd } from "@/lib/pesanTtd";
@@ -44,7 +44,8 @@ import PilihPegawaiBast, { pihakDariPegawai } from "@/components/penggunaan/Pili
 import IkonKelompok from "@/components/pegawai/IkonKelompok";
 import { kelompokDari, kunciIkon } from "@/lib/kelompokOrang";
 import IsianInstansiLuar from "@/components/pegawai/IsianInstansiLuar";
-import PilihanRingkas from "@/components/ui/PilihanRingkas";
+import DaftarBmnBast from "@/components/penggunaan/daftar-bmn-bast";
+import PratinjauBast from "@/components/penggunaan/pratinjau-bast";
 import StatusOtomasiBast from "@/components/penggunaan/StatusOtomasiBast";
 import DokumenAkhirBast from "@/components/penggunaan/DokumenAkhirBast";
 
@@ -157,6 +158,11 @@ export default function PenggunaanPage({ user, onBack }) {
   const searchTimer = useRef(null);
   // Dialog BAST serah terima pengguna: {form, aset:Set(id), saving}
   const [formBast, setFormBast] = useState(null);
+  const [pratinjau, setPratinjau] = useState(null);
+  useEffect(() => {
+    setPratinjau(null);
+    setFormBast(null);
+  }, [lingkupBaca]);
   const wakilUnit = formBast?.kapasitas_penerima === "unit_kerja";
   const [jenisBast, setJenisBast] = useState([]);
   // Dialog riwayat BAST pemegang: {items, label_jenis, loading}
@@ -452,7 +458,7 @@ export default function PenggunaanPage({ user, onBack }) {
     } finally { penjagaBaca.selesai(tiket); }
   };
 
-  const kirimBast = async () => {
+  const periksaBast = () => {
     const f = formBast;
     if (!f || f.saving) return;
     if (f.aset.size === 0) { toast.error("Pilih minimal satu aset"); return; }
@@ -473,44 +479,51 @@ export default function PenggunaanPage({ user, onBack }) {
     if (f.revisi && !f.revisi.alasan.trim()) {
       toast.error("Alasan revisi wajib diisi"); return;
     }
+    const payload = {
+      kapasitas_penerima: f.kapasitas_penerima,
+      ...(wakilUnit ? { unit_kerja_penerima: f.unit_kerja_penerima.trim() } : {}),
+      jenis: f.jenis, asset_ids: [...f.aset], pihak_kedua: f.pihak_kedua,
+      // Mutasi: PIHAK KESATU = pemegang lama. Non-mutasi: pejabat penyerah
+      // terpilih (kosong = biar backend memakai KPB dari pengaturan).
+      pihak_pertama: f.jenis === "mutasi_pengguna"
+        ? f.pihak_pertama
+        : (f.penyerah?.nama?.trim()
+          ? { nama: f.penyerah.nama, nip: f.penyerah.nip, jabatan: f.penyerah.jabatan,
+              alamat: (f.alamat_pihak1 || "").trim() }
+          // Tanpa penyerah terpilih identitas tetap KPB otomatis (server),
+          // tapi alamat manual yang diketik harus tetap terbawa.
+          : ((f.alamat_pihak1 || "").trim()
+            ? { nama: "", nip: "", jabatan: "", alamat: f.alamat_pihak1.trim() }
+            : null)),
+      penyerah_atas_nama_kpb: f.jenis !== "mutasi_pengguna" && !!f.penyerah?.atas_nama_kpb,
+      nomor: f.nomor, tanggal: f.tanggal, jangka_dari: f.jangka_dari,
+      jangka_sampai: f.jangka_sampai,
+      penanggung_jawab_tambahan: f.jenis === "operasional_unit" ? payloadPj(f.pj_tambahan) : [],
+      ...(bolehSppbmn && f.sertakan_sppbmn ? {
+        sertakan_sppbmn: true, nomor_sppbmn: f.nomor_sppbmn.trim(),
+        dasar_sppbmn: f.dasar_sppbmn.trim(), tujuan_sppbmn: f.tujuan_sppbmn.trim(),
+      } : {}),
+      ...(f.jenis === "pengembalian_almarhum"
+        ? { almarhum: f.almarhum,
+            saksi: (f.saksi || []).filter((x) => (x.nama || "").trim()) }
+        : {}),
+      sertakan_foto: f.sertakan_foto,
+      surat_pernyataan: !!f.surat_pernyataan && (!wakilUnit || sptjUnit), keterangan: f.keterangan,
+      tampilkan_nilai: !!f.tampilkan_nilai,
+      booking_otomatis: f.booking_otomatis,
+      kode_klasifikasi: f.kode_klasifikasi || "",
+      ...(f.revisi ? { revisi_dari: f.revisi.dari, revisi_mode: f.revisi.mode,
+                       revisi_alasan: f.revisi.alasan } : {}),
+    };
+    setPratinjau({ payload, lingkupBaca });
+  };
+
+  const kirimBast = async () => {
+    const f = formBast;
+    if (!f || f.saving || pratinjau?.lingkupBaca !== lingkupBaca) { return; }
     setFormBast((x) => ({ ...x, saving: true }));
     try {
-      const r = await axios.post(`${API}/bast`, {
-        kapasitas_penerima: f.kapasitas_penerima,
-        ...(wakilUnit ? { unit_kerja_penerima: f.unit_kerja_penerima.trim() } : {}),
-        jenis: f.jenis, asset_ids: [...f.aset], pihak_kedua: f.pihak_kedua,
-        // Mutasi: PIHAK KESATU = pemegang lama. Non-mutasi: pejabat penyerah
-        // terpilih (kosong = biar backend memakai KPB dari pengaturan).
-        pihak_pertama: f.jenis === "mutasi_pengguna"
-          ? f.pihak_pertama
-          : (f.penyerah?.nama?.trim()
-            ? { nama: f.penyerah.nama, nip: f.penyerah.nip, jabatan: f.penyerah.jabatan,
-                alamat: (f.alamat_pihak1 || "").trim() }
-            // Tanpa penyerah terpilih identitas tetap KPB otomatis (server),
-            // tapi alamat manual yang diketik harus tetap terbawa.
-            : ((f.alamat_pihak1 || "").trim()
-              ? { nama: "", nip: "", jabatan: "", alamat: f.alamat_pihak1.trim() }
-              : null)),
-        penyerah_atas_nama_kpb: f.jenis !== "mutasi_pengguna" && !!f.penyerah?.atas_nama_kpb,
-        nomor: f.nomor, tanggal: f.tanggal, jangka_dari: f.jangka_dari,
-        jangka_sampai: f.jangka_sampai,
-        penanggung_jawab_tambahan: f.jenis === "operasional_unit" ? payloadPj(f.pj_tambahan) : [],
-        ...(bolehSppbmn && f.sertakan_sppbmn ? {
-          sertakan_sppbmn: true, nomor_sppbmn: f.nomor_sppbmn.trim(),
-          dasar_sppbmn: f.dasar_sppbmn.trim(), tujuan_sppbmn: f.tujuan_sppbmn.trim(),
-        } : {}),
-        ...(f.jenis === "pengembalian_almarhum"
-          ? { almarhum: f.almarhum,
-              saksi: (f.saksi || []).filter((x) => (x.nama || "").trim()) }
-          : {}),
-        sertakan_foto: f.sertakan_foto,
-        surat_pernyataan: !!f.surat_pernyataan && (!wakilUnit || sptjUnit), keterangan: f.keterangan,
-        tampilkan_nilai: !!f.tampilkan_nilai,
-        booking_otomatis: f.booking_otomatis,
-        kode_klasifikasi: f.kode_klasifikasi || "",
-        ...(f.revisi ? { revisi_dari: f.revisi.dari, revisi_mode: f.revisi.mode,
-                         revisi_alasan: f.revisi.alasan } : {}),
-      }, { headers: { "Idempotency-Key": f.idem } });
+      const r = await axios.post(`${API}/bast`, pratinjau.payload, { headers: { "Idempotency-Key": f.idem } });
       if (detail?.pemegang) {
         openDetail(detail.pemegang); // badge bast_terakhir baru langsung tampak
       }
@@ -518,6 +531,7 @@ export default function PenggunaanPage({ user, onBack }) {
       if (r.data?.peringatan_pegawai) {
         toast.warning(r.data.peringatan_pegawai, { duration: 8000 });
       }
+      setPratinjau(null);
       setFormBast(null);
       downloadFileWithProgress(`${API}/bast/${r.data.id}/pdf`,
         `BAST_${(f.pihak_kedua.nama || "pengguna").replace(/\s/g, "_")}.pdf`,
@@ -525,6 +539,7 @@ export default function PenggunaanPage({ user, onBack }) {
     } catch (e) {
       toast.error(typeof e?.response?.data?.detail === "string"
         ? e.response.data.detail : "Gagal membuat BAST");
+      setPratinjau(null);
       // Kunci idempotensi diganti: kegagalan tervalidasi (400) menyisakan
       // reservasi "pending" ±30 detik di server — submit ulang setelah user
       // membetulkan isian adalah PENGAJUAN BARU, bukan retry yang sama.
@@ -2490,7 +2505,7 @@ export default function PenggunaanPage({ user, onBack }) {
       </Dialog>
 
       {/* ── Dialog Buat BAST (multi-aset, per jenis) ── */}
-      <Dialog open={!!formBast} onOpenChange={(o) => { if (!o) setFormBast(null); }}>
+      <Dialog open={!!formBast} onOpenChange={(o) => { if (!o && !pratinjau) setFormBast(null); }}>
         <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-4xl rounded-xl sm:p-7">
           <DialogHeader>
             <DialogTitle>
@@ -2510,7 +2525,7 @@ export default function PenggunaanPage({ user, onBack }) {
               <div className="flex flex-wrap items-center gap-2">
                 <select value={formBast.revisi.mode}
                   onChange={(e) => setFormBast((f) => ({ ...f, revisi: { ...f.revisi, mode: e.target.value } }))}
-                  className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                  className="h-10 max-w-full rounded-md border border-input bg-background px-2 text-xs"
                   data-testid="bast-revisi-mode">
                   <option value="mengubah">Mengubah (koreksi isi — serah terima tetap terjadi)</option>
                   <option value="mencabut">Mencabut (serah terimanya dibatalkan)</option>
@@ -2523,7 +2538,7 @@ export default function PenggunaanPage({ user, onBack }) {
             </div>
           )}
           {formBast && (
-            <div className="space-y-5 text-sm">
+            <div className="space-y-5 text-sm [overflow-wrap:anywhere] [&_input]:min-w-0 [&_select]:max-w-full [&_fieldset]:min-w-0">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs font-medium block mb-1">Jenis Serah Terima</label>
@@ -2568,8 +2583,9 @@ export default function PenggunaanPage({ user, onBack }) {
               {formBast.jenis === "mutasi_pengguna" && (
                 <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-2">
                   <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">Pemegang lama (PIHAK KESATU) — menyerahkan</p>
-                  <div className="flex min-w-0 items-start gap-2"><div className="min-w-0 flex-1"><PilihPegawaiBast daftar={pegawaiList || []} value={formBast.pihak_pertama.pegawai_id}
-                    pihak={formBast.pihak_pertama} label="Pegawai pemegang lama" testId="bast-lama-pegawai" onPilih={p => setFormBast(f => ({ ...f, pihak_pertama: pihakDariPegawai(p) }))} /></div><button type="button" title="Tap kartu pegawai (e-KTP/NFC)" aria-label="Pilih pemegang lama dari kartu pegawai" onClick={() => setKartuTapUntuk("pihak_pertama")} className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-input bg-card hover:bg-accent" data-testid="bast-lama-tap-kartu"><IdCard className="h-4 w-4 text-blue-600" /></button></div>
+                  <PilihPegawaiBast onKartu={() => setKartuTapUntuk("pihak_pertama")} kartuTestId="bast-lama-tap-kartu"
+                    daftar={pegawaiList || []} value={formBast.pihak_pertama.pegawai_id}
+                    pihak={formBast.pihak_pertama} label="Pegawai pemegang lama" testId="bast-lama-pegawai" onPilih={p => setFormBast(f => ({ ...f, pihak_pertama: pihakDariPegawai(p) }))} />
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {!formBast.pihak_pertama.pegawai_id && <Input value={formBast.pihak_pertama.nama}
                       placeholder="Nama pemegang lama *" data-testid="bast-lama-nama"
@@ -2581,9 +2597,9 @@ export default function PenggunaanPage({ user, onBack }) {
                       }} />}
                     <Input value={formBast.pihak_pertama.nip} readOnly={!!formBast.pihak_pertama.pegawai_id} placeholder="NIP/NIK" className="font-mono"
                       onChange={(e) => setFormBast((f) => ({ ...f, pihak_pertama: { ...f.pihak_pertama, nip: e.target.value, pegawai_id: "" } }))} />
-                    <Input value={formBast.pihak_pertama.jabatan} placeholder="Jabatan" className="sm:col-span-2"
+                    <Input value={formBast.pihak_pertama.jabatan} placeholder="Jabatan" className="min-w-0"
                       onChange={(e) => setFormBast((f) => ({ ...f, pihak_pertama: { ...f.pihak_pertama, jabatan: e.target.value } }))} />
-                    <Input value={formBast.pihak_pertama.alamat} placeholder="Alamat/lokasi pihak kesatu (boleh diisi manual)"
+                    <Textarea rows={2} aria-label="Alamat pemegang lama" value={formBast.pihak_pertama.alamat} placeholder="Alamat/lokasi pihak kesatu (boleh diisi manual)"
                       className="sm:col-span-2" data-testid="bast-lama-alamat"
                       onChange={(e) => setFormBast((f) => ({ ...f, pihak_pertama: { ...f.pihak_pertama, alamat: e.target.value } }))} />
                   </div>
@@ -2657,15 +2673,16 @@ export default function PenggunaanPage({ user, onBack }) {
                   </Lipatan>
                   <div className="mt-2">
                     <label className="text-xs font-medium block mb-1">Alamat pihak kesatu</label>
-                    <Input value={formBast.alamat_pihak1}
+                    <Textarea rows={2} className="min-h-11 sm:h-11" aria-label="Alamat pihak kesatu" value={formBast.alamat_pihak1}
                       placeholder="kosong = alamat kantor satker (pengaturan kop)"
                       data-testid="bast-alamat-pihak1"
                       onChange={(e) => setFormBast((f) => ({ ...f, alamat_pihak1: e.target.value }))} />
                   </div>
                 </div>
               )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div><label className="text-xs font-medium block mb-1">{wakilUnit ? "Wakil unit" : "Penerima"} (PIHAK KEDUA) *</label>
+              <fieldset className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border p-3 sm:grid-cols-2 sm:p-4">
+                <legend className="px-1 font-semibold">{wakilUnit ? "Wakil unit" : "Penerima"} (PIHAK KEDUA) *</legend>
+                <div className="min-w-0 sm:col-span-2">
                   {wakilUnit && kpbBast?.nip && !wakilKpb && (
                     <button className="mb-1 min-h-9 text-xs text-primary underline" type="button"
                       onClick={() => setFormBast(f => ({ ...f,
@@ -2679,35 +2696,38 @@ export default function PenggunaanPage({ user, onBack }) {
                       ? "KPB menandatangani BAST sekali sebagai wakil unit."
                       : "KPB menjadi wakil unit. Pilih petugas lain sebagai penyerah di atas."}
                   </p>}
-                  <div className="flex min-w-0 items-start gap-2"><div className="min-w-0 flex-1"><PilihPegawaiBast daftar={pegawaiList || []} value={formBast.pihak_kedua.pegawai_id}
+                  <PilihPegawaiBast onKartu={() => setKartuTapUntuk("pihak_kedua")} kartuTestId="bast-penerima-tap-kartu"
+                    daftar={pegawaiList || []} value={formBast.pihak_kedua.pegawai_id}
                     key={formBast.kapasitas_penerima} internalSaja={wakilUnit} pihak={formBast.pihak_kedua} label="Pegawai pihak kedua" testId="bast-penerima-pegawai"
                     onPilih={p => setFormBast(f => ({ ...f, pihak_kedua: pihakDariPegawai(p),
-                      unit_kerja_penerima: f.unit_kerja_penerima || (wakilUnit ? p?.unit_kerja || "" : "") }))} /></div>
-                    <button type="button" title="Tap kartu pegawai (e-KTP/NFC)" aria-label="Pilih pihak kedua dari kartu pegawai" onClick={() => setKartuTapUntuk("pihak_kedua")} className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-input bg-card hover:bg-accent" data-testid="bast-penerima-tap-kartu"><IdCard className="h-4 w-4 text-blue-600" /></button></div>
+                      unit_kerja_penerima: f.unit_kerja_penerima || (wakilUnit ? p?.unit_kerja || "" : "") }))} />
                   {calonPenerima && (
                     <div className="my-2 rounded-lg bg-amber-500/10 p-3 text-sm" data-testid="bast-saran-master">
                       <p>NIP/NIK ini terdaftar atas nama <b>{calonPenerima.nama}</b>. Periksa sebelum menautkan.</p>
-                      <Button type="button" size="sm" variant="outline" className="mt-2"
+                      <Button type="button" size="sm" variant="outline" className="mt-2 h-auto whitespace-normal"
                         onClick={() => setFormBast(f => ({ ...f, pihak_kedua: pihakDariPegawai(calonPenerima) }))}>
                         Gunakan identitas Master Pegawai
                       </Button>
                     </div>
                   )}
-                  {!formBast.pihak_kedua.pegawai_id && <Input value={formBast.pihak_kedua.nama}
+                </div>
+                {!formBast.pihak_kedua.pegawai_id && <label className="text-xs font-medium sm:col-span-2">
+                    Nama penerima *
+                    <Input value={formBast.pihak_kedua.nama}
                     placeholder={wakilUnit ? "Nama wakil sesuai identitas satker" : "Nama pihak di luar master / identitas dokumen"}
                     className="flex-1 min-w-0"
                     onChange={(e) => {
                       const v = e.target.value;
                       setFormBast((f) => ({ ...f, pihak_kedua: { ...f.pihak_kedua, nama: v, pegawai_id: "", nip: "", jabatan: "", alamat: "" } }));
-                    }} data-testid="bast-penerima" />}
-                  </div>
-                <div><label className="text-xs font-medium block mb-1">NIP/NIK</label>
-                  <Input value={formBast.pihak_kedua.nip} readOnly={!!formBast.pihak_kedua.pegawai_id} data-testid="bast-penerima-nip" onChange={(e) => setFormBast((f) => ({ ...f, pihak_kedua: { ...f.pihak_kedua, nip: e.target.value, pegawai_id: "" } }))} className="font-mono" /></div>
-                <div><label className="text-xs font-medium block mb-1">Jabatan</label>
-                  <Input aria-label="Jabatan penerima" value={formBast.pihak_kedua.jabatan} onChange={(e) => setFormBast((f) => ({ ...f, pihak_kedua: { ...f.pihak_kedua, jabatan: e.target.value } }))} /></div>
-                <div><label className="text-xs font-medium block mb-1">Alamat/Unit</label>
-                  <Input value={formBast.pihak_kedua.alamat} onChange={(e) => setFormBast((f) => ({ ...f, pihak_kedua: { ...f.pihak_kedua, alamat: e.target.value } }))} /></div>
-              </div>
+                    }} data-testid="bast-penerima" />
+                </label>}
+                <div><label htmlFor="bast-nip" className="text-xs font-medium block mb-1">NIP/NIK</label>
+                  <Input id="bast-nip" value={formBast.pihak_kedua.nip} readOnly={!!formBast.pihak_kedua.pegawai_id} data-testid="bast-penerima-nip" onChange={(e) => setFormBast((f) => ({ ...f, pihak_kedua: { ...f.pihak_kedua, nip: e.target.value, pegawai_id: "" } }))} className="font-mono" /></div>
+                <div><label htmlFor="bast-jabatan" className="text-xs font-medium block mb-1">Jabatan</label>
+                  <Input id="bast-jabatan" aria-label="Jabatan penerima" value={formBast.pihak_kedua.jabatan} onChange={(e) => setFormBast((f) => ({ ...f, pihak_kedua: { ...f.pihak_kedua, jabatan: e.target.value } }))} /></div>
+                <div className="sm:col-span-2"><label htmlFor="bast-alamat" className="text-xs font-medium block mb-1">Alamat/Unit</label>
+                  <Textarea rows={2} className="min-h-11 sm:h-11" id="bast-alamat" value={formBast.pihak_kedua.alamat} onChange={(e) => setFormBast((f) => ({ ...f, pihak_kedua: { ...f.pihak_kedua, alamat: e.target.value } }))} /></div>
+              </fieldset>
               {formBast.jenis === "pengembalian_almarhum" && (
                 <div className="space-y-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/30 p-2.5">
                   <p className="text-xs text-amber-800 dark:text-amber-200">
@@ -2749,6 +2769,8 @@ export default function PenggunaanPage({ user, onBack }) {
                   </div>
                 </div>
               )}
+              <DaftarBmnBast judul="Aset yang diserahterimakan" daftar={formBast.aset_rows} pilihan={formBast.aset}
+                onChange={(aset) => setFormBast((f) => ({ ...f, aset, pj_tambahan: selaraskanAset(f.pj_tambahan, aset) }))} />
               {formBast.jenis === "operasional_unit" && (
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium block">{wakilUnit ? "Koordinator dan PJ operasional" : "Penanggung jawab tambahan per unit/tempat/tugas (opsional)"}</label>
@@ -2766,14 +2788,16 @@ export default function PenggunaanPage({ user, onBack }) {
                       ...f, pj_tambahan: f.pj_tambahan.map((x, j) => i === j
                         ? { ...x, peran_unit: peran, cakupan_semua: seluruh, asset_ids: [] } : x),
                     }));
-                    const melekat = (pj.asset_ids || [])
-                      .map((id) => (formBast.aset_rows || []).find((a) => a.id === id))
-                      .filter(Boolean);
-                    const tersedia = asetTersedia(formBast.aset_rows, formBast.aset, formBast.pj_tambahan, i)
-                      .filter(a => !(pj.asset_ids || []).includes(a.id));
+                    const daftarPj = asetTersedia(formBast.aset_rows, formBast.aset, formBast.pj_tambahan, i);
                     return (
-                      <div key={i} className="rounded-lg border border-border p-2 space-y-1.5"
+                      <div key={i} className="min-w-0 rounded-xl border border-border p-3 sm:p-4 space-y-3"
                         data-testid={`bast-pj-${i}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-sm font-semibold">Penanggung jawab {i + 1}</h4>
+                          <button type="button" className="inline-flex min-h-11 items-center gap-1 rounded px-2 text-xs text-destructive hover:bg-destructive/10" aria-label={`Hapus penanggung jawab ${i + 1}`}
+                            data-testid={`bast-pj-hapus-${i}`}
+                            onClick={() => setFormBast((f) => ({ ...f, pj_tambahan: f.pj_tambahan.filter((_, j) => j !== i) }))}><Trash2 className="size-4" />Hapus</button>
+                        </div>
                         {wakilUnit && <div className="flex flex-wrap items-center gap-2 mb-2">
                           <select aria-label={`Peran petugas ${i + 1}`} className="rounded-md border border-input bg-background p-2"
                             value={pj.peran_unit || "operasional"} onChange={e => gantiCakupan(e.target.value, e.target.value === "koordinator")}>
@@ -2788,8 +2812,8 @@ export default function PenggunaanPage({ user, onBack }) {
                         </div>}
                         <PilihPegawaiBast internalSaja={wakilUnit} daftar={pegawaiList || []} value={pj.pegawai_id} pihak={pj} label={`Pegawai penanggung jawab ${i + 1}`}
                           testId={`bast-pj-pegawai-${i}`} onPilih={p => setFormBast(f => ({ ...f, pj_tambahan: f.pj_tambahan.map((x, j) => j === i ? { ...x, ...dariPegawai(p) } : x) }))} />
-                        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_44px] gap-2">
-                          {!pj.pegawai_id && <Input value={pj.nama} placeholder={wakilUnit ? "Nama sesuai Master Pegawai" : "Nama pihak di luar Master Pegawai"} className="col-span-2 min-w-0"
+                        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+                          {!pj.pegawai_id && <Input aria-label={`Nama penanggung jawab ${i + 1}`} value={pj.nama} placeholder={wakilUnit ? "Nama sesuai Master Pegawai" : "Nama pihak di luar Master Pegawai"} className="min-w-0 sm:col-span-2"
                             data-testid={`bast-pj-nama-${i}`}
                             onChange={(e) => {
                               const v = e.target.value;
@@ -2798,46 +2822,20 @@ export default function PenggunaanPage({ user, onBack }) {
                                   ? { ...x, nama: v, nip: "", pegawai_id: "", unit_eselon: "" }
                                   : x)) }));
                             }} />}
-                          <Input value={pj.nip || ""} readOnly={!!pj.pegawai_id} placeholder="NIP/NIK" className="min-w-0 font-mono"
+                          <label className="text-xs font-medium sm:col-span-2">NIP/NIK<Input value={pj.nip || ""} readOnly={!!pj.pegawai_id} placeholder="NIP/NIK" className="min-w-0 font-mono"
                             data-testid={`bast-pj-nip-${i}`}
-                            onChange={(e) => ubah("nip", e.target.value)} />
-                          <button type="button" className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-red-500 hover:bg-red-500/10" aria-label={`Hapus penanggung jawab ${i + 1}`}
-                            data-testid={`bast-pj-hapus-${i}`}
-                            onClick={() => setFormBast((f) => ({ ...f, pj_tambahan: f.pj_tambahan.filter((_, j) => j !== i) }))}><X className="w-3.5 h-3.5" /></button>
-                        </div>
-                        <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
-                          <Input value={pj.unit_tempat_tugas} placeholder="Unit/tempat/tugas"
+                            onChange={(e) => ubah("nip", e.target.value)} /></label>
+                          <label className="text-xs font-medium">Unit/tempat/tugas<Input value={pj.unit_tempat_tugas} placeholder="Unit/tempat/tugas"
                             data-testid={`bast-pj-unit-${i}`}
-                            onChange={(e) => ubah("unit_tempat_tugas", e.target.value)} />
-                          <Input value={pj.unit_eselon || ""} placeholder="Eselon terakhir tempat bekerja"
+                            onChange={(e) => ubah("unit_tempat_tugas", e.target.value)} /></label>
+                          <label className="text-xs font-medium">Eselon terakhir<Input value={pj.unit_eselon || ""} placeholder="Eselon terakhir tempat bekerja"
                             data-testid={`bast-pj-eselon-${i}`}
-                            onChange={(e) => ubah("unit_eselon", e.target.value)} />
+                            onChange={(e) => ubah("unit_eselon", e.target.value)} /></label>
                         </div>
                         {/* Cakupan koordinator dapat mencakup NUP yang sudah memiliki PJ operasional. */}
-                        {!semua && <div className="flex flex-wrap items-center gap-1">
-                          <span className="text-xs text-muted-foreground">{koordinasi ? "NUP yang dikoordinasikan" : "BMN yang melekat"}</span>
-                          {melekat.map((a) => (
-                            <span key={a.id} className="inline-flex max-w-full min-w-0 items-center gap-1 text-xs font-mono pl-2 rounded border border-border bg-muted/50"
-                              data-testid={`bast-pj-${i}-aset-${a.id}`}>
-                              <span className="min-w-0 break-words">{labelAset(a)}</span>
-                              <button type="button" aria-label={`Lepas ${a.asset_name || a.id}`}
-                                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center text-red-500"
-                                onClick={() => ubah("asset_ids", (pj.asset_ids || []).filter((x) => x !== a.id))}>
-                                <X className="w-3 h-3" />
-                              </button>
-                            </span>
-                          ))}
-                          {melekat.length === 0 && (
-                            <span className="text-xs text-muted-foreground">— belum ada</span>
-                          )}
-                          {tersedia.length > 0 && <PilihanRingkas value="" testId={`bast-pj-pilih-aset-${i}`} label={`Barang untuk penanggung jawab ${i + 1}`} placeholder={wakilUnit ? "+ Pilih kode barang dan NUP" : "+ Pilih BMN yang melekat"} clearable={false} className="w-full"
-                            options={tersedia.map(a => ({ value: a.id, label: a.asset_name || "Aset", description: [a.asset_code, `NUP ${a.NUP ?? "—"}`].filter(Boolean).join(" · ") }))}
-                            onChange={id => { if (id) ubah("asset_ids", [...(pj.asset_ids || []), id]); }} />}
-                          {wakilUnit && tersedia.length > 1 && <button type="button" className="text-xs underline min-h-9"
-                            onClick={() => ubah("asset_ids", [...pj.asset_ids, ...tersedia.map(a => a.id)])}>
-                            Pilih semua NUP tersedia ({tersedia.length})
-                          </button>}
-                        </div>}
+                        {!semua && <DaftarBmnBast indeks={i} daftar={daftarPj} pilihan={new Set(pj.asset_ids)}
+                          judul={koordinasi ? "NUP yang dikoordinasikan" : "BMN yang melekat"}
+                          pilihSemua={wakilUnit} onChange={(ids) => ubah("asset_ids", [...ids])} />}
                       </div>
                     );
                   })}
@@ -2848,27 +2846,6 @@ export default function PenggunaanPage({ user, onBack }) {
                   </Button>
                 </div>
               )}
-              <div>
-                <label className="text-xs font-medium block mb-1">Aset yang diserahterimakan ({formBast.aset.size} dipilih)</label>
-                <div className="max-h-60 overflow-y-auto border border-border rounded-lg divide-y divide-border/60">
-                  {(formBast.aset_rows || []).map((a) => (
-                    <label key={a.id} className="flex items-center gap-3 px-3 py-2.5 text-sm cursor-pointer hover:bg-muted">
-                      <input type="checkbox" checked={formBast.aset.has(a.id)} className="w-3.5 h-3.5"
-                        onChange={(e) => setFormBast((f) => {
-                          const s = new Set(f.aset);
-                          if (e.target.checked) s.add(a.id); else s.delete(a.id);
-                          // Aset yang dicabut harus ikut lepas dari penanggung
-                          // jawabnya — kalau tidak, payload membawa aset di luar
-                          // daftar dan server menolaknya dengan pesan yang
-                          // menunjuk tempat yang salah.
-                          return { ...f, aset: s, pj_tambahan: selaraskanAset(f.pj_tambahan, s) };
-                        })} />
-                      <span className="font-mono">{a.asset_code}·{a.NUP}</span>
-                      <span className="truncate flex-1">{a.asset_name}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
               <LampiranBast wakilUnit={wakilUnit} sptjUnit={sptjUnit} isTersedia={bolehSppbmn} isOperasional={formBast.jenis === "operasional_unit"}
                 isSppbmn={bolehSppbmn && formBast.sertakan_sppbmn} isFoto={formBast.sertakan_foto}
                 isSurat={formBast.surat_pernyataan} isNilai={formBast.tampilkan_nilai}
@@ -2886,9 +2863,10 @@ export default function PenggunaanPage({ user, onBack }) {
                   onChange={(e) => setFormBast((f) => ({ ...f, keterangan: e.target.value }))} />
                 <p className="text-xs text-muted-foreground mt-0.5">Tiap baris menjadi satu butir pada pasal "Ketentuan Tambahan".</p>
               </div>
-              <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <p className="text-xs text-muted-foreground sm:text-right">Periksa pratinjau PDF sebelum mengonfirmasi penyimpanan.</p>
+              <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end [&_button]:min-h-11">
                 <Button variant="outline" onClick={() => setFormBast(null)}>Batal</Button>
-                <Button onClick={kirimBast} disabled={formBast.saving} data-testid="bast-simpan">
+                <Button onClick={periksaBast} disabled={!!pratinjau || formBast.saving} data-testid="bast-simpan">
                   {formBast.saving ? <Loader2 className="w-4 h-4 animate-spin mr-1.5" /> : null}Simpan &amp; Unduh PDF
                 </Button>
               </div>
@@ -2896,6 +2874,11 @@ export default function PenggunaanPage({ user, onBack }) {
           )}
         </DialogContent>
       </Dialog>
+
+      {formBast && pratinjau?.lingkupBaca === lingkupBaca && (
+        <PratinjauBast url={`${API}/bast/pratinjau`} payload={pratinjau.payload} saving={formBast.saving}
+          onTutup={() => setPratinjau(null)} onSimpan={kirimBast} />
+      )}
 
       <Dialog open={!!detail} onOpenChange={(o) => { if (!o) setDetail(null); }}>
         <DialogContent className="w-[calc(100%-1rem)] sm:w-[calc(100%-3rem)] max-w-4xl rounded-xl sm:p-7">
