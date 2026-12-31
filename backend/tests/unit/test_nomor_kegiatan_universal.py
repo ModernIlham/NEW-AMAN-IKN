@@ -16,6 +16,7 @@ from pypdf import PdfReader
 import routes.exports as ex
 import routes.reports as rp
 import shared_utils as su
+from pelaporan_utils import nomor_kegiatan
 from tests.unit.test_bast_kpb_satker import _jalan
 
 NOMOR = "ND-77/OIKN/2026"
@@ -107,10 +108,10 @@ def test_excel_dan_kartu_hanya_menulis_nomor(klien):
     rc._gambar_kartu_ke_kanvas(kanvas, [(
         {"id": "a0", "asset_name": "Aset", "asset_code": "3050105007", "NUP": "1"},
         [{"ticket_number": "T-1", "activity_name": "Uji", "nomor_surat": NOMOR,
-          "tanggal_pengesahan": "2026-07-01"}])])
+          "tanggal_surat": "2026-01-05", "tanggal_pengesahan": "2026-07-01"}])])
     kanvas.save()
     teks = " ".join(h.extract_text() for h in PdfReader(io.BytesIO(berkas.getvalue())).pages)
-    assert f"Nomor: {NOMOR}" in " ".join(teks.split())
+    assert f"Nomor: {NOMOR} tanggal 5 Januari 2026" in " ".join(teks.split())
     assert not JENIS_SURAT.search(teks)
 
 
@@ -138,3 +139,44 @@ def test_status_belum_diinventarisasi_tidak_disingkat(klien):
         assert "Belum Inventarisasi" not in teks, jalur
         assert not re.search(r"\d Belum(?! Diinventarisasi)|Belum \d", teks), jalur
         assert not re.search(r"\d belum(?! di)", teks), jalur
+
+
+LAPORAN_KEGIATAN = [
+    *(DASAR + n + j for n in (
+        "berita-acara", "sptjm", "surat-koreksi", "rhi", "dbkp", "bahi",
+        "sp-hasil", "sp-pelaksanaan", "daftar-pemegang") for j in ("-pdf", "-docx")),
+    DASAR + "lhi-pdf", DASAR + "executive-summary-html",
+    DASAR + "executive-grouped-html", DASAR + "laporan-satker-html",
+    "/export/csv?activity_id=k1"]
+
+
+@pytest.mark.parametrize("jalur", LAPORAN_KEGIATAN)
+def test_tanggal_surat_menyertai_nomor(klien, jalur):
+    _jalan(rp.db.inventory_activities.update_one(
+        {"id": "k1"}, {"$set": {"tanggal_surat": "2026-01-05"}}))
+    r = klien.get(jalur)
+    assert r.status_code == 200, r.text[:300]
+    assert f"{NOMOR}tanggal5Januari2026" in _teks(r).replace(" ", "")
+
+
+def test_nomor_kegiatan_tanpa_tanggal_atau_nomor():
+    assert nomor_kegiatan({"nomor_surat": "ND-1"}) == "ND-1"
+    assert nomor_kegiatan({"nomor_surat": "ND-1", "tanggal_surat": None}) == "ND-1"
+    assert nomor_kegiatan({"tanggal_surat": "2026-01-05"}) == "-"
+
+
+@pytest.mark.parametrize("tanggal_ba,ada,tiada", [
+    ("2026-11-30", "30 November 2026", "20 Juli 2026"),
+    ("", "20 Juli 2026", "30 November 2026")])
+def test_seluruh_lhi_bertanggal_berita_acara(klien, tanggal_ba, ada, tiada):
+    """Tanggal laporan global hanya cadangan bila tanggal BA kosong."""
+    async def isi():
+        await rp.db.report_settings.insert_one(
+            {"type": "global", "tanggal_laporan": "2026-07-20", "tempat_laporan": "Nusantara"})
+        await rp.db.inventory_activities.update_one(
+            {"id": "k1"}, {"$set": {"tanggal_berita_acara": tanggal_ba}})
+    _jalan(isi())
+    teks = _teks(klien.get(DASAR + "lhi-pdf"))
+    assert tiada not in teks
+    # Sampul, BAHI, RHI, enam DBHI, DBKP, dan dua surat pernyataan.
+    assert teks.count(f"Nusantara, {ada}") >= 11, teks.count(f"Nusantara, {ada}")

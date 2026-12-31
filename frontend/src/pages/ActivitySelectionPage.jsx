@@ -146,7 +146,7 @@ export default function ActivitySelectionPage({ user, onLogout, onSelectActivity
   const isAdmin = user?.role === "admin";
   const { confirm, confirmDialog } = useConfirm();
   const [form, setForm] = useState({
-    nomor_surat: '', nama_kegiatan: '', deskripsi: '',
+    nomor_surat: '', tanggal_surat: '', nama_kegiatan: '', deskripsi: '',
     tanggal_mulai: '', tanggal_selesai: '',
     penanggung_jawab: '', penanggung_jawab_jabatan: '', penanggung_jawab_nip: '',
     photos: [], documents: [],
@@ -172,7 +172,7 @@ export default function ActivitySelectionPage({ user, onLogout, onSelectActivity
   const muatSatkerSeq = useRef(0);
 
   const emptyForm = {
-    nomor_surat: '', nama_kegiatan: '', deskripsi: '',
+    nomor_surat: '', tanggal_surat: '', nama_kegiatan: '', deskripsi: '',
     tanggal_mulai: '', tanggal_selesai: '',
     penanggung_jawab: '', penanggung_jawab_jabatan: '', penanggung_jawab_nip: '',
     photos: [], documents: [],
@@ -469,7 +469,7 @@ export default function ActivitySelectionPage({ user, onLogout, onSelectActivity
     setPhotosLoaded(false);
     setDocsLoaded(false);
     setForm({
-      nomor_surat: act.nomor_surat || '', nama_kegiatan: act.nama_kegiatan || '',
+      nomor_surat: act.nomor_surat || '', tanggal_surat: act.tanggal_surat || '', nama_kegiatan: act.nama_kegiatan || '',
       deskripsi: act.deskripsi || '', tanggal_mulai: act.tanggal_mulai || '',
       tanggal_selesai: act.tanggal_selesai || '',
       penanggung_jawab: act.penanggung_jawab || '',
@@ -1092,6 +1092,10 @@ export default function ActivitySelectionPage({ user, onLogout, onSelectActivity
                 {formErrors.nomor_surat && <p className="text-[11px] text-red-600 dark:text-red-400">{formErrors.nomor_surat}</p>}
               </div>
               <div className="space-y-1">
+                <Label htmlFor="activity-tanggal-surat">Tanggal Surat</Label>
+                <Input id="activity-tanggal-surat" type="date" value={form.tanggal_surat} onChange={e => setForm(p => ({...p, tanggal_surat: e.target.value}))} data-testid="activity-tanggal-surat" />
+              </div>
+              <div className="space-y-1 sm:col-span-2">
                 <Label>Nama Kegiatan *</Label>
                 <Input name="activity-nama_kegiatan" value={form.nama_kegiatan} onChange={e => { setForm(p => ({...p, nama_kegiatan: e.target.value})); clearFormError('nama_kegiatan'); }} placeholder="Inventarisasi Aset Q1" className={formErrors.nama_kegiatan ? "border-red-500 focus-visible:ring-red-500" : ""} aria-invalid={!!formErrors.nama_kegiatan} />
                 {formErrors.nama_kegiatan && <p className="text-[11px] text-red-600 dark:text-red-400">{formErrors.nama_kegiatan}</p>}
@@ -1411,7 +1415,7 @@ export default function ActivitySelectionPage({ user, onLogout, onSelectActivity
               <Label className="text-sm font-medium text-amber-800 dark:text-amber-300 flex items-center gap-1.5"><BookOpen className="w-4 h-4" /> Data Berita Acara</Label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div className="space-y-0.5"><Label className="text-[10px] text-amber-600 dark:text-amber-400">Nomor Berita Acara</Label><Input value={form.nomor_berita_acara} onChange={e => setForm(p => ({...p, nomor_berita_acara: e.target.value}))} placeholder="BA-001/2024" className="h-7 text-xs" /></div>
-                <div className="space-y-0.5"><Label className="text-[10px] text-amber-600 dark:text-amber-400">Tanggal Berita Acara</Label><Input type="date" value={form.tanggal_berita_acara} onChange={e => setForm(p => ({...p, tanggal_berita_acara: e.target.value}))} className="h-7 text-xs" /></div>
+                <div className="space-y-0.5"><Label className="text-[10px] text-amber-600 dark:text-amber-400">Tanggal Berita Acara (menjadi tanggal LHI)</Label><Input type="date" value={form.tanggal_berita_acara} onChange={e => setForm(p => ({...p, tanggal_berita_acara: e.target.value}))} className="h-7 text-xs" /></div>
               </div>
               <div className="space-y-0.5"><Label className="text-[10px] text-amber-600 dark:text-amber-400">Kesimpulan Penelitian</Label><textarea value={form.kesimpulan} onChange={e => setForm(p => ({...p, kesimpulan: e.target.value}))} className="w-full border border-border rounded-md p-1.5 text-xs min-h-[50px] resize-none bg-card text-foreground" placeholder="Kesimpulan hasil penelitian tim internal..." /></div>
             </div>

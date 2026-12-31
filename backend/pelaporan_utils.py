@@ -209,6 +209,22 @@ def tanggal_id_singkat(iso) -> str:
     return f"{hr} {BULAN_ID[bl - 1]} {th}"
 
 
+def nomor_kegiatan(kegiatan, rapat=False) -> str:
+    """Nomor surat dasar kegiatan beserta tanggalnya: 'ND-1/2026 tanggal
+    5 Januari 2026'. Tanpa tanggal → nomornya saja; tanpa nomor → '-'.
+
+    `rapat` memakai spasi tak-terputus di bagian tanggal, untuk tempat sempit
+    supaya tanggalnya turun baris utuh, bukan terbelah."""
+    nomor = str(kegiatan.get("nomor_surat") or "").strip()
+    tanggal = tanggal_id_singkat(kegiatan.get("tanggal_surat"))
+    if not nomor:
+        return "-"
+    if not tanggal:
+        return nomor
+    akhiran = f"tanggal {tanggal}"
+    return f"{nomor} {akhiran.replace(' ', chr(0xa0)) if rapat else akhiran}"
+
+
 def narasi_hari_tanggal(iso) -> dict:
     """Komponen narasi BA dari tanggal ISO 'YYYY-MM-DD[…]'.
 

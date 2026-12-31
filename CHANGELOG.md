@@ -18,6 +18,16 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1236] Tanggal LHI mengikuti Berita Acara dan nomor kegiatan bertanggal surat — 2026-12-31
+
+- **Tanggal LHI**: sampul, RHI, DBHI, DBKP, dan surat pernyataan kini memakai
+  Tanggal Berita Acara kegiatan, sama seperti BAHI. Sebelumnya bagian-bagian itu
+  memakai "Tanggal Laporan" global, yang kini hanya cadangan bila Tanggal Berita
+  Acara kosong.
+- **Tanggal Surat**: isian baru di samping "Nomor" pada formulir kegiatan. Semua
+  laporan, ekspor, dan kartu inventaris menulis "Nomor … tanggal …". Tanpa
+  tanggal, hanya nomornya yang ditulis.
+
 ## [#1235] Rapikan sampul Laporan Eksekutif dan perjelas status "Belum Diinventarisasi" — 2026-12-31
 
 - Nomor dan periode tidak lagi terpotong ke beberapa baris atau rata tengah:

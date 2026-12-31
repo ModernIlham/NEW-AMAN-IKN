@@ -5,6 +5,7 @@ Contains: Rekapitulasi, DBHI, RHI, BAHI, SP, LHI, Executive Summary,
           Berita Acara, SPTJM, Surat Koreksi, and Report Settings.
 """
 import asyncio
+from pelaporan_utils import nomor_kegiatan
 from pegawai_utils import label_identitas_cetak
 import io
 import os
@@ -723,7 +724,7 @@ def _info_kegiatan_2kolom(activity, settings, doc_width):
                f"{_fmt_tanggal_id(activity.get('tanggal_selesai')) or '-'}")
     data = [
         [Paragraph(f"Satuan Kerja: <b>{escape(str(ident['satker_name']))}</b>", meta),
-         Paragraph(f"Nomor: <b>{escape(str(activity.get('nomor_surat') or '-'))}</b>", meta)],
+         Paragraph(f"Nomor: <b>{escape(nomor_kegiatan(activity, rapat=True))}</b>", meta)],
         [Paragraph(f"Kegiatan: <b>{escape(str(activity.get('nama_kegiatan') or '-'))}</b>", meta),
          Paragraph(f"Periode Inventarisasi: <b>{periode}</b>", meta)],
     ]
@@ -1354,7 +1355,7 @@ async def _data_ba_tidak_ditemukan(activity, settings):
         frasa_hari = (f"Pada hari ini, .................., tanggal .................. "
                       f"bulan .................. tahun ...................., "
                       f"bertempat di {tempat},")
-    nomor_st = str(activity.get("nomor_surat") or "-")
+    nomor_st = nomor_kegiatan(activity)
     intro = (f"{frasa_hari} kami yang bertanda tangan di bawah ini selaku Tim "
              f"Internal Penelitian Barang Milik Negara (BMN) Tidak Ditemukan yang "
              "dibentuk berdasarkan penetapan Kuasa Pengguna Barang "
@@ -1839,7 +1840,7 @@ async def generate_sptjm_pdf(activity_id: str, _user: dict = Depends(require_use
     1. Saya bertanggung jawab penuh atas pengelolaan Barang Milik Negara (BMN) yang berada
     dalam penguasaan Satuan Kerja yang saya pimpin.<br/><br/>
     2. Berdasarkan hasil inventarisasi pada kegiatan "<b>{activity.get('nama_kegiatan', '-')}</b>"
-    (Nomor: {activity.get('nomor_surat', '-')}), terdapat <b>{total_notfound}</b> NUP BMN
+    (Nomor: {nomor_kegiatan(activity)}), terdapat <b>{total_notfound}</b> NUP BMN
     dengan total nilai <b>{fmt_rp(total_val_notfound)}</b> yang dinyatakan <b>TIDAK DITEMUKAN</b>
     dengan klasifikasi <b>Tidak Ditemukan Lainnya</b>, dan atas BMN tersebut telah dilakukan
     verifikasi dan penelitian oleh tim internal Satuan Kerja.{catatan_lingkup}<br/><br/>
@@ -1964,7 +1965,7 @@ async def generate_surat_koreksi_pdf(activity_id: str, _user: dict = Depends(req
     # Format SE PUPR 10/2023 huruf G.5: merujuk Berita Acara penelitian tim
     # internal, menyatakan BMN tercatat + penyebab kesalahan pencatatan, dan
     # MENGINSTRUKSIKAN petugas BMN melakukan koreksi pencatatan.
-    no_ba = str(activity.get("nomor_berita_acara") or activity.get("nomor_surat") or "-")
+    no_ba = str(activity.get("nomor_berita_acara") or nomor_kegiatan(activity))
     body = f"""Menindaklanjuti Berita Acara Tim Internal Penelitian BMN Tidak Ditemukan
     pada kegiatan "<b>{activity.get('nama_kegiatan', '-')}</b>" (Nomor: {no_ba}),
     dengan ini menyatakan bahwa BMN dimaksud benar tercatat dalam penatausahaan
@@ -2117,7 +2118,7 @@ async def generate_sptjm_docx(activity_id: str, _user: dict = Depends(require_us
                "yang berada dalam penguasaan Satuan Kerja yang saya pimpin.")
     DX.para(d, f"2. Berdasarkan hasil inventarisasi pada kegiatan "
                f"“{activity.get('nama_kegiatan', '-')}” (Nomor: "
-               f"{activity.get('nomor_surat', '-')}), terdapat {len(td)} NUP BMN dengan total "
+               f"{nomor_kegiatan(activity)}), terdapat {len(td)} NUP BMN dengan total "
                f"nilai {_fmt_rp_id(total_val)} yang dinyatakan TIDAK DITEMUKAN dengan "
                f"klasifikasi Tidak Ditemukan Lainnya, dan atas BMN tersebut telah dilakukan "
                f"verifikasi dan penelitian oleh tim internal Satuan Kerja.{catatan_lingkup}")
@@ -2160,7 +2161,7 @@ async def generate_surat_koreksi_docx(activity_id: str, _user: dict = Depends(re
     ident = K["ident"]
     koreksi = K["koreksi"]
     total_val = sum(_safe_price(a) for a in koreksi)
-    no_ba = str(activity.get("nomor_berita_acara") or activity.get("nomor_surat") or "-")
+    no_ba = str(activity.get("nomor_berita_acara") or nomor_kegiatan(activity))
 
     d = DX.doc_baru()
     DX.page_footer(d, "Surat Pernyataan Koreksi Pencatatan Barang Milik Negara")
@@ -4434,7 +4435,7 @@ async def generate_bahi_pdf(activity_id: str, _user: dict = Depends(require_user
     # dari form kegiatan) — fallback tim_peneliti utk kegiatan lama.
     tim = activity.get("tim_inti") or activity.get("tim_peneliti", [])
     tim_pendukung_list = activity.get("tim_pendukung", [])
-    nomor_sk = activity.get("nomor_surat", "-")
+    nomor_sk = nomor_kegiatan(activity)
     tgl_mulai = _fmt_tanggal_id(activity.get("tanggal_mulai")) or "-"
     tgl_selesai = _fmt_tanggal_id(activity.get("tanggal_selesai")) or "-"
 
@@ -4597,7 +4598,7 @@ async def generate_bahi_docx(activity_id: str, _user: dict = Depends(require_use
     satker_name = ident["satker_name"]
     tim = activity.get("tim_inti") or activity.get("tim_peneliti", [])
     tim_pendukung = activity.get("tim_pendukung", [])
-    nomor_sk = activity.get("nomor_surat", "-")
+    nomor_sk = nomor_kegiatan(activity)
     tgl_mulai = _fmt_tanggal_id(activity.get("tanggal_mulai")) or "-"
     tgl_selesai = _fmt_tanggal_id(activity.get("tanggal_selesai")) or "-"
     ba = activity.get("berita_acara", {}) or {}
@@ -4698,7 +4699,7 @@ async def generate_sp_hasil_pdf(activity_id: str, _user: dict = Depends(require_
     kasatker_nama = ident["kasatker_nama"]
     kasatker_nip = ident["kasatker_nip"]
     kasatker_jabatan = ident["kasatker_jabatan"]
-    nomor_sk = activity.get("nomor_surat", "-")
+    nomor_sk = nomor_kegiatan(activity)
 
     buffer = io.BytesIO()
     doc = _std_doc(buffer)
@@ -4783,7 +4784,7 @@ async def generate_sp_pelaksanaan_pdf(activity_id: str, _user: dict = Depends(re
     kasatker_nama = ident["kasatker_nama"]
     kasatker_nip = ident["kasatker_nip"]
     kasatker_jabatan = ident["kasatker_jabatan"]
-    nomor_sk = activity.get("nomor_surat", "-")
+    nomor_sk = nomor_kegiatan(activity)
     tgl_mulai = _fmt_tanggal_id(activity.get("tanggal_mulai")) or "-"
     tgl_selesai = _fmt_tanggal_id(activity.get("tanggal_selesai")) or "-"
 
@@ -4892,7 +4893,7 @@ async def _docx_surat_pernyataan_inv(activity_id, _user, *, judul, footer_label,
 async def generate_sp_hasil_docx(activity_id: str, _user: dict = Depends(require_user_or_query_token)):
     """Versi Word (.docx) editable Surat Pernyataan Hasil Inventarisasi BMN."""
     def stmts(activity, ident):
-        nomor_sk = activity.get("nomor_surat", "-")
+        nomor_sk = nomor_kegiatan(activity)
         return [
             f"Telah melaksanakan kegiatan inventarisasi Barang Milik Negara (BMN) "
             f"“{activity.get('nama_kegiatan') or '-'}” (Nomor: {nomor_sk}) di lingkungan {ident['satker_name']} "
@@ -4914,7 +4915,7 @@ async def generate_sp_hasil_docx(activity_id: str, _user: dict = Depends(require
 async def generate_sp_pelaksanaan_docx(activity_id: str, _user: dict = Depends(require_user_or_query_token)):
     """Versi Word (.docx) editable Surat Pernyataan Pelaksanaan Inventarisasi BMN."""
     def stmts(activity, ident):
-        nomor_sk = activity.get("nomor_surat", "-")
+        nomor_sk = nomor_kegiatan(activity)
         tgl_mulai = _fmt_tanggal_id(activity.get("tanggal_mulai")) or "-"
         tgl_selesai = _fmt_tanggal_id(activity.get("tanggal_selesai")) or "-"
         return [
@@ -5167,7 +5168,7 @@ async def _generate_cover_page(activity, settings):
 
     ident = _activity_identity(activity, settings)
     satker_name = ident["satker_name"]
-    nomor_sk = activity.get("nomor_surat") or "-"
+    nomor_sk = nomor_kegiatan(activity)
     tgl_mulai = _fmt_tanggal_id(activity.get("tanggal_mulai")) or "-"
     tgl_selesai = _fmt_tanggal_id(activity.get("tanggal_selesai")) or "-"
 
@@ -6287,7 +6288,7 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
         "filter_aktif": bool(filter_aset and filter_aset.aktif),
         "filter_ringkas": (filter_aset.ringkasan if filter_aset else ""),
         "satker_name": satker_name,
-        "nomor_sk": activity.get("nomor_surat") or "-",
+        "nomor_sk": nomor_kegiatan(activity, rapat=True),
         "tgl_mulai": _fmt_tanggal_id(activity.get("tanggal_mulai")) or "-",
         "tgl_selesai": _fmt_tanggal_id(activity.get("tanggal_selesai")) or "-",
         "tanggal_cetak": _fmt_tanggal_id(datetime.now()),
@@ -6871,7 +6872,7 @@ async def _build_executive_grouped_data(activity_id: str, detail_fields=None,
         "judul_laporan": settings.get("judul_laporan", "") or "LAPORAN HASIL INVENTARISASI",
         "nama_instansi": settings.get("nama_instansi", ""),
         "satker_name": satker_name,
-        "nomor_sk": activity.get("nomor_surat", "-"),
+        "nomor_sk": nomor_kegiatan(activity, rapat=True),
         "tanggal_cetak": _fmt_tanggal_id(datetime.now()),
         "rows": rows,
         "sections": sections,
@@ -7381,7 +7382,7 @@ async def _build_satker_report_v2(activity_id: str, filter_dipilih: dict = None)
                       if (a.get("inventory_status") or "Belum Diinventarisasi")
                       == "Belum Diinventarisasi")
         kegiatan_list.append({
-            "nomor_surat": act.get("nomor_surat", "-"),
+            "nomor_surat": nomor_kegiatan(act),
             "nama_kegiatan": act.get("nama_kegiatan", "-"),
             "periode": f"{_fmt_tanggal_id(act.get('tanggal_mulai')) or '-'} s/d {_fmt_tanggal_id(act.get('tanggal_selesai')) or '-'}",
             "pj": act.get("penanggung_jawab") or "-",
@@ -7553,7 +7554,7 @@ async def _build_satker_report_v2(activity_id: str, filter_dipilih: dict = None)
             continue
         personil_kegiatan.append({
             "nama": act.get("nama_kegiatan", "-"),
-            "nomor": act.get("nomor_surat", "-"),
+            "nomor": nomor_kegiatan(act),
             "orang": orang,
         })
     personil_kegiatan_ada = len(personil_kegiatan) > 1
@@ -7686,7 +7687,7 @@ async def _build_satker_report_v2(activity_id: str, filter_dipilih: dict = None)
             continue
         analisis_kegiatan.append({
             "nama": act.get("nama_kegiatan", "-"),
-            "nomor": act.get("nomor_surat", "-"),
+            "nomor": nomor_kegiatan(act),
             "count": len(aset_keg),
             "value_fmt": fmt(sum(sp(a) for a in aset_keg)),
             "halaman": ltl.susun(_panel_kegiatan(aset_keg)),
@@ -8108,7 +8109,7 @@ def _info_kegiatan_rows(activity, ident):
                f"{_fmt_tanggal_id(activity.get('tanggal_selesai')) or '-'}")
     return [
         ("Satuan Kerja", ident["satker_name"]),
-        ("Nomor", activity.get("nomor_surat") or "-"),
+        ("Nomor", nomor_kegiatan(activity)),
         ("Kegiatan", activity.get("nama_kegiatan") or "-"),
         ("Periode Inventarisasi", periode),
     ]

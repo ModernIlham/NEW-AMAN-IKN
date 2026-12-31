@@ -29,6 +29,7 @@ from fastapi import APIRouter, HTTPException, Depends, Request
 from fastapi.responses import StreamingResponse
 from auth_utils import require_user
 from operasional_utils import nama_jenis_operasional
+from pelaporan_utils import nomor_kegiatan
 from shared_utils import pastikan_akses_aset, scope_query_aset, limiter
 
 from reportlab.lib.pagesizes import A4, landscape
@@ -818,7 +819,7 @@ def create_ktp_card_elements(asset, history=None):
             'ticket': s(h.get('ticket_number'), 18),
             'date': _fmt_date_compact(h.get('tanggal_pengesahan')),
             'kegiatan': s(h.get('activity_name'), 46),
-            'nomor_surat': s(h.get('nomor_surat'), 34) if h.get('nomor_surat') else '-',
+            'nomor_surat': nomor_kegiatan({**h, 'nomor_surat': s(h.get('nomor_surat'), 34)}) if h.get('nomor_surat') else '-',
             'lokasi': s(h.get('location'), 30) if h.get('location') else '',
             # petugas: field baru; fallback ke `user` untuk record legacy
             'petugas': s(h.get('petugas') or h.get('user'), 24),

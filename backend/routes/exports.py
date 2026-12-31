@@ -32,6 +32,7 @@ from asset_filter_details import DetailFilterAset, baca_detail_filter_aset, nomo
 from asset_fields import SCALAR_FIELD_NAMES
 from checklist_storage import photo_count as checklist_photo_count, safe_checklist
 from operasional_utils import nama_jenis_operasional
+from pelaporan_utils import nomor_kegiatan
 from marker_export import (DaftarTiang, PosisiGambar, TataLetakAset, desain_rambu, gambar_pin,
                            gambar_tiang, muat_galeri, warna_aset)
 from marker_report import sisipkan_gambar, tabel_marker_khusus, tulis_lembar_marker
@@ -664,7 +665,7 @@ async def export_csv(request: Request, activity_id: Optional[str] = None, base_u
         # Activity header info
         if act_data:
             yield f"# Kegiatan: {act_data.get('nama_kegiatan','')}\n"
-            yield f"# Nomor: {act_data.get('nomor_surat','')}\n"
+            yield f"# Nomor: {nomor_kegiatan(act_data)}\n"
             yield f"# Kode Satker: {act_data.get('kode_satker','')} - {act_data.get('nama_satker','')}\n"
             yield f"# Periode: {act_data.get('tanggal_mulai','')} s/d {act_data.get('tanggal_selesai','')}\n"
             yield f"# Penanggung Jawab: {act_data.get('penanggung_jawab','')}\n"
@@ -1386,7 +1387,7 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token="", *,
             ar += 1
             info_rows = [
                 ("Nama Kegiatan", act_data.get('nama_kegiatan', '')),
-                ("Nomor", act_data.get('nomor_surat', '')),
+                ("Nomor", nomor_kegiatan(act_data)),
                 ("Deskripsi", act_data.get('deskripsi', '')),
                 ("Tanggal Mulai", act_data.get('tanggal_mulai', '')),
                 ("Tanggal Selesai", act_data.get('tanggal_selesai', '')),
