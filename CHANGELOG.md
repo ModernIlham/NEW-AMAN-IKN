@@ -18,6 +18,13 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1235] Rapikan kotak informasi sampul Laporan Eksekutif — 2026-12-31
+
+- Nomor dan periode tidak lagi terpotong ke beberapa baris atau rata tengah:
+  label, titik dua, dan nilai kini sejajar dalam tabel berkolom tetap.
+- Label dibuat lebih terang agar terbaca di latar biru, dan tulisan "Dokumen
+  Resmi" di kaki sampul kembali ke tengah.
+
 ## [#1234] Nomor kegiatan inventarisasi tidak lagi menyebut jenis surat — 2026-12-31
 
 - **Permintaan pemilik**: dasar kegiatan bisa berupa surat keputusan, nota
