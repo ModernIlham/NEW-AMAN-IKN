@@ -847,7 +847,7 @@ def create_ktp_card_elements(asset, history=None):
 
     def kegiatan_cell(r):
         html = (f"<font name='Helvetica-Bold' size='6.4' color='{HX_NAVY}'>{esc(r['kegiatan'])}</font>"
-                f"<br/><font size='5.4' color='{HX_GRAY}'>No. Surat: {esc(r['nomor_surat'])}</font>")
+                f"<br/><font size='5.4' color='{HX_GRAY}'>Nomor: {esc(r['nomor_surat'])}</font>")
         if r['lokasi']:
             html += f"<br/><font size='5' color='{HX_LIGHT}'>Lokasi: {esc(r['lokasi'])}</font>"
         return Paragraph(html, cell)

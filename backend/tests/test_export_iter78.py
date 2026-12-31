@@ -149,7 +149,7 @@ class TestCSVExport:
         
         # Check for activity header comments
         assert '# Kegiatan:' in text, "Missing activity name comment"
-        assert '# Nomor Surat:' in text, "Missing nomor surat comment"
+        assert '# Nomor:' in text, "Missing nomor surat comment"
         assert '# Kode Satker:' in text, "Missing kode satker comment"
         
         print("✓ CSV has activity header comments (Kegiatan, Nomor Surat, Kode Satker)")

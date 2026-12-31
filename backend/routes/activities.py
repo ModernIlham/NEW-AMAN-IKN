@@ -679,7 +679,7 @@ async def create_inventory_activity(activity: InventoryActivityCreate, _user: di
     existing = await db.inventory_activities.find_one(
         scope_query_field_satker(_user, {"nomor_surat": activity.nomor_surat}))
     if existing:
-        raise HTTPException(status_code=400, detail=f"Nomor surat '{activity.nomor_surat}' sudah digunakan sebelumnya")
+        raise HTTPException(status_code=400, detail=f"Nomor '{activity.nomor_surat}' sudah digunakan sebelumnya")
     
     activity_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
@@ -955,7 +955,7 @@ async def update_inventory_activity(activity_id: str, activity: InventoryActivit
             "id": {"$ne": activity_id}
         })
         if dup:
-            raise HTTPException(status_code=400, detail=f"Nomor surat '{activity.nomor_surat}' sudah digunakan sebelumnya")
+            raise HTTPException(status_code=400, detail=f"Nomor '{activity.nomor_surat}' sudah digunakan sebelumnya")
     
     update_data = activity.model_dump()
     update_data.pop("perbarui_satker", None)  # flag konfirmasi — bukan data kegiatan

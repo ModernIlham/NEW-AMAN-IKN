@@ -664,7 +664,7 @@ async def export_csv(request: Request, activity_id: Optional[str] = None, base_u
         # Activity header info
         if act_data:
             yield f"# Kegiatan: {act_data.get('nama_kegiatan','')}\n"
-            yield f"# Nomor Surat: {act_data.get('nomor_surat','')}\n"
+            yield f"# Nomor: {act_data.get('nomor_surat','')}\n"
             yield f"# Kode Satker: {act_data.get('kode_satker','')} - {act_data.get('nama_satker','')}\n"
             yield f"# Periode: {act_data.get('tanggal_mulai','')} s/d {act_data.get('tanggal_selesai','')}\n"
             yield f"# Penanggung Jawab: {act_data.get('penanggung_jawab','')}\n"
@@ -1386,7 +1386,7 @@ async def bangun_xlsx_bytes(query, activity_id="", base_url="", token="", *,
             ar += 1
             info_rows = [
                 ("Nama Kegiatan", act_data.get('nama_kegiatan', '')),
-                ("Nomor Surat", act_data.get('nomor_surat', '')),
+                ("Nomor", act_data.get('nomor_surat', '')),
                 ("Deskripsi", act_data.get('deskripsi', '')),
                 ("Tanggal Mulai", act_data.get('tanggal_mulai', '')),
                 ("Tanggal Selesai", act_data.get('tanggal_selesai', '')),

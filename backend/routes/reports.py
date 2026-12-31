@@ -713,7 +713,7 @@ def _tempat_tanggal_laporan(settings, tanggal_iso=""):
 
 def _info_kegiatan_2kolom(activity, settings, doc_width):
     """Blok info kegiatan RINGKAS 2 kolom × 2 baris (hemat ruang vertikal
-    RHI/DBKP): Satker | Nomor SK, lalu Kegiatan | Periode."""
+    RHI/DBKP): Satker | Nomor, lalu Kegiatan | Periode."""
     from reportlab.platypus import Table, TableStyle, Paragraph
     from xml.sax.saxutils import escape
     st = _get_report_styles()
@@ -723,7 +723,7 @@ def _info_kegiatan_2kolom(activity, settings, doc_width):
                f"{_fmt_tanggal_id(activity.get('tanggal_selesai')) or '-'}")
     data = [
         [Paragraph(f"Satuan Kerja: <b>{escape(str(ident['satker_name']))}</b>", meta),
-         Paragraph(f"Nomor SK: <b>{escape(str(activity.get('nomor_surat') or '-'))}</b>", meta)],
+         Paragraph(f"Nomor: <b>{escape(str(activity.get('nomor_surat') or '-'))}</b>", meta)],
         [Paragraph(f"Kegiatan: <b>{escape(str(activity.get('nama_kegiatan') or '-'))}</b>", meta),
          Paragraph(f"Periode Inventarisasi: <b>{periode}</b>", meta)],
     ]
@@ -1357,7 +1357,7 @@ async def _data_ba_tidak_ditemukan(activity, settings):
     nomor_st = str(activity.get("nomor_surat") or "-")
     intro = (f"{frasa_hari} kami yang bertanda tangan di bawah ini selaku Tim "
              f"Internal Penelitian Barang Milik Negara (BMN) Tidak Ditemukan yang "
-             f"dibentuk berdasarkan Surat Tugas/Keputusan Kuasa Pengguna Barang "
+             "dibentuk berdasarkan penetapan Kuasa Pengguna Barang "
              f"Nomor {nomor_st}, telah melaksanakan penelitian terhadap BMN yang "
              f"tidak ditemukan pada kegiatan inventarisasi "
              f"“{activity.get('nama_kegiatan', '-')}” di lingkungan "
@@ -1839,7 +1839,7 @@ async def generate_sptjm_pdf(activity_id: str, _user: dict = Depends(require_use
     1. Saya bertanggung jawab penuh atas pengelolaan Barang Milik Negara (BMN) yang berada
     dalam penguasaan Satuan Kerja yang saya pimpin.<br/><br/>
     2. Berdasarkan hasil inventarisasi pada kegiatan "<b>{activity.get('nama_kegiatan', '-')}</b>"
-    (Nomor Surat: {activity.get('nomor_surat', '-')}), terdapat <b>{total_notfound}</b> NUP BMN
+    (Nomor: {activity.get('nomor_surat', '-')}), terdapat <b>{total_notfound}</b> NUP BMN
     dengan total nilai <b>{fmt_rp(total_val_notfound)}</b> yang dinyatakan <b>TIDAK DITEMUKAN</b>
     dengan klasifikasi <b>Tidak Ditemukan Lainnya</b>, dan atas BMN tersebut telah dilakukan
     verifikasi dan penelitian oleh tim internal Satuan Kerja.{catatan_lingkup}<br/><br/>
@@ -2116,7 +2116,7 @@ async def generate_sptjm_docx(activity_id: str, _user: dict = Depends(require_us
     DX.para(d, "1. Saya bertanggung jawab penuh atas pengelolaan Barang Milik Negara (BMN) "
                "yang berada dalam penguasaan Satuan Kerja yang saya pimpin.")
     DX.para(d, f"2. Berdasarkan hasil inventarisasi pada kegiatan "
-               f"“{activity.get('nama_kegiatan', '-')}” (Nomor Surat: "
+               f"“{activity.get('nama_kegiatan', '-')}” (Nomor: "
                f"{activity.get('nomor_surat', '-')}), terdapat {len(td)} NUP BMN dengan total "
                f"nilai {_fmt_rp_id(total_val)} yang dinyatakan TIDAK DITEMUKAN dengan "
                f"klasifikasi Tidak Ditemukan Lainnya, dan atas BMN tersebut telah dilakukan "
@@ -2841,7 +2841,7 @@ async def generate_dbkp_pdf(activity_id: str, _user: dict = Depends(require_user
     elements.extend(_title_block("DAFTAR BARANG KUASA PENGGUNA (DBKP)\nPER GOLONGAN BARANG"))
 
     ident = _activity_identity(activity, settings)
-    # Info ringkas 2 kolom (memuat Nomor SK yang dulu tidak tampil di DBKP).
+    # Info ringkas 2 kolom (memuat Nomor kegiatan yang dulu tidak tampil di DBKP).
     elements.append(_info_kegiatan_2kolom(activity, settings, doc.width))
     elements.append(Spacer(1, 2.5*rl_mm))
 
@@ -4483,8 +4483,8 @@ async def generate_bahi_pdf(activity_id: str, _user: dict = Depends(require_user
 
     elements.append(Spacer(1, 3*rl_mm))
     elements.append(Paragraph(
-        f"Berdasarkan Surat Keputusan Nomor {nomor_sk}, telah dilaksanakan kegiatan inventarisasi "
-        f"Barang Milik Negara (BMN) “{activity.get('nama_kegiatan') or '-'}” "
+        "Telah dilaksanakan kegiatan inventarisasi "
+        f"Barang Milik Negara (BMN) “{activity.get('nama_kegiatan') or '-'}” (Nomor: {nomor_sk}) "
         f"di lingkungan {satker_name} pada periode {tgl_mulai} s.d. {tgl_selesai}.",
         normal_style))
     elements.append(Spacer(1, 3*rl_mm))
@@ -4623,8 +4623,8 @@ async def generate_bahi_docx(activity_id: str, _user: dict = Depends(require_use
     DX.para(d, kalimat_ba)
     DX.meta_table(d, [("Nama", ident["kasatker_nama"]), (label_identitas_cetak(ident["kasatker_nip"]), ident["kasatker_nip"]),
                       ("Jabatan", ident["kasatker_jabatan"]), ("Unit Organisasi", satker_name)])
-    DX.para(d, f"Berdasarkan Surat Keputusan Nomor {nomor_sk}, telah dilaksanakan kegiatan "
-               f"inventarisasi Barang Milik Negara (BMN) “{activity.get('nama_kegiatan') or '-'}” "
+    DX.para(d, "Telah dilaksanakan kegiatan "
+               f"inventarisasi Barang Milik Negara (BMN) “{activity.get('nama_kegiatan') or '-'}” (Nomor: {nomor_sk}) "
                f"di lingkungan {satker_name} pada periode {tgl_mulai} s.d. {tgl_selesai}.",
            space_before=4)
     DX.para(d, "Adapun hasil inventarisasi adalah sebagai berikut:", bold=True, justify=False, space_after=2)
@@ -4727,9 +4727,8 @@ async def generate_sp_hasil_pdf(activity_id: str, _user: dict = Depends(require_
 
     statements = [
         f"Telah melaksanakan kegiatan inventarisasi Barang Milik Negara (BMN) "
-        f"“{activity.get('nama_kegiatan') or '-'}” di lingkungan "
-        f"{satker_name} sesuai dengan Pedoman Inventarisasi Barang Milik Negara sebagaimana diatur "
-        f"dalam Surat Keputusan Nomor {nomor_sk}.",
+        f"“{activity.get('nama_kegiatan') or '-'}” (Nomor: {nomor_sk}) di lingkungan "
+        f"{satker_name} sesuai dengan Pedoman Inventarisasi Barang Milik Negara.",
 
         "Hasil inventarisasi sebagaimana tercantum dalam Laporan Hasil Inventarisasi (LHI) yang meliputi "
         "Rekapitulasi Hasil Inventarisasi (RHI) dan Daftar Barang Hasil Inventarisasi (DBHI) beserta "
@@ -4815,9 +4814,9 @@ async def generate_sp_pelaksanaan_pdf(activity_id: str, _user: dict = Depends(re
 
     statements = [
         f"Telah melaksanakan kegiatan inventarisasi Barang Milik Negara (BMN) "
-        f"“{activity.get('nama_kegiatan') or '-'}” di lingkungan "
+        f"“{activity.get('nama_kegiatan') or '-'}” (Nomor: {nomor_sk}) di lingkungan "
         f"{satker_name} sesuai dengan tahapan dan prosedur yang diatur dalam Pedoman Inventarisasi "
-        f"Barang Milik Negara sebagaimana diatur dalam Surat Keputusan Nomor {nomor_sk}, "
+        "Barang Milik Negara, "
         f"pada periode {tgl_mulai} s.d. {tgl_selesai}.",
 
         "Pelaksanaan inventarisasi telah dilakukan secara <b>tertib, lengkap, dan akuntabel</b>, "
@@ -4896,9 +4895,8 @@ async def generate_sp_hasil_docx(activity_id: str, _user: dict = Depends(require
         nomor_sk = activity.get("nomor_surat", "-")
         return [
             f"Telah melaksanakan kegiatan inventarisasi Barang Milik Negara (BMN) "
-            f"“{activity.get('nama_kegiatan') or '-'}” di lingkungan {ident['satker_name']} "
-            f"sesuai dengan Pedoman Inventarisasi Barang Milik Negara sebagaimana diatur dalam "
-            f"Surat Keputusan Nomor {nomor_sk}.",
+            f"“{activity.get('nama_kegiatan') or '-'}” (Nomor: {nomor_sk}) di lingkungan {ident['satker_name']} "
+            "sesuai dengan Pedoman Inventarisasi Barang Milik Negara.",
             "Hasil inventarisasi sebagaimana tercantum dalam Laporan Hasil Inventarisasi (LHI) "
             "yang meliputi Rekapitulasi Hasil Inventarisasi (RHI) dan Daftar Barang Hasil "
             "Inventarisasi (DBHI) beserta seluruh lampirannya adalah benar dan akurat sesuai "
@@ -4921,9 +4919,9 @@ async def generate_sp_pelaksanaan_docx(activity_id: str, _user: dict = Depends(r
         tgl_selesai = _fmt_tanggal_id(activity.get("tanggal_selesai")) or "-"
         return [
             f"Telah melaksanakan kegiatan inventarisasi Barang Milik Negara (BMN) "
-            f"“{activity.get('nama_kegiatan') or '-'}” di lingkungan {ident['satker_name']} "
+            f"“{activity.get('nama_kegiatan') or '-'}” (Nomor: {nomor_sk}) di lingkungan {ident['satker_name']} "
             f"sesuai dengan tahapan dan prosedur yang diatur dalam Pedoman Inventarisasi Barang "
-            f"Milik Negara sebagaimana diatur dalam Surat Keputusan Nomor {nomor_sk}, pada "
+            "Milik Negara, pada "
             f"periode {tgl_mulai} s.d. {tgl_selesai}.",
             "Pelaksanaan inventarisasi telah dilakukan secara tertib, lengkap, dan akuntabel, "
             "meliputi tahap persiapan, pelaksanaan pendataan, identifikasi, pelaporan, dan "
@@ -5175,7 +5173,7 @@ async def _generate_cover_page(activity, settings):
 
     details = [
         f"Satuan Kerja: {satker_name}",
-        f"Nomor SK: {nomor_sk}",
+        f"Nomor: {nomor_sk}",
         f"Periode: {tgl_mulai} s.d. {tgl_selesai}",
     ]
     for detail in details:
@@ -8111,7 +8109,7 @@ def _info_kegiatan_rows(activity, ident):
                f"{_fmt_tanggal_id(activity.get('tanggal_selesai')) or '-'}")
     return [
         ("Satuan Kerja", ident["satker_name"]),
-        ("Nomor SK", activity.get("nomor_surat") or "-"),
+        ("Nomor", activity.get("nomor_surat") or "-"),
         ("Kegiatan", activity.get("nama_kegiatan") or "-"),
         ("Periode Inventarisasi", periode),
     ]

@@ -384,7 +384,7 @@ export default function ActivitySelectionPage({ user, onLogout, onSelectActivity
   // Required-field validation shared by create & edit. Returns { field: msg }.
   const validateActivityForm = () => {
     const errs = {};
-    if (!form.nomor_surat.trim()) errs.nomor_surat = "Nomor surat wajib diisi";
+    if (!form.nomor_surat.trim()) errs.nomor_surat = "Nomor wajib diisi";
     if (!form.nama_kegiatan.trim()) errs.nama_kegiatan = "Nama kegiatan wajib diisi";
     if (!form.kode_satker.trim()) errs.kode_satker = "Kode Satker wajib diisi";
     if (!form.nama_satker.trim()) errs.nama_satker = "Nama Satker wajib diisi";
@@ -1087,7 +1087,7 @@ export default function ActivitySelectionPage({ user, onLogout, onSelectActivity
           <div className="space-y-4 w-full min-w-0 overflow-hidden">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label>Nomor Surat *</Label>
+                <Label>Nomor *</Label>
                 <Input name="activity-nomor_surat" value={form.nomor_surat} onChange={e => { setForm(p => ({...p, nomor_surat: e.target.value})); clearFormError('nomor_surat'); }} placeholder="INV/001/2024" className={formErrors.nomor_surat ? "border-red-500 focus-visible:ring-red-500" : ""} aria-invalid={!!formErrors.nomor_surat} />
                 {formErrors.nomor_surat && <p className="text-[11px] text-red-600 dark:text-red-400">{formErrors.nomor_surat}</p>}
               </div>
