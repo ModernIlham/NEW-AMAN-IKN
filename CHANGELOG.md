@@ -18,6 +18,17 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1235] Rapikan sampul Laporan Eksekutif dan perjelas status "Belum Diinventarisasi" — 2026-12-31
+
+- Nomor dan periode tidak lagi terpotong ke beberapa baris atau rata tengah:
+  label, titik dua, dan nilai kini sejajar dalam tabel berkolom tetap.
+- Label dibuat lebih terang agar terbaca di latar biru, dan tulisan "Dokumen
+  Resmi" di kaki sampul kembali ke tengah.
+- **Status tidak lagi disingkat "Belum"**: laporan Barang Serupa, Laporan
+  Eksekutif, dan Laporan Satker menulis "Belum Diinventarisasi" secara utuh.
+  Di laporan Barang Serupa tiap status menempati barisnya sendiri dan yang
+  belum diinventarisasi diberi warna oranye.
+
 ## [#1234] Nomor kegiatan inventarisasi tidak lagi menyebut jenis surat — 2026-12-31
 
 - **Permintaan pemilik**: dasar kegiatan bisa berupa surat keputusan, nota

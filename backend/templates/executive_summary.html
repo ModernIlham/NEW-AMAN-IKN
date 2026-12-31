@@ -54,11 +54,16 @@
         .cover-title-sub { font-size: 18px; font-weight: 600; color: #c9a84c; letter-spacing: 4px; margin-top: 8px; text-transform: uppercase; }
         .cover-instansi { font-size: 16px; font-weight: 500; color: #94a3b8; margin-top: 30px; line-height: 1.6; }
         .cover-instansi strong { color: #e2e8f0; font-weight: 600; }
-        .cover-meta-box { margin-top: 50px; border: 1px solid rgba(201,168,76,0.3); border-radius: 4px; padding: 20px 40px; background: rgba(255,255,255,0.03); }
-        .cover-meta-row { display: flex; justify-content: space-between; gap: 40px; font-size: 13px; color: #94a3b8; margin: 6px 0; }
-        .cover-meta-row span:first-child { color: #64748b; min-width: 140px; text-align: left; }
-        .cover-meta-row span:last-child { color: #e2e8f0; font-weight: 500; }
-        .cover-classification { position: absolute; bottom: 50px; font-size: 11px; letter-spacing: 3px; color: rgba(201,168,76,0.5); text-transform: uppercase; }
+        /* Tabel berkolom tetap, bukan flex: WeasyPrint menyempitkan nilai flex
+           sehingga nomor dan periode terpotong lalu ikut rata tengah. */
+        .cover-meta-box { width: 540px; max-width: 100%; margin-top: 50px; border: 1px solid rgba(201,168,76,0.3); border-radius: 4px; padding: 20px 32px; background: rgba(255,255,255,0.03); }
+        .cover-meta-tbl { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; line-height: 1.45; text-align: left; }
+        .cover-meta-tbl th, .cover-meta-tbl td { padding: 5px 0; vertical-align: top; border: 0; background: none; }
+        .cover-meta-tbl th { width: 158px; color: #a9b6c9; font-weight: 400; text-align: left; }
+        .cover-meta-tbl .titik { width: 16px; color: #a9b6c9; }
+        .cover-meta-tbl .nilai { color: #f1f5f9; font-weight: 600; overflow-wrap: anywhere; }
+        .cover-meta-tbl .utuh { white-space: nowrap; }
+        .cover-classification { position: absolute; left: 0; right: 0; bottom: 50px; text-align: center; font-size: 11px; letter-spacing: 3px; color: rgba(201,168,76,0.5); text-transform: uppercase; }
 
         /* =================== SHARED PAGE STYLES =================== */
         .exec-page {
@@ -546,10 +551,12 @@
             {{ alamat_instansi or '' }}
         </div>
         <div class="cover-meta-box">
-            <div class="cover-meta-row"><span>Nomor</span><span>{{ nomor_sk }}</span></div>
-            <div class="cover-meta-row"><span>Periode Inventarisasi</span><span>{{ tgl_mulai }} - {{ tgl_selesai }}</span></div>
-            <div class="cover-meta-row"><span>Tahun Anggaran</span><span>{{ tahun_anggaran or '-' }}</span></div>
-            <div class="cover-meta-row"><span>Tanggal Cetak</span><span>{{ tanggal_cetak }}</span></div>
+            <table class="cover-meta-tbl">
+                <tr><th>Nomor</th><td class="titik">:</td><td class="nilai">{{ nomor_sk }}</td></tr>
+                <tr><th>Periode Inventarisasi</th><td class="titik">:</td><td class="nilai"><span class="utuh">{{ tgl_mulai }}</span> &ndash; <span class="utuh">{{ tgl_selesai }}</span></td></tr>
+                <tr><th>Tahun Anggaran</th><td class="titik">:</td><td class="nilai">{{ tahun_anggaran or '-' }}</td></tr>
+                <tr><th>Tanggal Cetak</th><td class="titik">:</td><td class="nilai">{{ tanggal_cetak }}</td></tr>
+            </table>
         </div>
         <div class="cover-classification">Dokumen Resmi &mdash; Laporan Hasil Inventarisasi</div>
     </div>
@@ -613,7 +620,7 @@
                 <div class="s-card-money">Rp {{ val_sengketa_fmt }}</div>
             </div>
             <div class="s-card pending">
-                <div class="s-card-header"><div class="s-card-label">Belum Inventarisasi</div><div class="s-card-pct">{{ pct_belum }}%</div></div>
+                <div class="s-card-header"><div class="s-card-label">Belum Diinventarisasi</div><div class="s-card-pct">{{ pct_belum }}%</div></div>
                 <div class="s-card-value">{{ cnt_belum }}</div>
                 <div class="s-card-money">Rp {{ val_belum_fmt }}</div>
             </div>
@@ -632,7 +639,7 @@
                 <div class="legend-item"><div class="legend-dot" style="background:#ef4444"></div>Tidak Ditemukan {{ pct_tidak }}%</div>
                 <div class="legend-item"><div class="legend-dot" style="background:#f59e0b"></div>Berlebih {{ pct_berlebih }}%</div>
                 <div class="legend-item"><div class="legend-dot" style="background:#a855f7"></div>Sengketa {{ pct_sengketa }}%</div>
-                <div class="legend-item"><div class="legend-dot" style="background:#94a3b8"></div>Belum {{ pct_belum }}%</div>
+                <div class="legend-item"><div class="legend-dot" style="background:#94a3b8"></div>Belum Diinventarisasi {{ pct_belum }}%</div>
             </div>
         </div>
 
@@ -651,7 +658,7 @@
                         <tr class="sub-row"><td>- Tidak Ditemukan Lainnya</td><td>{{ cnt_td_lain }}</td><td>{{ val_td_lain_fmt }}</td><td>{{ pct_td_lain }}%</td></tr>
                         <tr class="cat-row"><td><span class="cat-indicator" style="background:#f59e0b"></span>C. Berlebih</td><td>{{ cnt_berlebih }}</td><td>{{ val_berlebih_fmt }}</td><td>{{ pct_berlebih }}%</td></tr>
                         <tr class="cat-row"><td><span class="cat-indicator" style="background:#a855f7"></span>D. Sengketa</td><td>{{ cnt_sengketa }}</td><td>{{ val_sengketa_fmt }}</td><td>{{ pct_sengketa }}%</td></tr>
-                        <tr class="cat-row"><td><span class="cat-indicator" style="background:#94a3b8"></span>E. Belum Inventarisasi</td><td>{{ cnt_belum }}</td><td>{{ val_belum_fmt }}</td><td>{{ pct_belum }}%</td></tr>
+                        <tr class="cat-row"><td><span class="cat-indicator" style="background:#94a3b8"></span>E. Belum Diinventarisasi</td><td>{{ cnt_belum }}</td><td>{{ val_belum_fmt }}</td><td>{{ pct_belum }}%</td></tr>
                         <tr class="total-row"><td>TOTAL</td><td>{{ total_count }}</td><td>{{ total_value_fmt }}</td><td>100%</td></tr>
                     </tbody>
                 </table>
@@ -715,7 +722,7 @@
                     {% if b.belum_berjalan %}<div class="lm-belum" title="Belum berjalan"></div>
                     {% elif b.tercatat %}
                     <div class="lm-atas" style="bottom:{{ b.h_tercatat }}%">{{ b.tercatat }}{% if b.tambahan %}<span class="lm-tambah" title="BMN baru tercatat bulan ini">+{{ b.tambahan }}</span>{% endif %}</div>
-                    <div class="lm-batang lm-rumah" style="height:{{ b.h_tercatat }}%" title="{{ b.tercatat }} tercatat &middot; {{ b.ditemukan + b.periksa_lain }} diperiksa &middot; {{ b.belum }} belum">
+                    <div class="lm-batang lm-rumah" style="height:{{ b.h_tercatat }}%" title="{{ b.tercatat }} tercatat &middot; {{ b.ditemukan + b.periksa_lain }} diperiksa &middot; {{ b.belum }} belum diperiksa">
                         <div class="lm-segmen lm-rongga" style="height:{{ b.belum / b.tercatat * 100 }}%;">{% if b.belum %}<div class="lm-nilai gelap">{{ b.belum }}</div>{% endif %}</div>
                         <div class="lm-segmen lm-lain" style="height:{{ b.periksa_lain / b.tercatat * 100 }}%;">{% if b.periksa_lain %}<div class="lm-nilai">{{ b.periksa_lain }}</div>{% endif %}</div>
                         <div class="lm-segmen lm-temu" style="height:{{ b.ditemukan / b.tercatat * 100 }}%;">{% if b.ditemukan %}<div class="lm-nilai">{{ b.ditemukan }}</div>{% endif %}</div>
@@ -730,7 +737,7 @@
                 stok yang harus diperiksa; tambahannya ditulis <span style="color:#22c55e;font-weight:700;">+n</span> di atas atapnya.
                 <strong>Rongga bergaris</strong> di dalamnya adalah yang <strong>belum diperiksa</strong>.
                 {% if linimasa_stok_awal %}Januari sudah memuat <strong>{{ linimasa_stok_awal }} NUP</strong> stok awal (perolehan tahun sebelumnya).{% endif %}
-                {% if linimasa_akhir_tercatat %}Pada <strong>{{ linimasa[linimasa_bulan_terakhir - 1].bulan }}</strong>: <strong>{{ linimasa_akhir_diperiksa }}</strong> dari <strong>{{ linimasa_akhir_tercatat }} NUP</strong> sudah diperiksa, <strong>{{ linimasa_akhir_belum }}</strong> belum.{% endif %}
+                {% if linimasa_akhir_tercatat %}Pada <strong>{{ linimasa[linimasa_bulan_terakhir - 1].bulan }}</strong>: <strong>{{ linimasa_akhir_diperiksa }}</strong> dari <strong>{{ linimasa_akhir_tercatat }} NUP</strong> sudah diperiksa, <strong>{{ linimasa_akhir_belum }}</strong> belum diperiksa.{% endif %}
                 {% if linimasa_tahun_berjalan and 1 <= linimasa_bulan_terakhir < 12 %}Bulan setelahnya sengaja dikosongkan &mdash; belum berjalan, bukan berarti tanpa tambahan.{% endif %}
                 {% if linimasa_janggal %}<strong>{{ linimasa_janggal }} NUP</strong> tercatat diperiksa sebelum tanggal perolehannya &mdash; periksa kembali tanggalnya.{% endif %}
             </p>

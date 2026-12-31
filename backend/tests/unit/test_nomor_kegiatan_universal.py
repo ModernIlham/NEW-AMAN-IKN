@@ -112,3 +112,29 @@ def test_excel_dan_kartu_hanya_menulis_nomor(klien):
     teks = " ".join(h.extract_text() for h in PdfReader(io.BytesIO(berkas.getvalue())).pages)
     assert f"Nomor: {NOMOR}" in " ".join(teks.split())
     assert not JENIS_SURAT.search(teks)
+
+
+def test_sampul_eksekutif_nomor_dan_periode_utuh_sebaris(klien):
+    nomor = "ND-11/OIKN.KPB-D/2026"
+    _jalan(rp.db.inventory_activities.update_one(
+        {"id": "k1"}, {"$set": {"nomor_surat": nomor, "tanggal_mulai": "2026-09-29",
+                                "tanggal_selesai": "2026-11-30"}}))
+    r = klien.get(DASAR + "executive-summary-pdf")
+    assert r.status_code == 200, r.text[:300]
+    baris = PdfReader(io.BytesIO(r.content)).pages[0].extract_text().splitlines()
+    assert any(nomor in b for b in baris), baris
+    assert any("29 September 2026 \u2013 30 November 2026" in b for b in baris), baris
+
+
+def test_status_belum_diinventarisasi_tidak_disingkat(klien):
+    """"1 Belum" di kolom status dapat disalahartikan; tulis statusnya utuh."""
+    _jalan(rp.db.assets.update_one(
+        {"id": "a0"}, {"$set": {"inventory_status": "Belum Diinventarisasi"}}))
+    for jalur in ("executive-grouped-html", "executive-summary-html", "laporan-satker-html"):
+        r = klien.get(DASAR + jalur)
+        assert r.status_code == 200, r.text[:300]
+        teks = " ".join(re.sub(r"<[^>]+>", " ", r.text).split())
+        assert "Belum Diinventarisasi" in teks, jalur
+        assert "Belum Inventarisasi" not in teks, jalur
+        assert not re.search(r"\d Belum(?! Diinventarisasi)|Belum \d", teks), jalur
+        assert not re.search(r"\d belum(?! di)", teks), jalur

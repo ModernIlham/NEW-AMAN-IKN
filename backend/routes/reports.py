@@ -5880,7 +5880,7 @@ async def _build_executive_summary_data(activity_id: str, detail_fields=None,
         ("Tidak Ditemukan", len(tidak), "#ef4444"),
         ("Berlebih", len(berlebih), "#f59e0b"),
         ("Sengketa", len(sengketa), "#a855f7"),
-        ("Belum Inventarisasi", len(belum), "#94a3b8"),
+        ("Belum Diinventarisasi", len(belum), "#94a3b8"),
     ]
     cumulative_pct = 0
     for name, count, color in status_items:
@@ -6771,7 +6771,7 @@ async def _build_executive_grouped_data(activity_id: str, detail_fields=None,
     cond_abbr = [("Baik", "Baik"), ("Rusak Ringan", "RR"), ("Rusak Berat", "RB")]
     stat_abbr = [("Ditemukan", "Ditemukan"), ("Tidak Ditemukan", "Tdk Ditemukan"),
                  ("Berlebih", "Berlebih"), ("Sengketa", "Sengketa"),
-                 ("Belum Diinventarisasi", "Belum")]
+                 ("Belum Diinventarisasi", "Belum Diinventarisasi")]
 
     async def _baris_kelompok(key, members):
         """Satu baris tabel untuk satu kelompok barang serupa (di satu bagian)."""
@@ -7093,8 +7093,8 @@ async def _build_satker_report_v2(activity_id: str, filter_dipilih: dict = None)
     # Charts
     cond_colors = {"Baik": "#059669", "Rusak Ringan": "#d97706", "Rusak Berat": "#dc2626"}
     chart_kondisi = [{"name": n, "count": len(i), "pct": pct(len(i), len(ditemukan)) if ditemukan else 0, "color": cond_colors.get(n, "#64748b")} for n, i in [("Baik", baik), ("Rusak Ringan", rr), ("Rusak Berat", rb)]]
-    stat_colors = {"Ditemukan": "#2563eb", "Tidak Ditemukan": "#dc2626", "Berlebih": "#d97706", "Sengketa": "#7c3aed", "Belum": "#94a3b8"}
-    chart_status = [{"name": n, "count": len(i), "pct": pct(len(i), tc), "color": stat_colors.get(n, "#64748b")} for n, i in [("Ditemukan", ditemukan), ("Tidak Ditemukan", tidak), ("Berlebih", berlebih), ("Sengketa", sengketa), ("Belum", belum)] if i]
+    stat_colors = {"Ditemukan": "#2563eb", "Tidak Ditemukan": "#dc2626", "Berlebih": "#d97706", "Sengketa": "#7c3aed", "Belum Diinventarisasi": "#94a3b8"}
+    chart_status = [{"name": n, "count": len(i), "pct": pct(len(i), tc), "color": stat_colors.get(n, "#64748b")} for n, i in [("Ditemukan", ditemukan), ("Tidak Ditemukan", tidak), ("Berlebih", berlebih), ("Sengketa", sengketa), ("Belum Diinventarisasi", belum)] if i]
 
     from collections import Counter
     # ── KATEGORI BERJENJANG ─────────────────────────────────────────────
@@ -7248,7 +7248,7 @@ async def _build_satker_report_v2(activity_id: str, filter_dipilih: dict = None)
 
     # Asset rows
     cond_map = {"Baik": ("Baik", "b-ok"), "Rusak Ringan": ("R.Ringan", "b-rr"), "Rusak Berat": ("R.Berat", "b-rb")}
-    stat_map = {"Ditemukan": ("Ditemukan", "b-found"), "Tidak Ditemukan": ("Tdk Ditemukan", "b-miss"), "Berlebih": ("Berlebih", "b-extra"), "Sengketa": ("Sengketa", "b-dispute"), "Belum Diinventarisasi": ("Belum", "b-pending")}
+    stat_map = {"Ditemukan": ("Ditemukan", "b-found"), "Tidak Ditemukan": ("Tdk Ditemukan", "b-miss"), "Berlebih": ("Berlebih", "b-extra"), "Sengketa": ("Sengketa", "b-dispute"), "Belum Diinventarisasi": ("Belum Diinventarisasi", "b-pending")}
     asset_rows = []
     for a in all_assets:
         inv = a.get("inventory_status") or "Belum Diinventarisasi"
@@ -7648,9 +7648,8 @@ async def _build_satker_report_v2(activity_id: str, filter_dipilih: dict = None)
             c["pct"] = pct(c["count"], len(temu_k)) if temu_k else 0
         st_counter = Counter((a.get("inventory_status") or "Belum Diinventarisasi")
                              for a in aset_keg)
-        status = [{"name": nm[:18], "count": cnt, "pct": pct(cnt, n_keg),
-                   "color": stat_colors.get(nm.split()[0] if nm.startswith("Belum")
-                                            else nm, "#64748b")}
+        status = [{"name": nm, "count": cnt, "pct": pct(cnt, n_keg),
+                   "color": stat_colors.get(nm, "#64748b")}
                   for nm, cnt in st_counter.most_common()]
         # JENJANG YANG SAMA DENGAN BAGIAN GABUNGAN.
         #
