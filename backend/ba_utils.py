@@ -38,7 +38,7 @@ DASAR_HUKUM_BA = (
     "Peraturan Menteri Keuangan Nomor 118/PMK.06/2017 dan Surat Direktur "
     "Jenderal Kekayaan Negara Nomor S-115/KN/2017 tentang tindak lanjut hasil "
     "inventarisasi Barang Milik Negara yang tidak ditemukan;",
-    "Surat Tugas/Keputusan Kuasa Pengguna Barang tentang pembentukan Tim "
+    "Penetapan Kuasa Pengguna Barang tentang pembentukan Tim "
     "Internal Penelitian BMN Tidak Ditemukan.",
 )
 

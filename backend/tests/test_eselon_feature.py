@@ -310,11 +310,11 @@ class TestCSVExportWithEselon:
             
             # Check for activity header info (comment lines)
             has_kegiatan = '# Kegiatan:' in csv_content
-            has_nomor_surat = '# Nomor Surat:' in csv_content
+            has_nomor_surat = '# Nomor:' in csv_content
             has_eselon_header = '# Eselon I:' in csv_content
             
             assert has_kegiatan, "CSV should have '# Kegiatan:' header"
-            assert has_nomor_surat, "CSV should have '# Nomor Surat:' header"
+            assert has_nomor_surat, "CSV should have '# Nomor:' header"
             assert has_eselon_header, "CSV should have '# Eselon I:' header with nested eselon2 info"
             
             # Verify eselon1 data in header

@@ -18,6 +18,19 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1234] Nomor kegiatan inventarisasi tidak lagi menyebut jenis surat — 2026-12-31
+
+- **Permintaan pemilik**: dasar kegiatan bisa berupa surat keputusan, nota
+  dinas, atau naskah lain, jadi cukup ditulis "Nomor".
+- **Formulir kegiatan** (buat dan edit) beserta pesan galatnya: "Nomor Surat"
+  menjadi "Nomor".
+- **Keluaran PDF, Word, Excel, CSV, dan kartu inventaris**: "Nomor SK", "Nomor
+  Surat", dan "No. Surat" menjadi "Nomor".
+- **Kalimat BAHI, SP Hasil, dan SP Pelaksanaan**: "Surat Keputusan Nomor …"
+  menjadi "(Nomor: …)" setelah nama kegiatan. BA Tim Internal menulis
+  "penetapan Kuasa Pengguna Barang", bukan "Surat Tugas/Keputusan".
+- SK pada modul lain (PSP, penghapusan, pejabat) tidak berubah.
+
 ## [#1233] BAST dapat disunting lewat Word, simpan dan unduh dipisah — 2026-12-31
 
 - **Permintaan pemilik**: unduh BAST sebagai PDF atau DOCX, sunting pasalnya di
