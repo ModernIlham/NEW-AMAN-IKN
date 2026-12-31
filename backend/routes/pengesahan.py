@@ -432,7 +432,7 @@ async def sahkan_activity(activity_id: str, request: Request, admin: dict = Depe
     activity = await db.inventory_activities.find_one(
         {"id": activity_id},
         {"_id": 0, "id": 1, "nama_kegiatan": 1, "created_at": 1, "ticket_number": 1,
-         "nomor_surat": 1, "status_pengesahan": 1, "pengesahan_dokumen": 1,
+         "nomor_surat": 1, "tanggal_surat": 1, "status_pengesahan": 1, "pengesahan_dokumen": 1,
          "kode_satker": 1, "nama_satker": 1},
     )
     if not activity:
@@ -510,6 +510,7 @@ async def sahkan_activity(activity_id: str, request: Request, admin: dict = Depe
             "ticket_number": ticket_number,
             "activity_name": activity_name,
             "nomor_surat": nomor_surat,
+            "tanggal_surat": activity.get("tanggal_surat", "") or "",
             "kode_satker": kode_satker,
             "nama_satker": nama_satker,
             "tanggal_pengesahan": disahkan_at,

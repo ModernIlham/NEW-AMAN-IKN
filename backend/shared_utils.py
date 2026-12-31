@@ -1366,6 +1366,11 @@ async def pengaturan_kop(activity=None, kode_satker=""):
     `kode_satker` kegiatan. Tanpa kode satker → setelan global apa adanya."""
     from satker_utils import gabung_kop
     settings = await db.report_settings.find_one({"type": "global"}, {"_id": 0}) or {}
+    # Tanggal BA kegiatan mengalahkan tanggal laporan global, supaya sampul dan
+    # seluruh bagian LHI bertanggal sama dengan Berita Acaranya.
+    tanggal_ba = str((activity or {}).get("tanggal_berita_acara") or "").strip()[:10]
+    if tanggal_ba:
+        settings["tanggal_laporan"] = tanggal_ba
     kode = str(kode_satker or (activity or {}).get("kode_satker") or "").strip()
     if not kode:
         return settings

@@ -236,6 +236,7 @@ async def process_activity_documents(documents: List[dict], existing_docs: Optio
 
 class InventoryActivityCreate(BaseModel):
     nomor_surat: str
+    tanggal_surat: Optional[str] = ""
     nama_kegiatan: str
     deskripsi: Optional[str] = ""
     tanggal_mulai: Optional[str] = ""
@@ -290,6 +291,7 @@ class InventoryActivityCreate(BaseModel):
 class InventoryActivityResponse(BaseModel):
     id: str
     nomor_surat: str
+    tanggal_surat: Optional[str] = ""
     nama_kegiatan: str
     deskripsi: Optional[str] = ""
     tanggal_mulai: Optional[str] = ""
