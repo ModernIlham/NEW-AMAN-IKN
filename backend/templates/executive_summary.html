@@ -620,7 +620,7 @@
                 <div class="s-card-money">Rp {{ val_sengketa_fmt }}</div>
             </div>
             <div class="s-card pending">
-                <div class="s-card-header"><div class="s-card-label">Belum Inventarisasi</div><div class="s-card-pct">{{ pct_belum }}%</div></div>
+                <div class="s-card-header"><div class="s-card-label">Belum Diinventarisasi</div><div class="s-card-pct">{{ pct_belum }}%</div></div>
                 <div class="s-card-value">{{ cnt_belum }}</div>
                 <div class="s-card-money">Rp {{ val_belum_fmt }}</div>
             </div>
@@ -639,7 +639,7 @@
                 <div class="legend-item"><div class="legend-dot" style="background:#ef4444"></div>Tidak Ditemukan {{ pct_tidak }}%</div>
                 <div class="legend-item"><div class="legend-dot" style="background:#f59e0b"></div>Berlebih {{ pct_berlebih }}%</div>
                 <div class="legend-item"><div class="legend-dot" style="background:#a855f7"></div>Sengketa {{ pct_sengketa }}%</div>
-                <div class="legend-item"><div class="legend-dot" style="background:#94a3b8"></div>Belum {{ pct_belum }}%</div>
+                <div class="legend-item"><div class="legend-dot" style="background:#94a3b8"></div>Belum Diinventarisasi {{ pct_belum }}%</div>
             </div>
         </div>
 
@@ -658,7 +658,7 @@
                         <tr class="sub-row"><td>- Tidak Ditemukan Lainnya</td><td>{{ cnt_td_lain }}</td><td>{{ val_td_lain_fmt }}</td><td>{{ pct_td_lain }}%</td></tr>
                         <tr class="cat-row"><td><span class="cat-indicator" style="background:#f59e0b"></span>C. Berlebih</td><td>{{ cnt_berlebih }}</td><td>{{ val_berlebih_fmt }}</td><td>{{ pct_berlebih }}%</td></tr>
                         <tr class="cat-row"><td><span class="cat-indicator" style="background:#a855f7"></span>D. Sengketa</td><td>{{ cnt_sengketa }}</td><td>{{ val_sengketa_fmt }}</td><td>{{ pct_sengketa }}%</td></tr>
-                        <tr class="cat-row"><td><span class="cat-indicator" style="background:#94a3b8"></span>E. Belum Inventarisasi</td><td>{{ cnt_belum }}</td><td>{{ val_belum_fmt }}</td><td>{{ pct_belum }}%</td></tr>
+                        <tr class="cat-row"><td><span class="cat-indicator" style="background:#94a3b8"></span>E. Belum Diinventarisasi</td><td>{{ cnt_belum }}</td><td>{{ val_belum_fmt }}</td><td>{{ pct_belum }}%</td></tr>
                         <tr class="total-row"><td>TOTAL</td><td>{{ total_count }}</td><td>{{ total_value_fmt }}</td><td>100%</td></tr>
                     </tbody>
                 </table>
@@ -722,7 +722,7 @@
                     {% if b.belum_berjalan %}<div class="lm-belum" title="Belum berjalan"></div>
                     {% elif b.tercatat %}
                     <div class="lm-atas" style="bottom:{{ b.h_tercatat }}%">{{ b.tercatat }}{% if b.tambahan %}<span class="lm-tambah" title="BMN baru tercatat bulan ini">+{{ b.tambahan }}</span>{% endif %}</div>
-                    <div class="lm-batang lm-rumah" style="height:{{ b.h_tercatat }}%" title="{{ b.tercatat }} tercatat &middot; {{ b.ditemukan + b.periksa_lain }} diperiksa &middot; {{ b.belum }} belum">
+                    <div class="lm-batang lm-rumah" style="height:{{ b.h_tercatat }}%" title="{{ b.tercatat }} tercatat &middot; {{ b.ditemukan + b.periksa_lain }} diperiksa &middot; {{ b.belum }} belum diperiksa">
                         <div class="lm-segmen lm-rongga" style="height:{{ b.belum / b.tercatat * 100 }}%;">{% if b.belum %}<div class="lm-nilai gelap">{{ b.belum }}</div>{% endif %}</div>
                         <div class="lm-segmen lm-lain" style="height:{{ b.periksa_lain / b.tercatat * 100 }}%;">{% if b.periksa_lain %}<div class="lm-nilai">{{ b.periksa_lain }}</div>{% endif %}</div>
                         <div class="lm-segmen lm-temu" style="height:{{ b.ditemukan / b.tercatat * 100 }}%;">{% if b.ditemukan %}<div class="lm-nilai">{{ b.ditemukan }}</div>{% endif %}</div>
@@ -737,7 +737,7 @@
                 stok yang harus diperiksa; tambahannya ditulis <span style="color:#22c55e;font-weight:700;">+n</span> di atas atapnya.
                 <strong>Rongga bergaris</strong> di dalamnya adalah yang <strong>belum diperiksa</strong>.
                 {% if linimasa_stok_awal %}Januari sudah memuat <strong>{{ linimasa_stok_awal }} NUP</strong> stok awal (perolehan tahun sebelumnya).{% endif %}
-                {% if linimasa_akhir_tercatat %}Pada <strong>{{ linimasa[linimasa_bulan_terakhir - 1].bulan }}</strong>: <strong>{{ linimasa_akhir_diperiksa }}</strong> dari <strong>{{ linimasa_akhir_tercatat }} NUP</strong> sudah diperiksa, <strong>{{ linimasa_akhir_belum }}</strong> belum.{% endif %}
+                {% if linimasa_akhir_tercatat %}Pada <strong>{{ linimasa[linimasa_bulan_terakhir - 1].bulan }}</strong>: <strong>{{ linimasa_akhir_diperiksa }}</strong> dari <strong>{{ linimasa_akhir_tercatat }} NUP</strong> sudah diperiksa, <strong>{{ linimasa_akhir_belum }}</strong> belum diperiksa.{% endif %}
                 {% if linimasa_tahun_berjalan and 1 <= linimasa_bulan_terakhir < 12 %}Bulan setelahnya sengaja dikosongkan &mdash; belum berjalan, bukan berarti tanpa tambahan.{% endif %}
                 {% if linimasa_janggal %}<strong>{{ linimasa_janggal }} NUP</strong> tercatat diperiksa sebelum tanggal perolehannya &mdash; periksa kembali tanggalnya.{% endif %}
             </p>

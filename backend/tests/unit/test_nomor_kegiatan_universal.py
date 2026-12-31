@@ -124,3 +124,17 @@ def test_sampul_eksekutif_nomor_dan_periode_utuh_sebaris(klien):
     baris = PdfReader(io.BytesIO(r.content)).pages[0].extract_text().splitlines()
     assert any(nomor in b for b in baris), baris
     assert any("29 September 2026 \u2013 30 November 2026" in b for b in baris), baris
+
+
+def test_status_belum_diinventarisasi_tidak_disingkat(klien):
+    """"1 Belum" di kolom status dapat disalahartikan; tulis statusnya utuh."""
+    _jalan(rp.db.assets.update_one(
+        {"id": "a0"}, {"$set": {"inventory_status": "Belum Diinventarisasi"}}))
+    for jalur in ("executive-grouped-html", "executive-summary-html", "laporan-satker-html"):
+        r = klien.get(DASAR + jalur)
+        assert r.status_code == 200, r.text[:300]
+        teks = " ".join(re.sub(r"<[^>]+>", " ", r.text).split())
+        assert "Belum Diinventarisasi" in teks, jalur
+        assert "Belum Inventarisasi" not in teks, jalur
+        assert not re.search(r"\d Belum(?! Diinventarisasi)|Belum \d", teks), jalur
+        assert not re.search(r"\d belum(?! di)", teks), jalur
