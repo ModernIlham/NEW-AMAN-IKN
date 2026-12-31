@@ -43,6 +43,8 @@ def sidik_isi_bast(bast) -> str:
     # Jangan mengubah sidik lama dengan menambahkan kunci bernilai null.
     if b.get("sppbmn"):
         isi["sppbmn"] = b["sppbmn"]
+    if b.get("naskah"):
+        isi["naskah"] = b["naskah"]
     # Jangan mengubah sidik dokumen lama yang belum memuat kapasitas.
     for key in ("kapasitas_penerima", "unit_kerja_penerima", "penerima_merangkap_kpb", "versi_penugasan_unit"):
         if key in b:

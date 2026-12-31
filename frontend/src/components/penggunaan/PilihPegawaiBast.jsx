@@ -85,6 +85,5 @@ export default function PilihPegawaiBast({ daftar = [], value = "", onPilih, tes
         Pastikan ada surat kuasa, atau pilih pengurus yang berwenang.
       </p>
     )}
-    {!internalSaja && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-1.5">Tentang identitas & akses BMN Saya</summary><p className="pb-2">Pilihan mengisi identitas otomatis. Email unik yang layak mendapat akses setelah BAST sah; masalah email/akses ditinjau admin. Pihak luar — termasuk orang instansi eksternal dan pihak ketiga dari direktori — tetap dapat dicatat tanpa akses BMN Saya otomatis.</p></details>}
   </div>;
 }

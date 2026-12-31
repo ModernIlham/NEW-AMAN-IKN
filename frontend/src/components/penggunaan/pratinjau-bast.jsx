@@ -3,8 +3,8 @@ import axios from "axios";
 import {
   ChevronLeft,
   ChevronRight,
-  Download,
   Loader2,
+  Save,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -18,6 +18,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { downloadFileWithProgress } from "@/lib/downloadFile";
+import {
+  galatNaskah,
+  HasilNaskah,
+  TombolBerkas,
+  UnggahDocx,
+} from "./naskah-docx";
 
 const HALAMAN_AWAL = 1;
 const LANGKAH_HALAMAN = 1;
@@ -44,8 +51,9 @@ const pesanGalat = (error) => {
 };
 
 export default function PratinjauBast({
-  url,
+  api,
   payload,
+  onNaskah,
   onTutup,
   onSimpan,
   saving,
@@ -55,6 +63,9 @@ export default function PratinjauBast({
   const [terlihat, setTerlihat] = useState(BELUM_TAMPIL);
   const [zoom, setZoom] = useState(ZOOM_NORMAL);
   const [galat, setGalat] = useState("");
+  const [hasil, setHasil] = useState(null);
+  const [proses, setProses] = useState("");
+  const url = `${api}/pratinjau`;
   const canvas = useRef(null);
   const panel = useRef(null);
 
@@ -94,7 +105,7 @@ export default function PratinjauBast({
       return undefined;
     }
     let isBatal = false;
-    let proses;
+    let gambar;
     const tampil = async () => {
       try {
         const page = await pdf.getPage(halaman);
@@ -105,12 +116,12 @@ export default function PratinjauBast({
         const el = canvas.current;
         el.width = viewport.width;
         el.height = viewport.height;
-        proses = page.render({
+        gambar = page.render({
           canvas: el,
           canvasContext: el.getContext("2d"),
           viewport,
         });
-        await proses.promise;
+        await gambar.promise;
         if (!isBatal) {
           panel.current.scrollTop = 0;
           panel.current.scrollLeft = 0;
@@ -127,16 +138,63 @@ export default function PratinjauBast({
     void tampil();
     return () => {
       isBatal = true;
-      proses?.cancel();
+      gambar?.cancel();
     };
   }, [pdf, halaman]);
 
   const isSiap = !galat && terlihat === halaman;
+  const isSibuk = saving || !!proses;
+
+  const pakaiNaskah = (naskah) => {
+    setPdf(null);
+    setGalat("");
+    setHalaman(HALAMAN_AWAL);
+    setTerlihat(BELUM_TAMPIL);
+    onNaskah(naskah);
+  };
+  const unduh = async (jenis) => {
+    const isPdf = jenis === "pdf";
+    setProses(jenis);
+    try {
+      await downloadFileWithProgress(
+        isPdf ? url : `${api}/naskah-docx`,
+        `Naskah_BAST.${jenis}`,
+        {
+          label: isPdf ? "Pratinjau PDF BAST" : "Naskah DOCX BAST",
+          method: "post",
+          data: payload,
+        }
+      );
+    } catch {
+      // Pengunduh sudah menampilkan galat.
+    }
+    setProses("");
+  };
+  const unggah = async (file) => {
+    const isian = new FormData();
+    isian.append("payload", JSON.stringify(payload));
+    isian.append("file", file);
+    setProses("unggah");
+    setHasil(null);
+    try {
+      const { data } = await axios.post(`${api}/naskah-docx/baca`, isian, {
+        headers: { "Content-Type": "multipart/form-data" },
+        timeout: 60_000,
+      });
+      setHasil(data);
+      if (data.perubahan.berubah) {
+        pakaiNaskah(data.naskah);
+      }
+    } catch (error) {
+      setHasil({ galat: galatNaskah(error) });
+    }
+    setProses("");
+  };
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !saving) {
+        if (!open && !isSibuk) {
           onTutup();
         }
       }}
@@ -150,6 +208,34 @@ export default function PratinjauBast({
               " Nomor otomatis baru dipesan saat disimpan."}
           </DialogDescription>
         </DialogHeader>
+        <div className="flex flex-wrap items-center gap-2">
+          <TombolBerkas
+            isDisabled={!isSiap || isSibuk}
+            onUnduh={unduh}
+            proses={proses}
+          />
+          <UnggahDocx
+            isDisabled={isSibuk}
+            isProses={proses === "unggah"}
+            onPilih={unggah}
+          />
+          {!!payload.naskah && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="min-h-11"
+              disabled={isSibuk}
+              data-testid="bast-lepas-naskah"
+              onClick={() => {
+                setHasil(null);
+                pakaiNaskah(null);
+              }}
+            >
+              Kembali ke pasal baku
+            </Button>
+          )}
+        </div>
+        <HasilNaskah hasil={hasil} />
         {!!pdf && !galat && (
           <div className="flex flex-wrap items-center justify-between gap-1 text-xs tabular-nums">
             <div className="flex items-center">
@@ -232,18 +318,18 @@ export default function PratinjauBast({
             className="min-h-11"
             variant="outline"
             onClick={onTutup}
-            disabled={saving}
+            disabled={isSibuk}
           >
             Kembali ke formulir
           </Button>
           <Button
             className="min-h-11"
             onClick={onSimpan}
-            disabled={!isSiap || saving}
+            disabled={!isSiap || isSibuk}
             data-testid="bast-konfirmasi"
           >
-            {saving ? <Loader2 className="animate-spin" /> : <Download />}{" "}
-            Simpan &amp; Unduh PDF
+            {saving ? <Loader2 className="animate-spin" /> : <Save />}
+            Simpan BAST
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -252,8 +338,14 @@ export default function PratinjauBast({
 }
 
 PratinjauBast.propTypes = {
-  url: PropTypes.string.isRequired,
-  payload: PropTypes.shape({ booking_otomatis: PropTypes.bool }).isRequired,
+  api: PropTypes.string.isRequired,
+  payload:
+    /* @__PURE__ */
+    PropTypes.shape({
+      booking_otomatis: PropTypes.bool,
+      naskah: PropTypes.shape({}),
+    }).isRequired,
+  onNaskah: PropTypes.func.isRequired,
   onTutup: PropTypes.func.isRequired,
   onSimpan: PropTypes.func.isRequired,
   saving: PropTypes.bool.isRequired,

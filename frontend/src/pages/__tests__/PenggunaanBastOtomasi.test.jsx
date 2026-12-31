@@ -54,13 +54,17 @@ async function buka() {
   await screen.findByTestId("penggunaan-aset-a1");
 }
 
-async function konfirmasi() {
+async function konfirmasiTanpaCekUnduh() {
   fireEvent.click(screen.getByTestId("bast-simpan"));
   const tombol = await screen.findByTestId("bast-konfirmasi");
   await waitFor(() => expect(tombol).toBeEnabled());
   expect(axios.post.mock.calls.some(([url]) => url.endsWith("/bast"))).toBe(false);
-  expect(downloadFileWithProgress).not.toHaveBeenCalled();
   fireEvent.click(tombol);
+}
+
+async function konfirmasi() {
+  expect(downloadFileWithProgress).not.toHaveBeenCalled();
+  await konfirmasiTanpaCekUnduh();
 }
 
 test("kembali dari pratinjau menyimpan isian di layar saja dan konfirmasi memakai data terbaru", async () => {
@@ -78,11 +82,89 @@ test("kembali dari pratinjau menyimpan isian di layar saja dan konfirmasi memaka
   expect(screen.getByTestId("bast-keterangan")).toHaveValue("Awal");
   fireEvent.change(screen.getByTestId("bast-keterangan"), { target: { value: "Koreksi" } });
   await konfirmasi();
-  await waitFor(() => expect(downloadFileWithProgress).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(3));
+  // Simpan dan unduh terpisah: menyimpan tidak pernah mengunduh sendiri.
+  expect(downloadFileWithProgress).not.toHaveBeenCalled();
   const [, tinjau, simpan] = axios.post.mock.calls;
   expect(simpan[1]).toEqual(tinjau[1]);
   expect(simpan[1].keterangan).toBe("Koreksi");
   expect(simpan[2].headers["Idempotency-Key"]).toBeTruthy();
+});
+
+const berkasDocx = () => new File(["isi"], "BAST edit.docx");
+const naskahUji = { pembuka: [[{ teks: "Dasar", gaya: "" }]], pasal: [{ judul: "PENUTUP", butir: [[{ teks: "Akhir", gaya: "" }]] }], sidik_baku: "a".repeat(64) };
+const terbaca = { naskah: naskahUji, perubahan: { berubah: true, butir_baru: 1, butir_hilang: 0, pasal_baru: ["KERAHASIAAN"], pasal_hilang: [] }, peringatan: ["Tidak dipakai: “Orang Lain”"] };
+
+test("pratinjau mengunduh PDF/DOCX dan memakai pasal dari DOCX unggahan sampai disimpan", async () => {
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-buat-bast"));
+  fireEvent.click(await screen.findByTestId("bast-simpan"));
+  await waitFor(() => expect(screen.getByTestId("bast-konfirmasi")).toBeEnabled());
+  for (const [jenis, url] of [["pdf", "/bast/pratinjau"], ["docx", "/bast/naskah-docx"]]) {
+    fireEvent.click(screen.getByTestId(`bast-berkas-${jenis}`));
+    await waitFor(() => expect(downloadFileWithProgress).toHaveBeenLastCalledWith(
+      expect.stringMatching(new RegExp(`${url}$`)), `Naskah_BAST.${jenis}`, expect.objectContaining({ method: "post" })));
+    await waitFor(() => expect(screen.getByTestId("bast-konfirmasi")).toBeEnabled());
+  }
+  axios.post.mockResolvedValueOnce({ data: terbaca });
+  fireEvent.change(screen.getByTestId("bast-docx-input"), { target: { files: [berkasDocx()] } });
+  expect(await screen.findByTestId("bast-hasil-docx")).toHaveTextContent("KERAHASIAAN");
+  expect(screen.getByTestId("bast-hasil-docx")).toHaveTextContent("Orang Lain");
+  await waitFor(() => expect(screen.getByTestId("bast-konfirmasi")).toBeEnabled());
+  expect(axios.post.mock.calls.at(-1)[1].naskah).toEqual(naskahUji);
+  // Kembali ke formulir tidak membuang hasil suntingan.
+  fireEvent.click(screen.getByText("Kembali ke formulir"));
+  await konfirmasiTanpaCekUnduh();
+  await waitFor(() => expect(axios.post.mock.calls.some(([url, isi]) => url.endsWith("/bast") && isi.naskah === naskahUji)).toBe(true));
+});
+
+test("pasal baku dapat dikembalikan dan DOCX yang ditolak tidak mengubah naskah", async () => {
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-buat-bast"));
+  fireEvent.click(await screen.findByTestId("bast-simpan"));
+  await waitFor(() => expect(screen.getByTestId("bast-konfirmasi")).toBeEnabled());
+  axios.post.mockRejectedValueOnce({ response: { data: { detail: "Lacak Perubahan masih aktif" } } });
+  fireEvent.change(screen.getByTestId("bast-docx-input"), { target: { files: [berkasDocx()] } });
+  expect(await screen.findByText("Lacak Perubahan masih aktif")).toBeVisible();
+  expect(screen.queryByTestId("bast-lepas-naskah")).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByTestId("bast-docx-unggah")).toBeEnabled());
+  axios.post.mockResolvedValueOnce({ data: terbaca });
+  fireEvent.change(screen.getByTestId("bast-docx-input"), { target: { files: [berkasDocx()] } });
+  await waitFor(() => expect(screen.getByTestId("bast-lepas-naskah")).toBeEnabled());
+  fireEvent.click(screen.getByTestId("bast-lepas-naskah"));
+  await waitFor(() => expect(screen.getByTestId("bast-konfirmasi")).toBeEnabled());
+  expect(axios.post.mock.calls.at(-1)[1]).not.toHaveProperty("naskah");
+});
+
+test.each([false, true])("riwayat: DOCX suntingan diunggah ber-OCC, terkunci bila sudah dikirim TTD (%s)", async dikirim => {
+  bastRiwayat = { ...bast, naskah_version: 3, ...(dikirim ? { ttd: { id: "t", status: "aktif" } } : {}) };
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-riwayat-bast"));
+  fireEvent.click(await screen.findByTestId("bast-docx-b1"));
+  fireEvent.click(await screen.findByTestId("bast-berkas-docx"));
+  await waitFor(() => expect(downloadFileWithProgress).toHaveBeenCalledWith(
+    expect.stringMatching(/\/bast\/b1\/docx$/), "BAST-01.docx", expect.anything()));
+  if (dikirim) {
+    expect(screen.queryByTestId("bast-docx-unggah")).not.toBeInTheDocument();
+    return;
+  }
+  await waitFor(() => expect(screen.getByTestId("bast-docx-unggah")).toBeEnabled());
+  axios.post.mockResolvedValueOnce({ data: { ...terbaca, version: 4 } });
+  fireEvent.change(screen.getByTestId("bast-docx-input"), { target: { files: [berkasDocx()] } });
+  await screen.findByTestId("bast-hasil-docx");
+  const [url, , { headers }] = axios.post.mock.calls.at(-1);
+  expect(url).toMatch(/\/bast\/b1\/naskah$/);
+  expect(headers["If-Match"]).toBe("3");
+  expect(headers["Idempotency-Key"]).toBeTruthy();
+});
+
+test("catatan lama hilang dan pihak kesatu tersusun dalam satu kelompok", async () => {
+  await buka();
+  fireEvent.click(screen.getByTestId("penggunaan-buat-bast"));
+  expect(await screen.findByTestId("bast-pihak-kesatu")).toHaveTextContent("Penyerah (PIHAK KESATU)");
+  for (const teks of [/Tentang identitas/, /Peran apa saja/, /Periksa pratinjau PDF/, /Simpan & Unduh/]) {
+    expect(screen.queryByText(teks)).not.toBeInTheDocument();
+  }
 });
 
 test("pratinjau gagal tidak bisa dikonfirmasi", async () => {
