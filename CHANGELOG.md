@@ -18,6 +18,28 @@ awal pengembangan di branch ini hingga rilis terakhir. Diurutkan dari yang
 
 ---
 
+## [#1233] BAST dapat disunting lewat Word, simpan dan unduh dipisah — 2026-12-31
+
+- **Permintaan pemilik**: unduh BAST sebagai PDF atau DOCX, sunting pasalnya di
+  Word, lalu unggah kembali agar sistem mengenalinya dan memakainya sebagai PDF
+  resmi.
+- **Pratinjau BAST** kini punya Unduh PDF, Unduh DOCX, Unggah DOCX hasil edit,
+  dan Simpan BAST yang masing-masing berdiri sendiri. BAST tersimpan yang belum
+  dikirim TTD juga dapat diperbarui lewat tombol **DOCX** di Riwayat BAST.
+- **Dapat disunting**: paragraf dasar serta Pasal 2 dan seterusnya (tambah,
+  ubah, hapus pasal/butir; nomor disusun ulang otomatis; tebal/miring/garis
+  bawah ikut). **Tidak dipakai dari Word**: identitas, daftar barang,
+  penanggung jawab, dan tanda tangan; perubahannya dilaporkan saat unggah.
+- Naskah terkunci setelah dikirim TTD, memiliki bukti, atau direvisi. Naskah
+  suntingan ikut dalam sidik isi BAST, ber-OCC, idempoten, dan teraudit.
+- PDF dicetak ulang oleh pencetak BAST sendiri, bukan konversi berkas Word;
+  server tidak membutuhkan LibreOffice. Spesimen TTD tidak ikut ke DOCX.
+- **Formulir BAST**: tiga catatan dihapus dan isian PIHAK KESATU disusun seperti
+  PIHAK KEDUA. Pada PDF, titik dua sejajar, alamat rata kiri, dan teks PIHAK
+  KESATU tidak lagi menempel pada garis kotak.
+- **Laporan Eksekutif**: keterangan "dua kolom, batang dihilangkan agar muat"
+  dihapus; "SK:" dan "Nomor SK" menjadi "Nomor".
+
 ## [#1180] Treatment foto berkelanjutan untuk foto orang luar & foto bukti lampiran — 2026-12-01
 
 - **Permintaan pemilik**: pola treatment foto (WebP → Tinify sebagai langkah

@@ -41,6 +41,7 @@ from fastapi import (APIRouter, Depends, File, Form, HTTPException, Request,
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
+import bast_naskah
 import sppbmn
 import penugasan_unit
 
@@ -240,6 +241,8 @@ class BastIn(BaseModel):
     revisi_dari: Optional[str] = ""
     revisi_mode: Optional[str] = "mengubah"
     revisi_alasan: Optional[str] = ""
+    # Pasal hasil suntingan DOCX (dibaca `bast_naskah`). Kosong = naskah baku.
+    naskah: Optional[bast_naskah.NaskahIn] = None
 
 
 async def _bekukan_kelompok(user, pihak: dict) -> dict:
@@ -285,7 +288,8 @@ async def daftar_bast(asset_id: str = "", q: str = "", nip: str = "",
     from shared_utils import scope_query_field_satker
     query = scope_query_field_satker(_user, query)
     total = await db.bast_serah_terima.count_documents(query)
-    items = await (db.bast_serah_terima.find(query, _PROJ)
+    items = await (db.bast_serah_terima.find(
+        query, {**_PROJ, "naskah_riwayat": 0, "operasi_naskah": 0})
                    .sort("created_at", -1)
                    .skip((page - 1) * page_size).limit(page_size)
                    .to_list(page_size))
@@ -831,6 +835,8 @@ async def _siapkan_bast(payload: BastIn, user: dict):
         "created_by": user.get("username", "system"),
         "created_at": now.isoformat(),
     }
+    if payload.naskah:
+        record["naskah"] = _naskah_atau_422(bast_naskah.bersihkan, payload.naskah)
     if sumber_revisi:
         record.update({
             "revisi_dari": sumber_revisi["id"],
@@ -859,7 +865,157 @@ async def _siapkan_bast(payload: BastIn, user: dict):
         raise HTTPException(status_code=400, detail=e.pesan)
     if nip2:
         record["pihak_kedua_terdaftar"] = bool(peg)
+    if record.get("naskah"):
+        baku = await _cetak_pdf_bast(record, settings, user, keluaran="naskah")
+        if baku["sidik_baku"] != record["naskah"]["sidik_baku"]:
+            raise HTTPException(422, (
+                "Isian BAST berubah setelah DOCX diunggah sehingga pasal bakunya ikut "
+                "berubah. Lepas naskah DOCX, unduh DOCX baru, lalu sunting kembali."))
     return record, settings, aset, peringatan_pegawai
+
+
+def _naskah_atau_422(fungsi, *args):
+    try:
+        return fungsi(*args)
+    except bast_naskah.NaskahTidakTerbaca as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+async def _baca_unggahan_docx(file: UploadFile):
+    nama = str(file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+    nama = "".join(c for c in nama if c.isprintable())[:180]
+    if not nama.lower().endswith(".docx"):
+        raise HTTPException(422, "Pilih berkas Word berformat .docx")
+    data = await file.read(bast_naskah.MAKS_BYTE + 1)
+    naskah, terkunci = await asyncio.to_thread(
+        _naskah_atau_422, bast_naskah.baca_docx, data)
+    return data, nama, naskah, terkunci
+
+
+async def _cocokkan_docx(b, settings, user, nama, naskah, terkunci):
+    """Bandingkan DOCX terunggah dengan naskah BAST yang sedang berlaku."""
+    baku = await _cetak_pdf_bast(b, settings, user, keluaran="naskah")
+    acuan = await _cetak_pdf_bast(b, settings, user, keluaran="docx")
+    _, seharusnya = await asyncio.to_thread(bast_naskah.baca_docx, acuan)
+    return {
+        "naskah": {**naskah, "sidik_baku": baku["sidik_baku"], "nama_berkas": nama},
+        "perubahan": bast_naskah.ringkas_perubahan(b.get("naskah") or baku, naskah),
+        "peringatan": bast_naskah.beda_terkunci(seharusnya, terkunci),
+    }
+
+
+def _respons_docx(data, nama):
+    return StreamingResponse(io.BytesIO(data), media_type=bast_naskah.MIME_DOCX, headers={
+        "Content-Disposition": f'attachment; filename="{nama}.docx"',
+        "Cache-Control": "private, no-store"})
+
+
+@bast_router.post("/bast/naskah-docx")
+async def unduh_docx_isian(payload: BastIn, user: dict = Depends(require_writer_satker)):
+    """DOCX dari isian yang belum disimpan, untuk disunting pasalnya."""
+    record, settings, _, _ = await _siapkan_bast(payload, user)
+    return _respons_docx(await _cetak_pdf_bast(record, settings, user, keluaran="docx"),
+                         "Naskah_BAST")
+
+
+@bast_router.post("/bast/naskah-docx/baca")
+async def baca_docx_isian(payload: str = Form(..., max_length=2_000_000),
+                          file: UploadFile = File(...),
+                          user: dict = Depends(require_writer_satker)):
+    """Kenali pasal pada DOCX terunggah tanpa menyimpan apa pun."""
+    try:
+        isian = BastIn.model_validate_json(payload)
+    except ValidationError as exc:
+        raise HTTPException(422, "Isian BAST tidak valid. Muat ulang formulir.") from exc
+    _, nama, naskah, terkunci = await _baca_unggahan_docx(file)
+    # Unggahan baru menggantikan suntingan sebelumnya, termasuk yang sudah
+    # tidak cocok lagi dengan isian.
+    record, settings, _, _ = await _siapkan_bast(
+        isian.model_copy(update={"naskah": None}), user)
+    return await _cocokkan_docx(record, settings, user, nama, naskah, terkunci)
+
+
+@bast_router.get("/bast/{bast_id}/docx")
+async def bast_docx(bast_id: str, user: dict = Depends(require_user_or_query_token)):
+    """DOCX suntingan untuk BAST tersimpan; lampiran hanya dibuat pada PDF."""
+    b, settings = await _sumber_pdf_bast(bast_id, user, _PROJ)
+    return _respons_docx(await _cetak_pdf_bast(b, settings, user, keluaran="docx"),
+                         f"BAST_{b['id'][:8]}")
+
+
+async def _alasan_naskah_terkunci(b):
+    """Isi dokumen hanya boleh berubah selama belum dipakai siapa pun."""
+    if b.get("direvisi_oleh"):
+        return "BAST ini sudah digantikan. Gunakan BAST penggantinya."
+    if ((b.get("bukti") or {}).get("file_id") or b.get("dokumen_akhir")
+            or (b.get("portal_otomasi") or {}).get("ever_applied")):
+        return "BAST sudah memiliki bukti atau arsip. Perubahan isi melalui Revisi."
+    # Permintaan yang dibatalkan tidak mengunci: justru dibatalkan agar isinya
+    # dapat dibetulkan sebelum dikirim ulang.
+    if await db.signature_requests.find_one(
+            {"doc_type": "bast", "doc_ref": b["id"], "status": {"$ne": "batal"}}, {"_id": 1}):
+        return "BAST sudah dikirim untuk ditandatangani. Perubahan isi melalui Revisi."
+    return ""
+
+
+@bast_router.post("/bast/{bast_id}/naskah")
+async def unggah_naskah_bast(bast_id: str, request: Request, file: UploadFile = File(...),
+                             user: dict = Depends(require_writer_satker)):
+    """Ganti pasal BAST tersimpan dengan isi DOCX. PDF berikutnya memakainya."""
+    b, settings = await _sumber_pdf_bast(bast_id, user, _PROJ)
+    versi, operasi = _header_otomasi_bast(request, user, bast_id, "naskah")
+    data, nama, naskah, terkunci = await _baca_unggahan_docx(file)
+    sha = hashlib.sha256(data).hexdigest()
+    sidik = _sidik_operasi_bast({"version": versi, "filename": nama, "sha256": sha})
+
+    def ulang(dok):
+        for op in dok.get("operasi_naskah") or []:
+            if op["kunci"] == operasi:
+                if op["sidik"] != sidik:
+                    raise HTTPException(409, "Idempotency-Key sudah dipakai untuk unggahan berbeda")
+                return op["hasil"]
+        return None
+    if lama := ulang(b):
+        return lama
+    alasan = await _alasan_naskah_terkunci(b)
+    if alasan:
+        raise HTTPException(409, alasan)
+    if versi != int(b.get("naskah_version") or 1):
+        raise HTTPException(409, "Naskah BAST berubah. Muat ulang riwayat sebelum mengunggah")
+    cocok = await _cocokkan_docx(b, settings, user, nama, naskah, terkunci)
+    hasil = {"ok": True, "version": versi, "perubahan": cocok["perubahan"],
+             "peringatan": cocok["peringatan"]}
+    if not cocok["perubahan"]["berubah"]:
+        return hasil
+    now = datetime.now(timezone.utc).isoformat()
+    baru = {**cocok["naskah"], "sha256": sha, "diunggah_pada": now,
+            "oleh": user.get("username") or "system"}
+    # Pastikan naskahnya benar-benar dapat dicetak sebelum menggantikan yang lama.
+    await _cetak_pdf_bast({**b, "naskah": baru}, settings, user)
+    hasil["version"] = versi + 1
+    kunci = ("naskah", "naskah_version", "bukti", "dokumen_akhir", "portal_otomasi",
+             "signature_request_id", "direvisi_oleh", "tt_dicabut")
+    query = {"id": bast_id, **{k: {"$eq": b[k]} if k in b else {"$exists": False}
+                              for k in kunci}}
+    push = {"operasi_naskah": {"kunci": operasi, "sidik": sidik, "hasil": hasil}}
+    if b.get("naskah"):
+        push["naskah_riwayat"] = b["naskah"]
+    ubah = {"$set": {"naskah": baru, "naskah_version": versi + 1, "updated_at": now},
+            "$push": push}
+    if b.get("portal_otomasi"):
+        # Unggahan bukti yang sedang berjalan harus kalah: isinya sudah berganti.
+        ubah["$inc"] = {"portal_otomasi.version": 1}
+    changed = await db.bast_serah_terima.update_one(query, ubah)
+    if not changed.matched_count:
+        terkini = await db.bast_serah_terima.find_one({"id": bast_id}, _PROJ) or {}
+        if lama := ulang(terkini):
+            return lama
+        raise HTTPException(409, "BAST berubah selama proses. Muat ulang riwayat lalu coba lagi")
+    r = cocok["perubahan"]
+    await log_audit("naskah_bast", "", username=baru["oleh"],
+                    detail=(f"Naskah BAST {b.get('nomor') or bast_id} diganti dari DOCX {nama}: "
+                            f"{r['butir_baru']} butir baru/berubah, {r['butir_hilang']} dilepas"))
+    return hasil
 
 
 @bast_router.post("/bast/pratinjau")
@@ -1468,7 +1624,9 @@ async def bast_pdf(bast_id: str, nilai: str = "",
 
 async def _cetak_pdf_bast(b, settings, _user, *, nilai="", pratinjau=False,
                           sertakan_foto=None, surat_pernyataan=None, sertakan_sppbmn=None,
-                          belum_disimpan=False):
+                          belum_disimpan=False, keluaran="pdf"):
+    """`keluaran`: "pdf" (respons unduhan), "docx" (bytes, tanpa lampiran), atau
+    "naskah" (pasal baku untuk dibandingkan dengan suntingan)."""
     from reportlab.lib.units import mm as rl_mm
     from reportlab.platypus import PageBreak, Paragraph, Spacer, Table, Image as RLImage
 
@@ -1492,6 +1650,9 @@ async def _cetak_pdf_bast(b, settings, _user, *, nilai="", pratinjau=False,
     draf_pernyataan = bool(surat_pernyataan and not b.get("surat_pernyataan"))
     cetak_foto = b.get("sertakan_foto") if sertakan_foto is None else sertakan_foto
     cetak_surat = b.get("surat_pernyataan") if surat_pernyataan is None else surat_pernyataan
+    if keluaran != "pdf":
+        # Lampiran dibuat sistem dari data, bukan bagian yang disunting di Word.
+        cetak_sppbmn = cetak_foto = cetak_surat = False
     salinan = any(v is not None for v in (sertakan_foto, surat_pernyataan, sertakan_sppbmn))
 
     from xml.sax.saxutils import escape as _esc
@@ -1575,6 +1736,9 @@ async def _cetak_pdf_bast(b, settings, _user, *, nilai="", pratinjau=False,
     from reportlab.platypus import TableStyle as _TS
     _garis = HexColor("#9aa5b1")
 
+    # Rata kiri: alamat panjang di kolom sempit melebar spasinya bila dijustify.
+    ket_kiri = ParagraphStyle("BastKetKiri", parent=ket, alignment=0)
+
     def _kolom_pihak(peran, sebutan, ph):
         """Identitas satu pihak: label SEJAJAR (tabel label:nilai) + baris
         'selanjutnya disebut ...' — mengikuti anatomi BAST resmi.
@@ -1600,9 +1764,9 @@ async def _cetak_pdf_bast(b, settings, _user, *, nilai="", pratinjau=False,
         pasangan += [("Jabatan", ph.get("jabatan")),
                      ("Alamat", ph.get("alamat"))]
         for lbl, val in pasangan:
-            rows.append([Paragraph(lbl, ket),
-                         Paragraph(f": <b>{_esc(str(val or '-'))}</b>", ket)])
-        dalam = Table(rows, colWidths=[46, doc.width * 0.5 - 46 - 14])
+            rows.append([Paragraph(lbl, ket), Paragraph(":", ket),
+                         Paragraph(f"<b>{_esc(str(val or '-'))}</b>", ket_kiri)])
+        dalam = Table(rows, colWidths=[52, 8, doc.width * 0.5 - 60 - 14])
         dalam.setStyle(_TS([('VALIGN', (0, 0), (-1, -1), 'TOP'),
                             ('LEFTPADDING', (0, 0), (-1, -1), 0),
                             ('RIGHTPADDING', (0, 0), (-1, -1), 2),
@@ -1621,8 +1785,7 @@ async def _cetak_pdf_bast(b, settings, _user, *, nilai="", pratinjau=False,
     ]], colWidths=[doc.width * 0.5, doc.width * 0.5])
     tp.setStyle(_TS([
         ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-        ('LEFTPADDING', (0, 0), (0, -1), 0),
-        ('LEFTPADDING', (1, 0), (1, -1), 8),
+        ('LEFTPADDING', (0, 0), (-1, -1), 7),
         ('BOX', (0, 0), (-1, -1), 0.4, _garis),
         ('LINEBEFORE', (1, 0), (1, -1), 0.4, _garis),
         ('TOPPADDING', (0, 0), (-1, -1), 3),
@@ -1635,17 +1798,20 @@ async def _cetak_pdf_bast(b, settings, _user, *, nilai="", pratinjau=False,
             if jenis_awal in _JENIS_PENGEMBALIAN
             else "PIHAK KESATU dan PIHAK KEDUA — secara bersama-sama disebut "
                  "PARA PIHAK — sepakat melakukan serah terima")
+    naskah = b.get("naskah")
+    pembuka_baku = []
     if unit:
-        el.append(Paragraph(
+        pembuka_baku.append(
             f"PIHAK KEDUA selaku {_esc(p2['jabatan'])} bertindak untuk dan atas nama "
-            f"<b>{_esc(unit)}</b>. PIHAK KESATU dan PIHAK KEDUA selanjutnya disebut PARA PIHAK.", isi))
+            f"<b>{_esc(unit)}</b>. PIHAK KESATU dan PIHAK KEDUA selanjutnya disebut PARA PIHAK.")
         arah = "PIHAK KESATU menyerahkan dan PIHAK KEDUA menerima"
     # Dasar hukum dirapatkan menjadi SATU paragraf mengalir (dulu daftar
     # bernomor 5 baris): isi hukumnya sama persis, ruang yang dihemat dipakai
     # agar seluruh naskah muat 2 halaman.
-    el.append(Paragraph(
-        f"{arah} {_esc(judul_jenis)}, berdasarkan {DASAR_HUKUM_RINGKAS}.",
-        isi))
+    pembuka_baku.append(
+        f"{arah} {_esc(judul_jenis)}, berdasarkan {DASAR_HUKUM_RINGKAS}.")
+    el.extend(Paragraph(t, isi) for t in (
+        map(bast_naskah.ke_markup, naskah["pembuka"]) if naskah else pembuka_baku))
     el.append(Spacer(1, 1.2 * rl_mm))
 
     # PASAL 1 — objek serah terima (tabel multi-aset + nilai + total)
@@ -1801,16 +1967,14 @@ async def _cetak_pdf_bast(b, settings, _user, *, nilai="", pratinjau=False,
     # PASAL 2+ — ketentuan sesuai jenis. Tiap pasal dibungkus KeepTogether
     # agar judul tidak yatim terpisah dari isinya saat pecah halaman.
     from reportlab.platypus import KeepTogether
-    nomor_pasal = 2
+    pasal_baku = []
 
-    def pasal(judul, isi_list, tambahan=None, *, satu_blok=False):
-        """`tambahan`: flowable yang IKUT ke dalam KeepTogether pasal ini.
+    def pasal(judul, isi_list):
+        """Kumpulkan dahulu; dicetak setelah diketahui apakah suntingan DOCX
+        menggantikan naskah baku."""
+        pasal_baku.append((judul, isi_list))
 
-        Ikut, bukan ditempel sesudahnya — tabel yang terpisah dari pasalnya
-        saat pecah halaman akan berdiri sendiri tanpa judul, dan pembaca
-        dokumen resmi tak punya cara tahu tabel itu milik pasal mana.
-        """
-        nonlocal nomor_pasal
+    def cetak_pasal(nomor, judul, isi_list, *, satu_blok=False):
         butir = [Paragraph((f"({i}) {teks}" if len(isi_list) > 1 else teks), isi)
                  for i, teks in enumerate(isi_list, 1)]
         # Yang WAJIB menyatu hanya judul dengan butir PERTAMANYA — judul pasal
@@ -1819,11 +1983,10 @@ async def _cetak_pdf_bast(b, settings, _user, *, nilai="", pratinjau=False,
         # muat di sisa halaman melompat utuh ke halaman berikutnya dan
         # meninggalkan ruang kosong sebesar apa pun sisa itu. Pada naskah yang
         # dibatasi dua halaman, ruang terbuang itulah yang lebih dulu habis.
-        awal = [Paragraph(f"<b>PASAL {nomor_pasal} — {judul}</b>", lbl_pasal), *butir[:1]]
+        kepala = f"PASAL {nomor}" + (f" — {judul}" if judul else "")
+        awal = [Paragraph(f"<b>{kepala}</b>", lbl_pasal), *butir[:1]]
         el.extend(awal if satu_blok else [KeepTogether(awal)])
         el.extend(butir[1:])
-        el.extend(tambahan or [])
-        nomor_pasal += 1
 
     jenis = b.get("jenis")
     # ── PASAL 2 — TANGGUNG JAWAB DAN PENGGUNAAN ────────────────────────────
@@ -1981,8 +2144,6 @@ async def _cetak_pdf_bast(b, settings, _user, *, nilai="", pratinjau=False,
                 f"{len(_sisa_bmn)} BMN Pasal 1 lainnya: tanggung jawab PIHAK "
                 "KEDUA.", ket))
     pasal("TANGGUNG JAWAB DAN PENGGUNAAN", tj)
-    if _tabel_pj:
-        el.append(KeepTogether(_tabel_pj))
 
     # ── PASAL 3 — KETENTUAN KHUSUS SESUAI JENIS BARANG ─────────────────────
     # SATU pasal berisi satu butir per BIDANG kode barang (dulu satu pasal
@@ -2050,13 +2211,25 @@ async def _cetak_pdf_bast(b, settings, _user, *, nilai="", pratinjau=False,
                  for ln in str(b["keterangan"]).splitlines() if ln.strip()]
         pasal("KETENTUAN TAMBAHAN", butir or [_esc(str(b["keterangan"]))])
     kolektif = bool(b.get("versi_penugasan_unit"))
-    awal_penutup = len(el)
     pasal("PENUTUP", [
         "Demikian Berita Acara ini dibuat dengan sebenarnya dalam rangkap "
         "2 (dua) yang masing-masing mempunyai kekuatan hukum sama; apabila "
         "di kemudian hari terdapat kekeliruan akan diperbaiki sebagaimana "
         "mestinya.",
-    ], satu_blok=kolektif)
+    ])
+    if keluaran == "naskah":
+        return bast_naskah.naskah_baku(pembuka_baku, pasal_baku)
+    daftar_pasal = ([(_esc(p["judul"]), [bast_naskah.ke_markup(t) for t in p["butir"]])
+                     for p in naskah["pasal"]] if naskah else pasal_baku)
+    awal_penutup = len(el)
+    for urut_pasal, (judul_pasal, butir_pasal) in enumerate(daftar_pasal, 2):
+        if urut_pasal > 2:
+            awal_penutup = len(el)
+        cetak_pasal(urut_pasal, judul_pasal, butir_pasal,
+                    satu_blok=kolektif and urut_pasal == len(daftar_pasal) + 1)
+        if urut_pasal == 2 and _tabel_pj:
+            # Tabel penanggung jawab selalu menempel pada Pasal 2.
+            el.append(KeepTogether(_tabel_pj))
 
     el.append(Spacer(1, 1.5 * rl_mm))
     # KPB yang menerima sebagai wakil unit hanya menandatangani PIHAK KEDUA.
@@ -2087,7 +2260,10 @@ async def _cetak_pdf_bast(b, settings, _user, *, nilai="", pratinjau=False,
                                # Non-ASN: baris NIP/NIK tidak dicetak
                                'after': _baris_ttd(
                                    kpb['nip'], kpb.get("status_kepegawaian")),
-                               'ttd_img': await ambil_ttd_img(kpb.get("ttd_file_id"))}]
+                               # Spesimen TTD tidak pernah ikut ke berkas Word
+                               # yang dapat disunting.
+                               'ttd_img': (await ambil_ttd_img(kpb.get("ttd_file_id"))
+                                           if keluaran == "pdf" else None)}]
     peran_kesatu = ('Yang Menyerahkan,' if jenis not in _JENIS_PENGEMBALIAN
                     else 'Yang Menerima,')
     if an_kpb:
@@ -2140,6 +2316,9 @@ async def _cetak_pdf_bast(b, settings, _user, *, nilai="", pratinjau=False,
                                        celah_mm=_CELAH_TTD_BAST))
     el.extend(_blok_tembusan(
         {"tembusan_laporan": b.get("tembusan") or settings.get("tembusan_laporan", "")}))
+    if keluaran == "docx":
+        return await asyncio.to_thread(
+            bast_naskah.docx_dari_flowable, el, judul=f"BAST {b.get('nomor') or ''}".strip())
 
     # ── LAMPIRAN: SURAT PERNYATAAN TANGGUNG JAWAB (opsional) ───────────────
     #

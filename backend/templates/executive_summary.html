@@ -386,7 +386,6 @@
         /* Dua lajur dengan celah sempit — tiap piksel lebar kembali ke teks. */
         .dua-lajur { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
         .lanjutan-jalur { font-size: 6px; color: #94a3b8; padding: 0 0 2px 2px; }
-        .chart-note { font-weight: 500; color: #94a3b8; text-transform: none; letter-spacing: 0; }
         .dist-catatan { margin-top: 6px; font-size: 7px; color: #64748b; }
         /* Ikon kelompok pengguna (PGW-09) — satu-satunya naskah berikon (K10). */
         .ikon-kelompok { display: inline-block; vertical-align: -1px; margin-left: 2px; }
@@ -547,7 +546,7 @@
             {{ alamat_instansi or '' }}
         </div>
         <div class="cover-meta-box">
-            <div class="cover-meta-row"><span>Nomor SK</span><span>{{ nomor_sk }}</span></div>
+            <div class="cover-meta-row"><span>Nomor</span><span>{{ nomor_sk }}</span></div>
             <div class="cover-meta-row"><span>Periode Inventarisasi</span><span>{{ tgl_mulai }} - {{ tgl_selesai }}</span></div>
             <div class="cover-meta-row"><span>Tahun Anggaran</span><span>{{ tahun_anggaran or '-' }}</span></div>
             <div class="cover-meta-row"><span>Tanggal Cetak</span><span>{{ tanggal_cetak }}</span></div>
@@ -567,7 +566,7 @@
             <p>{{ satker_name }} &mdash; {{ alamat_instansi or '' }}</p>
         </div>
         <div class="exec-header-meta">
-            <div><strong>SK: {{ nomor_sk }}</strong></div>
+            <div><strong>Nomor: {{ nomor_sk }}</strong></div>
             <div>Periode: {{ tgl_mulai }} - {{ tgl_selesai }}</div>
             <div>Dicetak: {{ tanggal_cetak }}</div>
         </div>
@@ -806,10 +805,10 @@
             <h1>{{ judul }}{% if rencana.halaman|length > 1 %} (lanjutan {{ loop.index }}/{{ loop.length }}){% endif %}</h1>
             <p>{{ satker_name }} &mdash; {{ total_count }} NUP | Rp {{ total_value_fmt }}</p>
         </div>
-        <div class="exec-header-meta"><div><strong>SK: {{ nomor_sk }}</strong></div><div>{{ tanggal_cetak }}</div></div>
+        <div class="exec-header-meta"><div><strong>Nomor: {{ nomor_sk }}</strong></div><div>{{ tanggal_cetak }}</div></div>
     </div>
     <div class="exec-body">
-        <div class="chart-title"><div class="cdot" style="background:{{ warna }}"></div>{{ jenjang_label|join(' &rsaquo; ')|safe }}{% if rencana.halaman|length > 1 %} &mdash; Hal {{ loop.index }}{% endif %}{% if rencana.kolom == 2 %} <span class="chart-note">&mdash; dua kolom, batang dihilangkan agar muat</span>{% endif %}</div>
+        <div class="chart-title"><div class="cdot" style="background:{{ warna }}"></div>{{ jenjang_label|join(' &rsaquo; ')|safe }}{% if rencana.halaman|length > 1 %} &mdash; Hal {{ loop.index }}{% endif %}</div>
         <div class="hier-legend {{ legend_kelas }}">
             {% for lb in jenjang_label %}
             <span><i class="sw-d{{ [loop.index0, 5]|min }}"></i>{{ lb }}</span>
@@ -1023,7 +1022,7 @@
             <h1>Analisis Lanjutan, Tim &amp; Cakupan Data{% if rencana_analisis.halaman|length > 1 %} (lanjutan {{ loop.index }}/{{ loop.length }}){% endif %}</h1>
             <p>{{ satker_name }}</p>
         </div>
-        <div class="exec-header-meta"><div><strong>SK: {{ nomor_sk }}</strong></div><div>{{ tanggal_cetak }}</div></div>
+        <div class="exec-header-meta"><div><strong>Nomor: {{ nomor_sk }}</strong></div><div>{{ tanggal_cetak }}</div></div>
     </div>
     <div class="exec-body">
         {% for baris in hal %}

@@ -21,7 +21,6 @@ import {
 } from "@/components/ui/dialog";
 import { useBackGuard } from "@/hooks/useBackGuard";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
-import Lipatan from "@/components/ui/Lipatan";
 import { useTransitionDialog } from "@/components/ui/TransitionDialog";
 import { downloadFileWithProgress } from "@/lib/downloadFile";
 import KelengkapanDokumen from "@/components/bmn/KelengkapanDokumen";
@@ -46,6 +45,7 @@ import { kelompokDari, kunciIkon } from "@/lib/kelompokOrang";
 import IsianInstansiLuar from "@/components/pegawai/IsianInstansiLuar";
 import DaftarBmnBast from "@/components/penggunaan/daftar-bmn-bast";
 import PratinjauBast from "@/components/penggunaan/pratinjau-bast";
+import BerkasBast from "@/components/penggunaan/berkas-bast";
 import StatusOtomasiBast from "@/components/penggunaan/StatusOtomasiBast";
 import DokumenAkhirBast from "@/components/penggunaan/DokumenAkhirBast";
 
@@ -159,6 +159,7 @@ export default function PenggunaanPage({ user, onBack }) {
   // Dialog BAST serah terima pengguna: {form, aset:Set(id), saving}
   const [formBast, setFormBast] = useState(null);
   const [pratinjau, setPratinjau] = useState(null);
+  const [berkasBast, setBerkasBast] = useState(null);
   useEffect(() => {
     setPratinjau(null);
     setFormBast(null);
@@ -512,10 +513,22 @@ export default function PenggunaanPage({ user, onBack }) {
       tampilkan_nilai: !!f.tampilkan_nilai,
       booking_otomatis: f.booking_otomatis,
       kode_klasifikasi: f.kode_klasifikasi || "",
+      ...(f.naskah ? { naskah: f.naskah } : {}),
       ...(f.revisi ? { revisi_dari: f.revisi.dari, revisi_mode: f.revisi.mode,
                        revisi_alasan: f.revisi.alasan } : {}),
     };
     setPratinjau({ payload, lingkupBaca });
+  };
+
+  // Naskah hasil unggah DOCX disimpan di formulir agar tetap terbawa saat
+  // pengguna kembali dari pratinjau; null = kembali ke pasal baku.
+  const gantiNaskah = (naskah) => {
+    setFormBast((f) => (f ? { ...f, naskah } : f));
+    setPratinjau((v) => {
+      if (!v) { return v; }
+      const { naskah: _lama, ...payload } = v.payload;
+      return { ...v, payload: naskah ? { ...payload, naskah } : payload };
+    });
   };
 
   const kirimBast = async () => {
@@ -533,9 +546,7 @@ export default function PenggunaanPage({ user, onBack }) {
       }
       setPratinjau(null);
       setFormBast(null);
-      downloadFileWithProgress(`${API}/bast/${r.data.id}/pdf`,
-        `BAST_${(f.pihak_kedua.nama || "pengguna").replace(/\s/g, "_")}.pdf`,
-        { label: "BAST Serah Terima" }).catch(() => {});
+      setBerkasBast({ bast: r.data, isBaru: true, lingkupBaca });
     } catch (e) {
       toast.error(typeof e?.response?.data?.detail === "string"
         ? e.response.data.detail : "Gagal membuat BAST");
@@ -586,6 +597,9 @@ export default function PenggunaanPage({ user, onBack }) {
         ...(b.asset_ids || []).filter(id => !(b.aset || []).some(a => a.id === id)
           && !(detail?.rows || []).some(a => a.id === id)).map(id => ({ id, asset_name: `Aset sumber ${id}` }))]
         .map(a => [a.id, a])).values()],
+      // Pasal hasil suntingan BAST lama ikut terbawa; server menolaknya bila
+      // isian revisi membuat pasal bakunya berbeda.
+      naskah: b.naskah || null,
       revisi: { dari: b.id, dari_nomor: b.nomor || "(tanpa nomor)",
                 mode: "mengubah", alasan: "" },
       saving: false,
@@ -2291,7 +2305,10 @@ export default function PenggunaanPage({ user, onBack }) {
                         onClick={() => downloadFileWithProgress(`${API}/bast/${b.id}/pdf`,
                           `BAST_${(b.pihak_kedua?.nama || "pengguna").replace(/\s/g, "_")}.pdf`,
                           { label: "BAST Serah Terima" }).catch(() => {})}
-                        data-testid={`bast-unduh-${b.id}`}>Unduh</Button>
+                        data-testid={`bast-unduh-${b.id}`}>Unduh PDF</Button>
+                      <Button size="sm" variant="outline" className="h-9 text-xs"
+                        onClick={() => setBerkasBast({ bast: b, isBaru: false, lingkupBaca })}
+                        data-testid={`bast-docx-${b.id}`}>DOCX</Button>
                       <Button type="button" size="sm" variant="outline" className="min-h-11 sm:min-h-9 text-xs"
                         onClick={() => bukaPilihanPdf(b.id)} data-testid={`bast-pilih-pdf-${b.id}`}>
                         <ListChecks aria-hidden="true" />Pilih isi PDF
@@ -2651,34 +2668,34 @@ export default function PenggunaanPage({ user, onBack }) {
                 </div>
               )}
               {formBast.jenis !== "mutasi_pengguna" && (
-                <div>
-                  <label className="text-xs font-medium block mb-1">
-                    {formBast.jenis === "pengembalian"
-                      ? "Yang menerima (PIHAK KESATU — wakil satker)"
-                      : "Yang menyerahkan (PIHAK KESATU)"} — dari Referensi Pejabat
-                  </label>
-                  <select value={formBast.penyerah.id} data-testid="bast-penyerah"
-                    className="w-full h-10 rounded-md border border-input bg-background px-2 text-sm"
-                    onChange={(e) => pilihPenyerah(e.target.value)}>
-                    <option value="">KPB aktif (otomatis)</option>
-                    {pejabatPenyerah.map((p) => (
-                      <option key={p.id} value={p.id}>{p.nama}{p.jabatan ? ` — ${p.jabatan}` : ""}</option>
-                    ))}
-                  </select>
-                  <Lipatan judul="Peran apa saja yang boleh menyerahkan?" className="mt-0.5">
-                    KPB, Petugas Penatausahaan, atau Pengelola BMN Satker a.n. KPB yang menjabat pada tanggal BAST.
-                    {pejabatPenyerah.length === 0
-                      ? " Tambahkan di halaman Referensi Pejabat dengan salah satu peran itu."
-                      : ""}
-                  </Lipatan>
-                  <div className="mt-2">
-                    <label className="text-xs font-medium block mb-1">Alamat pihak kesatu</label>
-                    <Textarea rows={2} className="min-h-11 sm:h-11" aria-label="Alamat pihak kesatu" value={formBast.alamat_pihak1}
-                      placeholder="kosong = alamat kantor satker (pengaturan kop)"
-                      data-testid="bast-alamat-pihak1"
-                      onChange={(e) => setFormBast((f) => ({ ...f, alamat_pihak1: e.target.value }))} />
+                <fieldset className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border p-3 sm:grid-cols-2 sm:p-4" data-testid="bast-pihak-kesatu">
+                  <legend className="px-1 font-semibold">
+                    {formBast.jenis.startsWith("pengembalian") ? "Penerima" : "Penyerah"} (PIHAK KESATU)
+                  </legend>
+                  <div className="min-w-0 sm:col-span-2">
+                    <label htmlFor="bast-penyerah" className="text-xs font-medium block mb-1">Pejabat (Referensi Pejabat)</label>
+                    <select id="bast-penyerah" value={formBast.penyerah.id} data-testid="bast-penyerah"
+                      className="w-full h-11 rounded-md border border-input bg-background px-3 text-sm"
+                      onChange={(e) => pilihPenyerah(e.target.value)}>
+                      <option value="">KPB aktif (otomatis)</option>
+                      {pejabatPenyerah.map((p) => (
+                        <option key={p.id} value={p.id}>{p.nama}{p.jabatan ? ` — ${p.jabatan}` : ""}</option>
+                      ))}
+                    </select>
+                    {pejabatPenyerah.length === 0 && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                      Belum ada pejabat yang berlaku pada tanggal BAST. Tambahkan di Referensi Pejabat.
+                    </p>}
                   </div>
-                </div>
+                  <div><label htmlFor="bast-penyerah-nip" className="text-xs font-medium block mb-1">NIP/NIK</label>
+                    <Input id="bast-penyerah-nip" readOnly value={formBast.penyerah.nip} placeholder="Mengikuti KPB aktif" className="font-mono" /></div>
+                  <div><label htmlFor="bast-penyerah-jabatan" className="text-xs font-medium block mb-1">Jabatan</label>
+                    <Input id="bast-penyerah-jabatan" readOnly value={formBast.penyerah.jabatan} placeholder="Kuasa Pengguna Barang" /></div>
+                  <div className="sm:col-span-2"><label htmlFor="bast-alamat-pihak1" className="text-xs font-medium block mb-1">Alamat/Unit</label>
+                    <Textarea rows={2} className="min-h-11 sm:h-11" id="bast-alamat-pihak1" value={formBast.alamat_pihak1}
+                      placeholder="Kosongkan untuk memakai alamat kantor satker"
+                      data-testid="bast-alamat-pihak1"
+                      onChange={(e) => setFormBast((f) => ({ ...f, alamat_pihak1: e.target.value }))} /></div>
+                </fieldset>
               )}
               <fieldset className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border p-3 sm:grid-cols-2 sm:p-4">
                 <legend className="px-1 font-semibold">{wakilUnit ? "Wakil unit" : "Penerima"} (PIHAK KEDUA) *</legend>
@@ -2863,11 +2880,10 @@ export default function PenggunaanPage({ user, onBack }) {
                   onChange={(e) => setFormBast((f) => ({ ...f, keterangan: e.target.value }))} />
                 <p className="text-xs text-muted-foreground mt-0.5">Tiap baris menjadi satu butir pada pasal "Ketentuan Tambahan".</p>
               </div>
-              <p className="text-xs text-muted-foreground sm:text-right">Periksa pratinjau PDF sebelum mengonfirmasi penyimpanan.</p>
               <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end [&_button]:min-h-11">
                 <Button variant="outline" onClick={() => setFormBast(null)}>Batal</Button>
                 <Button onClick={periksaBast} disabled={!!pratinjau || formBast.saving} data-testid="bast-simpan">
-                  {formBast.saving ? <Loader2 className="w-4 h-4 animate-spin mr-1.5" /> : null}Simpan &amp; Unduh PDF
+                  {formBast.saving ? <Loader2 className="w-4 h-4 animate-spin mr-1.5" /> : null}Lanjut ke pratinjau
                 </Button>
               </div>
             </div>
@@ -2876,8 +2892,14 @@ export default function PenggunaanPage({ user, onBack }) {
       </Dialog>
 
       {formBast && pratinjau?.lingkupBaca === lingkupBaca && (
-        <PratinjauBast url={`${API}/bast/pratinjau`} payload={pratinjau.payload} saving={formBast.saving}
-          onTutup={() => setPratinjau(null)} onSimpan={kirimBast} />
+        <PratinjauBast api={`${API}/bast`} payload={pratinjau.payload} saving={formBast.saving}
+          onNaskah={gantiNaskah} onTutup={() => setPratinjau(null)} onSimpan={kirimBast} />
+      )}
+
+      {berkasBast?.lingkupBaca === lingkupBaca && (
+        <BerkasBast key={berkasBast.bast.id} api={`${API}/bast`} bast={berkasBast.bast} isBaru={berkasBast.isBaru}
+          editable={["admin", "operator"].includes(user?.role)}
+          onBerubah={() => { if (riwayatBast) { bukaRiwayatBast(); } }} onTutup={() => setBerkasBast(null)} />
       )}
 
       <Dialog open={!!detail} onOpenChange={(o) => { if (!o) setDetail(null); }}>
